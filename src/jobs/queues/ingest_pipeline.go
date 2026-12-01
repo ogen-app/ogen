@@ -204,6 +204,15 @@ type extractionRunStore[T any] interface {
 // delete cascades the run). Retrying cannot bring it back.
 var errAssetGone = errors.New("asset deleted")
 
+// runLoadFailed settles a failed ensureExtractionRun: a deleted asset ends the
+// job, anything else retries.
+func runLoadFailed(op string, err error) (StepOutput, error) {
+	if errors.Is(err, errAssetGone) {
+		return done("skipped_deleted")
+	}
+	return retry(op, err)
+}
+
 // ensureExtractionRun loads the (asset, run_key) extraction or creates the
 // fresh one built by newRun. A concurrent create loses to the unique index and
 // reloads the winner. A create refused by the asset foreign key returns

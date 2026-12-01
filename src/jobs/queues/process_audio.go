@@ -223,11 +223,8 @@ func (p *ProcessAudioProcessor) step(ctx context.Context, in StepInput) (StepOut
 		return p.start(ctx, task, in.lastAttempt())
 	}
 	ext, err := p.ensureExtraction(ctx, task)
-	if errors.Is(err, errAssetGone) {
-		return done("skipped_deleted")
-	}
 	if err != nil {
-		return retry("process_audio", err)
+		return runLoadFailed("process_audio", err)
 	}
 	switch st.Phase {
 	case audioPhaseProbe:
@@ -264,11 +261,8 @@ func (p *ProcessAudioProcessor) start(ctx context.Context, in ProcessAudioTask, 
 	}
 
 	ext, err := p.ensureExtraction(ctx, in)
-	if errors.Is(err, errAssetGone) {
-		return done("skipped_deleted")
-	}
 	if err != nil {
-		return retry("process_audio", err)
+		return runLoadFailed("process_audio", err)
 	}
 	if ext.Status == models.AudioExtractionStatusComplete {
 		return done("already_complete") // idempotent re-drive of a finished run
