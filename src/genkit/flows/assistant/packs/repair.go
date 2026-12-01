@@ -162,6 +162,9 @@ type CheckCalendarInput struct {
 // its window's days; viewresolve.Resolver.
 type CalendarView interface {
 	OnScreen(ctx context.Context, v *viewcontext.ViewContext, ids []string) ([]string, error)
+	// Days are the instants v's window's days cover, from inclusive and
+	// until exclusive, in its filter's timezone.
+	Days(v *viewcontext.ViewContext) (from, until time.Time, err error)
 }
 
 func (d Deps) loadCampaign(ctx context.Context, ref CampaignRef) (*models.Campaign, error) {
@@ -233,7 +236,7 @@ func checkCalendar(ctx context.Context, d Deps, in CheckCalendarInput) (*CheckCa
 	findings := calendarcheck.Check(c, posts, ideas, now)
 	if days != nil {
 		var outside []calendarcheck.Finding
-		findings, outside = calendarcheck.Within(findings, days.from, days.to, days.shown)
+		findings, outside = calendarcheck.Within(findings, days.from, days.to, days.screen)
 		out.Window = &Window{From: days.from.Format(time.DateOnly), To: days.to.Format(time.DateOnly)}
 		for _, f := range outside {
 			if !dismissed[f.Key] {
@@ -265,11 +268,11 @@ func checkCalendar(ctx context.Context, d Deps, in CheckCalendarInput) (*CheckCa
 	return out, nil
 }
 
-// checkWindow is the days a calendar check covers, and which posts are on
-// view in them; shown nil has every post on view.
+// checkWindow is the days a calendar check covers, and what the calendar on
+// screen draws on them; screen nil reads the posts' campaign dates.
 type checkWindow struct {
 	from, to time.Time
-	shown    func(id string) bool
+	screen   *calendarcheck.Screen
 }
 
 // checkDays is the days in names, else the days the calendar on screen
@@ -300,11 +303,32 @@ func checkDays(ctx context.Context, d Deps, c *models.Campaign, posts []models.P
 	if d.Calendar == nil {
 		return w, nil
 	}
+	screen, err := calendarScreen(ctx, d.Calendar, v, posts)
+	if err != nil {
+		return nil, err
+	}
+	w.screen = screen
+	return w, nil
+}
+
+// calendarScreen is what the calendar v draws of posts. The screen reads its
+// days in its own timezone, which may not be the campaign's: a post it
+// draws, or one on its days that its filter hides, can have another
+// campaign date.
+func calendarScreen(ctx context.Context, cal CalendarView, v *viewcontext.ViewContext, posts []models.Post) (*calendarcheck.Screen, error) {
+	start, until, err := cal.Days(v)
+	if err != nil {
+		return nil, fmt.Errorf("read the calendar's days: %w", err)
+	}
 	ids := make([]string, len(posts))
+	onDays := make(map[string]bool, len(posts))
 	for i, p := range posts {
 		ids[i] = p.ID
+		if at := p.ScheduledAt; at != nil && !at.Before(start) && at.Before(until) {
+			onDays[p.ID] = true
+		}
 	}
-	shown, err := d.Calendar.OnScreen(ctx, v, ids)
+	shown, err := cal.OnScreen(ctx, v, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read the posts on the calendar: %w", err)
 	}
@@ -312,8 +336,7 @@ func checkDays(ctx context.Context, d Deps, c *models.Campaign, posts []models.P
 	for _, id := range shown {
 		on[id] = true
 	}
-	w.shown = func(id string) bool { return on[id] }
-	return w, nil
+	return &calendarcheck.Screen{InDays: func(id string) bool { return onDays[id] }, Shown: func(id string) bool { return on[id] }}, nil
 }
 
 // offerFix makes a fix's offer: one shared redistribution (its id kept in

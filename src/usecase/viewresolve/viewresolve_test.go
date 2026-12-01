@@ -290,6 +290,25 @@ func TestOnScreen(t *testing.T) {
 	}
 }
 
+// Days are the window's days in the filter's timezone, as OnScreen reads
+// them; UTC without one.
+func TestDays(t *testing.T) {
+	r := New(titles(), &fakeIdeas{}, &fakeAssets{}, &fakePosts{})
+	from, until, err := r.Days(parse(t, `{"version":1,"screen":"campaign.calendar","scope":{"kind":"campaign","id":"c1"},
+		"filter":"tz=Europe/Kyiv","window":{"from":"2026-04-20","to":"2026-04-26"}}`))
+	kyiv, _ := time.LoadLocation("Europe/Kyiv")
+	if err != nil || !from.Equal(time.Date(2026, 4, 20, 0, 0, 0, 0, kyiv)) || !until.Equal(time.Date(2026, 4, 27, 0, 0, 0, 0, kyiv)) {
+		t.Fatalf("days = %v – %v, %v", from, until, err)
+	}
+	from, _, err = r.Days(parse(t, `{"version":1,"screen":"calendar","scope":{"kind":"workspace"},"window":{"from":"2026-04-20","to":"2026-04-26"}}`))
+	if err != nil || !from.Equal(time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("utc from = %v, %v", from, err)
+	}
+	if _, _, err = r.Days(parse(t, `{"version":1,"screen":"calendar","scope":{"kind":"workspace"},"window":{"platforms":["linkedin"]}}`)); err == nil {
+		t.Fatal("a window without days has days")
+	}
+}
+
 func TestResolve_Refusals(t *testing.T) {
 	r := New(titles(), &fakeIdeas{}, &fakeAssets{}, &fakePosts{})
 	cases := map[string]struct {

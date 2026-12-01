@@ -371,6 +371,25 @@ func (r *Resolver) OnScreen(ctx context.Context, v *viewcontext.ViewContext, ids
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !shown[id] }), nil
 }
 
+// Days are the instants the days of v's window cover, from inclusive and
+// until exclusive, read in its filter's timezone as OnScreen reads them.
+func (r *Resolver) Days(v *viewcontext.ViewContext) (from, until time.Time, err error) {
+	if v.Window == nil || v.Window.From == "" || v.Window.To == "" {
+		return time.Time{}, time.Time{}, &viewcontext.InvalidError{Field: "window", Reason: "needs from and to"}
+	}
+	parsed, err := r.parseFilter(viewcontext.KindPost, v.Filter)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	loc := parsed.(models.PostQuery).Location
+	from, errFrom := time.ParseInLocation(time.DateOnly, v.Window.From, loc)
+	to, errTo := time.ParseInLocation(time.DateOnly, v.Window.To, loc)
+	if errFrom != nil || errTo != nil {
+		return time.Time{}, time.Time{}, &viewcontext.InvalidError{Field: "window", Reason: "from and to must be YYYY-MM-DD"}
+	}
+	return from, to.AddDate(0, 0, 1), nil
+}
+
 // filterError maps a list-query parse error to an InvalidError on filter.
 func filterError(err error) error {
 	if le, ok := errors.AsType[*listquery.Error](err); ok {
