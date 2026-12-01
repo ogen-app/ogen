@@ -208,10 +208,21 @@ func TestWithin(t *testing.T) {
 		t.Fatalf("goal = %q", goal.Message)
 	}
 
-	// A post the screen's filter hides is off view, though dated in the week.
+	// A post the screen's filter hides is off view, though dated in the
+	// week, and isn't about other days either.
 	in, out = Within(all, from, to, func(id string) bool { return id != "d" })
-	if find(in, CodeNotReadySoon) != nil || find(out, CodeNotReadySoon) == nil {
-		t.Fatalf("hidden post kept: %v", codes(in))
+	if find(in, CodeNotReadySoon) != nil || find(out, CodeNotReadySoon) != nil {
+		t.Fatalf("hidden post: in %v, out %v", codes(in), codes(out))
+	}
+
+	// The screen says which posts it draws in its days, in its timezone:
+	// a post dated a day later in the campaign's is still on view.
+	edge := []Finding{{Code: CodeNotReadySoon, Posts: []PostRef{{ID: "edge", Date: "2026-12-07"}}}}
+	if in, _ = Within(edge, from, to, func(id string) bool { return id == "edge" }); len(in) != 1 {
+		t.Fatal("a post on screen is left out by its campaign date")
+	}
+	if in, out = Within(edge, from, to, nil); len(in) != 0 || len(out) != 1 {
+		t.Fatalf("by campaign date: in %v, out %v", codes(in), codes(out))
 	}
 
 	// A silence inside the days is left whole.

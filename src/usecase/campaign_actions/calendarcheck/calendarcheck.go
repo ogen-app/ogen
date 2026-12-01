@@ -202,20 +202,27 @@ func Check(c *models.Campaign, posts []models.Post, ideas map[string][]models.Li
 }
 
 // Within splits Check's findings into those about the days from..to, both
-// included, and the rest, each in order. A finding about posts is about the
-// days when one of its posts is dated in them and shown keeps it (nil keeps
-// every post); a gap or goal period is when it overlaps them. A gap is cut
-// to the days, its fix too, and keeps its key, so dismissing either one
-// dismisses both.
+// included, and those about other days, each in order. A finding about
+// posts is about the days when one of its posts is on view: shown says
+// which are, as the calendar on screen draws its days in its own timezone;
+// nil has the posts dated in the days, in the campaign's, on view. A finding
+// whose posts are in the days but none on view, hidden by the screen's
+// filter, is in neither. A gap or goal period is about the days when it
+// overlaps them. A gap is cut to the days, its fix too, and keeps its key,
+// so dismissing either one dismisses both.
 func Within(fs []Finding, from, to time.Time, shown func(id string) bool) (in, out []Finding) {
 	first, last := from.Format(time.DateOnly), to.Format(time.DateOnly)
-	onView := func(p PostRef) bool {
-		return p.Date != "" && p.Date >= first && p.Date <= last && (shown == nil || shown(p.ID))
+	inDays := func(p PostRef) bool { return p.Date != "" && p.Date >= first && p.Date <= last }
+	onView := inDays
+	if shown != nil {
+		onView = func(p PostRef) bool { return shown(p.ID) }
 	}
 	for _, f := range fs {
 		switch {
 		case f.from.IsZero() && slices.ContainsFunc(f.Posts, onView):
 			in = append(in, f)
+		case f.from.IsZero() && slices.ContainsFunc(f.Posts, inDays):
+			// Hidden by the screen's filter: not about other days either.
 		case f.from.IsZero(), f.to.Before(from), f.from.After(to):
 			out = append(out, f)
 		case f.Code == CodeGap:
