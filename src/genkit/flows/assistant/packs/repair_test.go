@@ -677,6 +677,18 @@ func TestCheckCalendar_DaysOnScreen(t *testing.T) {
 	if out, err = checkCalendar(other, d, CheckCalendarInput{CampaignID: "c1"}); err != nil || out.Window != nil {
 		t.Fatalf("other campaign's calendar = %+v, %v", out, err)
 	}
+
+	// So does the workspace's calendar narrowed to another campaign; not
+	// narrowed, it shows this campaign's days too.
+	for campaignID, whole := range map[string]bool{"c2": true, "": false} {
+		ws, _ := turn(t, workspace, nil)
+		ws, _ = assistant.NewViewTurnContext(ws, viewcontext.ViewContext{Version: viewcontext.Version, Screen: "calendar", Scope: workspace,
+			Window: &viewcontext.Window{From: "2027-03-01", To: "2027-03-07", CampaignID: campaignID}}, nil)
+		out, err = checkCalendar(assistantkit.WithProposalSink(ws, &offers{}), d, CheckCalendarInput{CampaignID: "c1"})
+		if err != nil || (out.Window == nil) != whole {
+			t.Fatalf("workspace calendar narrowed to %q = %+v, %v", campaignID, out.Window, err)
+		}
+	}
 }
 
 // A post the calendar's filter hides isn't on view, though dated in the
@@ -720,22 +732,26 @@ func TestCheckCalendar_ScreenTimezone(t *testing.T) {
 		at       time.Time
 		outside  int
 	}{
-		// 05:00 on 8 March in Tokyo, 20:00 on 7 March on a UTC screen. The
-		// other days hold Early, outside the campaign and on a Saturday, and
-		// the silence from 9 March; not the hidden post.
+		// 05:00 on Monday 8 March in Tokyo, 20:00 on 7 March on a UTC
+		// screen. The other days hold Early, outside the campaign and on a
+		// Saturday, and the silence from 9 March; not the hidden post's
+		// platform finding.
 		{"screen's day, campaign's next", "Asia/Tokyo", time.Date(2027, 3, 7, 20, 0, 0, 0, time.UTC), 3},
-		// 19:00 on 7 March in Los Angeles, 03:00 on 8 March on a UTC screen.
-		// The other days hold Early, outside the campaign (a Friday there),
-		// the silence from 8 March, and the hidden post.
-		{"campaign's day, screen's next", "America/Los_Angeles", time.Date(2027, 3, 8, 3, 0, 0, 0, time.UTC), 3},
+		// 19:00 on Sunday 7 March in Los Angeles, 03:00 on 8 March on a UTC
+		// screen. The other days hold Early, outside the campaign (a Friday
+		// there), the silence from 8 March, and the hidden post's platform
+		// and Sunday findings.
+		{"campaign's day, screen's next", "America/Los_Angeles", time.Date(2027, 3, 8, 3, 0, 0, 0, time.UTC), 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d, posts, _ := repairDeps()
-			d.Campaigns.(*memCampaigns).c.Timezone = tc.tz
+			c := d.Campaigns.(*memCampaigns).c
+			c.Timezone, c.TargetPlatforms = tc.tz, []models.CampaignPlatform{{ID: "li"}}
+			// Ready, so no post is ever due soon, whenever the test runs.
 			posts.posts[0].Status = models.PostStatusReadyForPublish
 			// On a platform the campaign doesn't target, and hidden by the
 			// screen's filter.
-			posts.posts = append(posts.posts, models.Post{ID: "p5", Title: "Elsewhere", Status: models.PostStatusDraft, PlatformID: "x", ScheduledAt: new(tc.at)})
+			posts.posts = append(posts.posts, models.Post{ID: "p5", Title: "Elsewhere", Status: models.PostStatusReadyForPublish, PlatformID: "x", ScheduledAt: new(tc.at)})
 			d.Calendar = &onCalendar{draws: map[string]bool{"p2": true, "p3": true}}
 
 			out, err := checkCalendar(calendarTurn(t, campaign1, "2027-03-01", "2027-03-07"), d, CheckCalendarInput{})
