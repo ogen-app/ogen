@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/viewcontext"
 	"github.com/ogen-app/ogen/src/genkit/flows/assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/campaign_assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/consistency"
@@ -121,7 +122,7 @@ func TestCheckCalendar_OffersFixes(t *testing.T) {
 	ctx, _ := turn(t, campaign1, nil)
 	ctx = assistantkit.WithProposalSink(ctx, sink)
 
-	out, err := checkCalendar(ctx, d, CampaignRef{})
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +161,7 @@ func TestCheckCalendar_OffersFixes(t *testing.T) {
 	if !dismissals.keys[gap.Key] {
 		t.Fatal("not dismissed")
 	}
-	out, _ = checkCalendar(ctx, d, CampaignRef{})
+	out, _ = checkCalendar(ctx, d, CheckCalendarInput{})
 	if out.Dismissed != 1 || slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == "gap" }) {
 		t.Fatalf("after dismissing: %+v", out)
 	}
@@ -175,7 +176,7 @@ func TestCheckCalendar_OffersFixes(t *testing.T) {
 			t.Fatalf("restore %d = %+v, %v", i, r, err)
 		}
 	}
-	out, _ = checkCalendar(ctx, d, CampaignRef{})
+	out, _ = checkCalendar(ctx, d, CheckCalendarInput{})
 	if out.Dismissed != 0 || !slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Key == gap.Key }) {
 		t.Fatalf("after restoring: %+v", out)
 	}
@@ -186,7 +187,7 @@ func gapOffers(t *testing.T, d Deps) ([]FindingOut, []assistantkit.Proposal) {
 	t.Helper()
 	sink := &offers{}
 	ctx, _ := turn(t, campaign1, nil)
-	out, err := checkCalendar(assistantkit.WithProposalSink(ctx, sink), d, CampaignRef{})
+	out, err := checkCalendar(assistantkit.WithProposalSink(ctx, sink), d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,7 +422,7 @@ func TestCheckCalendar_DismissesOneFindingOfACode(t *testing.T) {
 	ctx, _ := turn(t, campaign1, nil)
 	ctx = assistantkit.WithProposalSink(ctx, &offers{})
 	gaps := func() []FindingOut {
-		out, err := checkCalendar(ctx, d, CampaignRef{})
+		out, err := checkCalendar(ctx, d, CheckCalendarInput{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -527,7 +528,7 @@ func TestDismissFinding_FollowsTheCampaign(t *testing.T) {
 	d, _, dismissals := repairDeps()
 	ctx, _ := turn(t, workspace, nil)
 	ctx = assistantkit.WithProposalSink(ctx, &offers{})
-	out, err := checkCalendar(ctx, d, CampaignRef{CampaignID: "c1"})
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{CampaignID: "c1"})
 	if err != nil || len(out.Findings) < 2 {
 		t.Fatalf("out = %+v, %v", out, err)
 	}
@@ -544,13 +545,13 @@ func TestDismissFinding_FollowsTheCampaign(t *testing.T) {
 		t.Fatalf("dismissed in %v, not for the campaign", dismissals.others)
 	}
 	dismissals.scope(models.AssistantScopeWorkspace, "")[out.Findings[1].Key] = true
-	after, err := checkCalendar(ctx, d, CampaignRef{CampaignID: "c1"})
+	after, err := checkCalendar(ctx, d, CheckCalendarInput{CampaignID: "c1"})
 	if err != nil || after.Dismissed != 2 {
 		t.Fatalf("after = %+v, %v", after, err)
 	}
 	// The campaign's own thread sees only the campaign's.
 	cctx, _ := turn(t, campaign1, nil)
-	in, err := checkCalendar(assistantkit.WithProposalSink(cctx, &offers{}), d, CampaignRef{})
+	in, err := checkCalendar(assistantkit.WithProposalSink(cctx, &offers{}), d, CheckCalendarInput{})
 	if err != nil || in.Dismissed != 1 {
 		t.Fatalf("campaign thread = %+v, %v", in, err)
 	}
@@ -578,5 +579,111 @@ func TestRevisePost_KeepsThePostsGrounding(t *testing.T) {
 	posts.posts[1].GroundingMode = nil
 	if out, err = revisePost(ctx, d, RevisePostInput{PostID: "p2", Instruction: "tighter"}); err != nil || out.Grounding != nil {
 		t.Fatalf("unknown = %+v, %v", out, err)
+	}
+}
+
+// onCalendar draws every post but those it hides, and keeps the view it was
+// asked about.
+type onCalendar struct {
+	hidden map[string]bool
+	asked  *viewcontext.ViewContext
+}
+
+func (o *onCalendar) OnScreen(_ context.Context, v *viewcontext.ViewContext, ids []string) ([]string, error) {
+	o.asked = v
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return o.hidden[id] }), nil
+}
+
+func calendarTurn(t *testing.T, scope viewcontext.Scope, from, to string) context.Context {
+	t.Helper()
+	ctx, _ := turn(t, scope, nil)
+	ctx, _ = assistant.NewViewTurnContext(ctx, viewcontext.ViewContext{Version: viewcontext.Version, Screen: "campaign.calendar", Scope: scope,
+		Window: &viewcontext.Window{From: from, To: to}}, nil)
+	return assistantkit.WithProposalSink(ctx, &offers{})
+}
+
+// On a calendar week the check answers for that week: the silence cut to
+// its days, and a count of what lies elsewhere in place of those findings.
+// Asked about the whole campaign, or about days by name, it reads those.
+func TestCheckCalendar_DaysOnScreen(t *testing.T) {
+	d, _, dismissals := repairDeps()
+	cal := &onCalendar{}
+	d.Calendar = cal
+	ctx := calendarTurn(t, campaign1, "2027-03-01", "2027-03-07")
+
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Window == nil || out.Window.From != "2027-03-01" || out.Window.To != "2027-03-07" || out.OutsideWindow != 2 {
+		t.Fatalf("window = %+v, outside = %d", out.Window, out.OutsideWindow)
+	}
+	if len(out.Findings) != 1 || out.Findings[0].Code != calendarcheck.CodeGap || out.Findings[0].Message != "nothing is planned from 5 Mar to 7 Mar" {
+		t.Fatalf("findings = %+v", out.Findings)
+	}
+	if fx := out.Findings[0].Fixes[0]; fx.From != "2027-03-05" || fx.To != "2027-03-07" {
+		t.Fatalf("gap fix = %+v", fx)
+	}
+	if cal.asked == nil || cal.asked.Window.From != "2027-03-01" {
+		t.Fatalf("calendar asked about %+v", cal.asked)
+	}
+
+	// The week's gap dismissed is the whole campaign's gap dismissed.
+	gapKey := out.Findings[0].Key
+	whole, err := checkCalendar(ctx, d, CheckCalendarInput{WholeCampaign: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Early is outside the campaign, and on a Saturday.
+	if whole.Window != nil || whole.OutsideWindow != 0 || len(whole.Findings) != 3 {
+		t.Fatalf("whole = %+v", whole)
+	}
+	if !slices.ContainsFunc(whole.Findings, func(f FindingOut) bool { return f.Key == gapKey }) {
+		t.Fatal("the week's gap has another key than the campaign's")
+	}
+
+	// A dismissed finding elsewhere isn't counted as left out.
+	for _, f := range whole.Findings {
+		if f.Code == calendarcheck.CodeOutsideWindow {
+			dismissals.keys[f.Key] = true
+		}
+	}
+	if out, _ = checkCalendar(ctx, d, CheckCalendarInput{}); out.OutsideWindow != 1 {
+		t.Fatalf("outside = %d, want the dismissed one left uncounted", out.OutsideWindow)
+	}
+
+	// Days by name win over the screen's.
+	out, err = checkCalendar(ctx, d, CheckCalendarInput{From: "2027-03-20", To: "2027-03-31"})
+	if err != nil || out.Window.From != "2027-03-20" || len(out.Findings) != 1 || out.Findings[0].Message != "nothing is planned from 20 Mar to 31 Mar" {
+		t.Fatalf("named days = %+v, %v", out, err)
+	}
+	_, err = checkCalendar(ctx, d, CheckCalendarInput{From: "2027-03-20"})
+	refused(t, err)
+
+	// Another campaign's calendar leaves this campaign's check whole.
+	other := calendarTurn(t, viewcontext.Scope{Kind: models.AssistantScopeCampaign, ID: "c2"}, "2027-03-01", "2027-03-07")
+	if out, err = checkCalendar(other, d, CheckCalendarInput{CampaignID: "c1"}); err != nil || out.Window != nil {
+		t.Fatalf("other campaign's calendar = %+v, %v", out, err)
+	}
+}
+
+// A post the calendar's filter hides isn't on view, though dated in the
+// week.
+func TestCheckCalendar_FilterHidesPosts(t *testing.T) {
+	d, posts, _ := repairDeps()
+	// A draft due within the week on screen, which the filter hides.
+	posts.posts = append(posts.posts, models.Post{ID: "p4", Title: "Soon", Status: models.PostStatusDraft, PlatformID: "li", ScheduledAt: new(time.Now().UTC().AddDate(0, 0, 1))})
+	today := time.Now().UTC()
+	from, to := today.AddDate(0, 0, -1).Format(time.DateOnly), today.AddDate(0, 0, 5).Format(time.DateOnly)
+
+	d.Calendar = &onCalendar{}
+	out, err := checkCalendar(calendarTurn(t, campaign1, from, to), d, CheckCalendarInput{})
+	if err != nil || !slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == calendarcheck.CodeNotReadySoon }) {
+		t.Fatalf("shown = %+v, %v", out, err)
+	}
+	d.Calendar = &onCalendar{hidden: map[string]bool{"p4": true}}
+	out, err = checkCalendar(calendarTurn(t, campaign1, from, to), d, CheckCalendarInput{})
+	if err != nil || slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == calendarcheck.CodeNotReadySoon }) {
+		t.Fatalf("hidden = %+v, %v", out, err)
 	}
 }

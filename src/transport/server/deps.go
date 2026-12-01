@@ -352,6 +352,7 @@ func (d *deps) initGenkit(ctx context.Context) error {
 // genkitDeps collects the repositories and config the genkit flows need.
 func (d *deps) genkitDeps() genkitDeps {
 	r := d.r
+	views := viewresolve.New(r.entityTitleRepo, r.ideaRepo, r.pieceRepo, r.postRepo).WithThreads(r.assistantMessageRepo)
 	return genkitDeps{
 		cfg:      d.cfg,
 		hub:      d.hub,
@@ -439,6 +440,7 @@ func (d *deps) genkitDeps() genkitDeps {
 			Attachments:       r.postAttachmentRepo,
 			Links:             r.postIdeaRepo,
 			Dismissals:        r.dismissalRepo,
+			Calendar:          views,
 			Analytics:         d.analytics.Service(),
 			Brand:             r.brandRepo,
 			Series:            d.svc.series,
@@ -458,7 +460,7 @@ func (d *deps) genkitDeps() genkitDeps {
 			Proposals:  r.proposalRepo,
 			Messages:   r.assistantMessageRepo,
 			Events:     d.hub,
-			Views:      viewresolve.New(r.entityTitleRepo, r.ideaRepo, r.pieceRepo, r.postRepo).WithThreads(r.assistantMessageRepo),
+			Views:      views,
 			SavedViews: r.savedViewRepo,
 			SavedViewLists: savedviews.New(r.savedViewRepo, d.hub,
 				ideas.NewSurface(r.ideaRepo), assets.NewSurface(r.pieceRepo)),

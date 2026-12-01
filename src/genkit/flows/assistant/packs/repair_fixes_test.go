@@ -103,7 +103,7 @@ func TestCheckCalendar_PostTypeFixes(t *testing.T) {
 	ctx, _ := turn(t, campaign1, nil)
 	ctx = assistantkit.WithProposalSink(ctx, sink)
 
-	out, err := checkCalendar(ctx, d, CampaignRef{})
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestCheckCalendar_PostTypeFixes(t *testing.T) {
 
 	// Without a way to delete posts, that fix isn't offered.
 	d.Remove = nil
-	out, err = checkCalendar(ctx, d, CampaignRef{})
+	out, err = checkCalendar(ctx, d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestCheckCalendar_MovePostFix(t *testing.T) {
 	ctx, _ := turn(t, campaign1, nil)
 	ctx = assistantkit.WithProposalSink(ctx, sink)
 
-	out, err := checkCalendar(ctx, d, CampaignRef{})
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestCheckCalendar_PlatformNotTargetedFixes(t *testing.T) {
 	ctx, _ := turn(t, campaign1, nil)
 	ctx = assistantkit.WithProposalSink(ctx, sink)
 
-	out, err := checkCalendar(ctx, d, CampaignRef{})
+	out, err := checkCalendar(ctx, d, CheckCalendarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
