@@ -1,6 +1,7 @@
 package packs
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -586,12 +587,21 @@ func TestRevisePost_KeepsThePostsGrounding(t *testing.T) {
 // days under its filter, and keeps the view it was asked about.
 type onCalendar struct {
 	draws map[string]bool
+	loc   *time.Location
 	asked *viewcontext.ViewContext
 }
 
 func (o *onCalendar) OnScreen(_ context.Context, v *viewcontext.ViewContext, ids []string) ([]string, error) {
 	o.asked = v
 	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !o.draws[id] }), nil
+}
+
+// Days reads the window's days in loc, UTC when nil.
+func (o *onCalendar) Days(v *viewcontext.ViewContext) (from, until time.Time, err error) {
+	loc := cmp.Or(o.loc, time.UTC)
+	from, _ = time.ParseInLocation(time.DateOnly, v.Window.From, loc)
+	to, _ := time.ParseInLocation(time.DateOnly, v.Window.To, loc)
+	return from, to.AddDate(0, 0, 1), nil
 }
 
 func calendarTurn(t *testing.T, scope viewcontext.Scope, from, to string) context.Context {
@@ -697,5 +707,47 @@ func TestCheckCalendar_FilterHidesPosts(t *testing.T) {
 	}
 	if out.OutsideWindow != shownOutside {
 		t.Fatalf("outside = %d, want %d: the hidden post's finding counted as other days", out.OutsideWindow, shownOutside)
+	}
+}
+
+// Which days a post is on is the screen's to say, in its timezone: a post
+// hidden by the filter on the screen's days isn't counted as about other
+// days though its campaign date is after them, and one on the screen's next
+// day is, though its campaign date is in them.
+func TestCheckCalendar_ScreenTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		name, tz string
+		at       time.Time
+		outside  int
+	}{
+		// 05:00 on 8 March in Tokyo, 20:00 on 7 March on a UTC screen. The
+		// other days hold Early, outside the campaign and on a Saturday, and
+		// the silence from 9 March; not the hidden post.
+		{"screen's day, campaign's next", "Asia/Tokyo", time.Date(2027, 3, 7, 20, 0, 0, 0, time.UTC), 3},
+		// 19:00 on 7 March in Los Angeles, 03:00 on 8 March on a UTC screen.
+		// The other days hold Early, outside the campaign (a Friday there),
+		// the silence from 8 March, and the hidden post.
+		{"campaign's day, screen's next", "America/Los_Angeles", time.Date(2027, 3, 8, 3, 0, 0, 0, time.UTC), 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, posts, _ := repairDeps()
+			d.Campaigns.(*memCampaigns).c.Timezone = tc.tz
+			posts.posts[0].Status = models.PostStatusReadyForPublish
+			// On a platform the campaign doesn't target, and hidden by the
+			// screen's filter.
+			posts.posts = append(posts.posts, models.Post{ID: "p5", Title: "Elsewhere", Status: models.PostStatusDraft, PlatformID: "x", ScheduledAt: new(tc.at)})
+			d.Calendar = &onCalendar{draws: map[string]bool{"p2": true, "p3": true}}
+
+			out, err := checkCalendar(calendarTurn(t, campaign1, "2027-03-01", "2027-03-07"), d, CheckCalendarInput{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == calendarcheck.CodePlatformNotTargeted }) {
+				t.Fatalf("hidden post shown: %+v", out.Findings)
+			}
+			if out.OutsideWindow != tc.outside {
+				t.Fatalf("outside = %d, want %d", out.OutsideWindow, tc.outside)
+			}
+		})
 	}
 }
