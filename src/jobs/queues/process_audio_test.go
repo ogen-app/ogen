@@ -68,12 +68,16 @@ func (b presignBlob) Delete(_ context.Context, key string) error {
 }
 
 type fakeExtractions struct {
-	updates int
-	m       map[string]*models.AudioExtraction
+	updates   int
+	m         map[string]*models.AudioExtraction
+	createErr error
 }
 
 func (f *fakeExtractions) key(assetID, runKey string) string { return assetID + "|" + runKey }
 func (f *fakeExtractions) Create(_ context.Context, e *models.AudioExtraction) error {
+	if f.createErr != nil {
+		return f.createErr
+	}
 	if f.m == nil {
 		f.m = map[string]*models.AudioExtraction{}
 	}
@@ -409,6 +413,20 @@ func TestProcessAudio_SilentIsTerminal(t *testing.T) {
 	}
 	if ext.m["a3|run-1"].Status != models.AudioExtractionStatusFailed {
 		t.Fatalf("extraction not marked failed")
+	}
+}
+
+// TestProcessAudio_AssetDeletedBeforeRun: an asset deleted after the upload
+// enqueued its job ends the job without a retry, a probe or a status.
+func TestProcessAudio_AssetDeletedBeforeRun(t *testing.T) {
+	client := &fakeAudioClient{probe: &audio.ProbeResult{DurationMs: 30_000}}
+	ext, status := &fakeExtractions{createErr: assetFKErr}, &fakeStatus{}
+	deps := baseAudioDeps(client, ext, &fakeSegments{}, &fakeUtterances{}, status, &fakeChunks{})
+	if err := newAudioProc(deps).process(t.Context(), ProcessAudioTask{AssetID: "d1", RunKey: "run-1", StorageKey: "assets/d1/original.mp3"}, false); err != nil {
+		t.Fatalf("deleted asset must not retry: %v", err)
+	}
+	if client.probeCalls != 0 || status.last() != "" {
+		t.Fatalf("deleted asset: probe calls %d, status %q; want none", client.probeCalls, status.last())
 	}
 }
 

@@ -240,4 +240,10 @@ func TestEnsureExtractionRun(t *testing.T) {
 	if err == nil || err.Error() != "process_x a1: create extraction: dup" || store.gets != 2 {
 		t.Fatalf("create failure: err %v gets %d", err, store.gets)
 	}
+
+	store = &fakeRunStore{createErr: assetFKErr}
+	_, err = ensureExtractionRun(ctx, store, "process_x", "a1", "r", newRun)
+	if !errors.Is(err, errAssetGone) {
+		t.Fatalf("asset gone: err %v, want errAssetGone", err)
+	}
 }
