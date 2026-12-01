@@ -223,6 +223,9 @@ func (p *ProcessAudioProcessor) step(ctx context.Context, in StepInput) (StepOut
 		return p.start(ctx, task, in.lastAttempt())
 	}
 	ext, err := p.ensureExtraction(ctx, task)
+	if errors.Is(err, errAssetGone) {
+		return done("skipped_deleted")
+	}
 	if err != nil {
 		return retry("process_audio", err)
 	}
@@ -261,6 +264,9 @@ func (p *ProcessAudioProcessor) start(ctx context.Context, in ProcessAudioTask, 
 	}
 
 	ext, err := p.ensureExtraction(ctx, in)
+	if errors.Is(err, errAssetGone) {
+		return done("skipped_deleted")
+	}
 	if err != nil {
 		return retry("process_audio", err)
 	}

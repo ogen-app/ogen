@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -21,9 +22,11 @@ type fakeImageClient struct {
 	gotOpts imageclient.ExtractOptions
 	// during runs inside Extract, e.g. to simulate a user edit mid-run.
 	during func()
+	calls  int
 }
 
 func (f *fakeImageClient) Extract(_ context.Context, opts imageclient.ExtractOptions) (*imageclient.ExtractResult, error) {
+	f.calls++
 	f.gotOpts = opts
 	if f.during != nil {
 		f.during()
@@ -37,6 +40,7 @@ type fakeImageAssets struct {
 	alt      string
 	setAlt   bool
 	wrote    bool
+	getErr   error
 }
 
 func (f *fakeImageAssets) UpdateStatus(_ context.Context, _, status string) error {
@@ -45,6 +49,9 @@ func (f *fakeImageAssets) UpdateStatus(_ context.Context, _, status string) erro
 }
 func (f *fakeImageAssets) CreatorOf(context.Context, string) (string, error) { return "", nil }
 func (f *fakeImageAssets) GetByID(_ context.Context, id string) (*models.Asset, error) {
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	return &models.Asset{ID: id, Content: f.content}, nil
 }
 func (f *fakeImageAssets) SetImageResult(_ context.Context, _, prevContent, content, altText string, setAlt bool) error {
@@ -77,13 +84,17 @@ func (f *fakeImageFiles) Upsert(_ context.Context, file *models.AssetFile) error
 }
 
 type fakeImageExtractions struct {
-	ext    *models.ImageExtraction
-	create int
-	update int
+	ext       *models.ImageExtraction
+	create    int
+	update    int
+	createErr error
 }
 
 func (f *fakeImageExtractions) Create(_ context.Context, e *models.ImageExtraction) error {
 	f.create++
+	if f.createErr != nil {
+		return f.createErr
+	}
 	f.ext = e
 	return nil
 }
@@ -422,6 +433,55 @@ func TestProcessImage_DisabledClientNoOp(t *testing.T) {
 	}
 	if len(assets.statuses) != 0 {
 		t.Fatalf("disabled client must not touch status, saw %v", assets.statuses)
+	}
+}
+
+// assetFKErr is the error Postgres returns for a run created for an asset that
+// no longer exists.
+var assetFKErr = &pgconn.PgError{Code: "23503", ConstraintName: "image_extractions_asset_id_fkey"}
+
+// TestProcessImage_AssetDeletedBeforeRun: an asset deleted after the upload
+// enqueued its job ends the job without a retry, a vision call or a status.
+func TestProcessImage_AssetDeletedBeforeRun(t *testing.T) {
+	client := &fakeImageClient{}
+	deps, assets, _, _, exts := baseImageDeps(client)
+	exts.createErr = assetFKErr
+	if err := newImageProc(deps).process(t.Context(), ProcessImageTask{AssetID: "d1", StorageKey: "assets/d1/original.png", RunKey: "run-1"}, false); err != nil {
+		t.Fatalf("deleted asset must not retry: %v", err)
+	}
+	if client.calls != 0 || len(assets.statuses) != 0 {
+		t.Fatalf("deleted asset: extract calls %d, statuses %v; want none", client.calls, assets.statuses)
+	}
+}
+
+// TestProcessImage_AssetDeletedDuringRun: a delete while the vision call is
+// out cascades the run away; the next step ends the job instead of retrying.
+func TestProcessImage_AssetDeletedDuringRun(t *testing.T) {
+	client := &fakeImageClient{res: &imageclient.ExtractResult{Description: "a chart"}}
+	deps, assets, _, blocks, exts := baseImageDeps(client)
+	client.during = func() {
+		exts.ext = nil
+		exts.createErr = assetFKErr
+	}
+	if err := newImageProc(deps).process(t.Context(), ProcessImageTask{AssetID: "d2", StorageKey: "assets/d2/original.png", RunKey: "run-1"}, false); err != nil {
+		t.Fatalf("asset deleted mid-run must not retry: %v", err)
+	}
+	if assets.wrote || blocks.calls != 0 {
+		t.Fatal("asset deleted mid-run: the result must not be persisted")
+	}
+}
+
+// TestProcessImage_AssetDeletedBeforeLoad: an asset gone by the time the run
+// loads it ends the job.
+func TestProcessImage_AssetDeletedBeforeLoad(t *testing.T) {
+	client := &fakeImageClient{}
+	deps, assets, _, _, _ := baseImageDeps(client)
+	assets.getErr = sql.ErrNoRows
+	if err := newImageProc(deps).process(t.Context(), ProcessImageTask{AssetID: "d3", StorageKey: "assets/d3/original.png", RunKey: "run-1"}, false); err != nil {
+		t.Fatalf("deleted asset must not retry: %v", err)
+	}
+	if client.calls != 0 {
+		t.Fatalf("deleted asset: extract calls %d, want 0", client.calls)
 	}
 }
 

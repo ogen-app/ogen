@@ -13,6 +13,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/modelconfig"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/embedopts"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/notify"
@@ -198,9 +199,15 @@ type extractionRunStore[T any] interface {
 	Create(ctx context.Context, e *T) error
 }
 
+// errAssetGone reports that the asset an ingest run belongs to no longer
+// exists: it was deleted after the upload enqueued the job, or mid-run (the
+// delete cascades the run). Retrying cannot bring it back.
+var errAssetGone = errors.New("asset deleted")
+
 // ensureExtractionRun loads the (asset, run_key) extraction or creates the
 // fresh one built by newRun. A concurrent create loses to the unique index and
-// reloads the winner.
+// reloads the winner. A create refused by the asset foreign key returns
+// errAssetGone.
 func ensureExtractionRun[T any](ctx context.Context, store extractionRunStore[T], op, assetID, runKey string, newRun func(id string) *T) (*T, error) {
 	ext, err := store.GetByAssetAndRunKey(ctx, assetID, runKey)
 	if err == nil {
@@ -217,6 +224,9 @@ func ensureExtractionRun[T any](ctx context.Context, store extractionRunStore[T]
 	if err := store.Create(ctx, ext); err != nil {
 		if again, gErr := store.GetByAssetAndRunKey(ctx, assetID, runKey); gErr == nil {
 			return again, nil
+		}
+		if repository.IsForeignKeyViolation(err) {
+			return nil, fmt.Errorf("%s %s: create extraction: %w", op, assetID, errAssetGone)
 		}
 		return nil, fmt.Errorf("%s %s: create extraction: %w", op, assetID, err)
 	}

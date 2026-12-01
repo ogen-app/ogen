@@ -192,6 +192,9 @@ func (p *ProcessImageProcessor) step(ctx context.Context, in StepInput) (StepOut
 		return p.start(ctx, task, in.lastAttempt())
 	}
 	ext, err := p.ensureExtraction(ctx, task)
+	if errors.Is(err, errAssetGone) {
+		return done("skipped_deleted")
+	}
 	if err != nil {
 		return retry("process_image", err)
 	}
@@ -226,6 +229,9 @@ func (p *ProcessImageProcessor) start(ctx context.Context, in ProcessImageTask, 
 	}
 
 	ext, err := p.ensureExtraction(ctx, in)
+	if errors.Is(err, errAssetGone) {
+		return done("skipped_deleted")
+	}
 	if err != nil {
 		return retry("process_image", err)
 	}
@@ -255,6 +261,9 @@ func (p *ProcessImageProcessor) start(ctx context.Context, in ProcessImageTask, 
 		}
 	}
 	before, err := p.Deps.Assets.GetByID(ctx, in.AssetID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return done("skipped_deleted")
+	}
 	if err != nil {
 		return retry("process_image "+in.AssetID+": load asset", err)
 	}
