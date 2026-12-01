@@ -150,6 +150,9 @@ type Finding struct {
 	// scope tells apart findings of one code over the same posts, such as
 	// the goal's periods, in the key.
 	scope string
+	// from and to are the days a gap or a goal period covers, both
+	// included; zero on a finding about posts.
+	from, to time.Time
 }
 
 // PostRef is a finding's post: its title, and its day in the campaign's
@@ -196,6 +199,57 @@ func Check(c *models.Campaign, posts []models.Post, ideas map[string][]models.Li
 	}
 	slices.SortStableFunc(out, bySeverity)
 	return out
+}
+
+// Within splits Check's findings into those about the days from..to, both
+// included, and the rest, each in order. A finding about posts is about the
+// days when one of its posts is dated in them and shown keeps it (nil keeps
+// every post); a gap or goal period is when it overlaps them. A gap is cut
+// to the days, its fix too, and keeps its key, so dismissing either one
+// dismisses both.
+func Within(fs []Finding, from, to time.Time, shown func(id string) bool) (in, out []Finding) {
+	first, last := from.Format(time.DateOnly), to.Format(time.DateOnly)
+	onView := func(p PostRef) bool {
+		return p.Date != "" && p.Date >= first && p.Date <= last && (shown == nil || shown(p.ID))
+	}
+	for _, f := range fs {
+		switch {
+		case f.from.IsZero() && slices.ContainsFunc(f.Posts, onView):
+			in = append(in, f)
+		case f.from.IsZero(), f.to.Before(from), f.from.After(to):
+			out = append(out, f)
+		case f.Code == CodeGap:
+			in = append(in, cutGap(f, from, to))
+		default:
+			in = append(in, f)
+		}
+	}
+	return in, out
+}
+
+// cutGap is a gap cut to the days from..to it overlaps; its detail keeps
+// the whole silence.
+func cutGap(f Finding, from, to time.Time) Finding {
+	a, b := later(f.from, from), f.to
+	if to.Before(b) {
+		b = to
+	}
+	if a.Equal(f.from) && b.Equal(f.to) {
+		return f
+	}
+	f.Message = fmt.Sprintf("nothing is planned from %s to %s", a.Format("2 Jan"), b.Format("2 Jan"))
+	if a.Equal(b) {
+		f.Message = "nothing is planned on " + a.Format("2 Jan")
+	}
+	f.Detail = fmt.Sprintf("The calendar is empty from %s to %s, %d days; the longest quiet the check lets pass is %d days.",
+		f.from.Format("2 Jan"), f.to.Format("2 Jan"), days(f.from, f.to)+1, GapDays)
+	f.Fixes = slices.Clone(f.Fixes)
+	for i := range f.Fixes {
+		if f.Fixes[i].Kind == FixPlanWindow {
+			f.Fixes[i].From, f.Fixes[i].To = a.Format(time.DateOnly), b.Format(time.DateOnly)
+		}
+	}
+	return f
 }
 
 // dateChecks are the findings about the posts' dates: due soon and not
@@ -258,7 +312,7 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 	out = append(out, crowded(crowd, movableCrowd, redistribute)...)
 	if dated {
 		for _, g := range gaps(start, end, scheduled) {
-			out = append(out, Finding{Code: CodeGap, Severity: SeverityInfo,
+			out = append(out, Finding{Code: CodeGap, Severity: SeverityInfo, from: g[0], to: g[1],
 				Message: fmt.Sprintf("nothing is planned from %s to %s", g[0].Format("2 Jan"), g[1].Format("2 Jan")),
 				Detail:  fmt.Sprintf("%d days with nothing on the calendar; the longest quiet the check lets pass is %d days.", days(g[0], g[1])+1, GapDays),
 				Fixes:   []Fix{{Kind: FixPlanWindow, Title: "Plan ideas for these days", From: g[0].Format(time.DateOnly), To: g[1].Format(time.DateOnly)}}})

@@ -173,3 +173,50 @@ func TestCheck_UndatedCampaign(t *testing.T) {
 		t.Fatalf("an undated campaign with every day enabled = %v", codes(got))
 	}
 }
+
+// A week of a long campaign keeps only what is about that week: its posts,
+// the silence cut to its days with the fix and key of the whole one, and
+// the month it falls in; the later months are left out.
+func TestWithin(t *testing.T) {
+	c := &models.Campaign{ID: "c", StartDate: at("2026-12-01T00:00"), EndDate: at("2027-03-31T00:00"),
+		EstimatedPostCount: new(5), GoalCadence: "month"}
+	posts := []models.Post{
+		{ID: "s", Status: models.PostStatusScheduled, PlatformID: "li", ScheduledAt: at("2026-12-01T09:00")},
+		{ID: "d", Title: "Draft", Status: models.PostStatusDraft, PlatformID: "x", ScheduledAt: at("2026-12-03T09:00")},
+	}
+	all := Check(c, posts, nil, *at("2026-12-01T08:00"))
+	from, to := *at("2026-11-30T00:00"), *at("2026-12-06T00:00")
+
+	in, out := Within(all, from, to, nil)
+	if got := codes(in); !slices.Equal(got, []string{CodeNotReadySoon, CodeGap, CodeGoalShort}) {
+		t.Fatalf("in = %v", got)
+	}
+	if got := codes(out); !slices.Equal(got, []string{CodeGoalShort, CodeGoalShort, CodeGoalShort}) {
+		t.Fatalf("out = %v", got)
+	}
+	gap, whole := find(in, CodeGap), find(all, CodeGap)
+	if gap.Message != "nothing is planned from 4 Dec to 6 Dec" || !strings.HasPrefix(gap.Detail, "The calendar is empty from 4 Dec to 31 Mar, 118 days") {
+		t.Fatalf("gap = %q / %q", gap.Message, gap.Detail)
+	}
+	if fx := gap.Fixes[0]; fx.From != "2026-12-04" || fx.To != "2026-12-06" {
+		t.Fatalf("gap fix = %+v", fx)
+	}
+	if gap.Key != whole.Key || whole.Fixes[0].To != "2027-03-31" || whole.Message != "nothing is planned from 4 Dec to 31 Mar" {
+		t.Fatalf("whole gap changed: %+v", whole)
+	}
+	if goal := find(in, CodeGoalShort); !strings.HasPrefix(goal.Message, "Dec 2026 has 2 of the 5") {
+		t.Fatalf("goal = %q", goal.Message)
+	}
+
+	// A post the screen's filter hides is off view, though dated in the week.
+	in, out = Within(all, from, to, func(id string) bool { return id != "d" })
+	if find(in, CodeNotReadySoon) != nil || find(out, CodeNotReadySoon) == nil {
+		t.Fatalf("hidden post kept: %v", codes(in))
+	}
+
+	// A silence inside the days is left whole.
+	in, _ = Within(all, from, *at("2027-04-30T00:00"), nil)
+	if gap := find(in, CodeGap); gap.Message != whole.Message || gap.Fixes[0].To != "2027-03-31" {
+		t.Fatalf("whole gap cut: %+v", gap)
+	}
+}

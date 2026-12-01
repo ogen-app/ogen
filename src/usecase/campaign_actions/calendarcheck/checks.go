@@ -334,18 +334,18 @@ func (k *calendar) goal() []Finding {
 		}
 		target := share(*c.EstimatedPostCount, cadence, from, until)
 		n := k.within(from, until)
-		scope := from.Format(time.DateOnly)
+		scope, last := from.Format(time.DateOnly), until.AddDate(0, 0, -1)
 		switch {
 		case n < target:
-			f := Finding{Code: CodeGoalShort, Severity: SeverityInfo, scope: scope, Fixes: []Fix{},
+			f := Finding{Code: CodeGoalShort, Severity: SeverityInfo, scope: scope, from: from, to: last, Fixes: []Fix{},
 				Message: fmt.Sprintf("%s has %d of the %d posts the goal asks for", w.Label, n, target), Detail: rule}
 			if first := later(from, k.today); first.Before(until) {
 				f.Fixes = append(f.Fixes, Fix{Kind: FixPlanWindow, Title: fmt.Sprintf("Plan %d more for %s", target-n, w.Label),
-					From: first.Format(time.DateOnly), To: until.AddDate(0, 0, -1).Format(time.DateOnly), Count: target - n})
+					From: first.Format(time.DateOnly), To: last.Format(time.DateOnly), Count: target - n})
 			}
 			out = append(out, f)
 		case n > target+target/2:
-			out = append(out, Finding{Code: CodeGoalOver, Severity: SeverityInfo, scope: scope, Fixes: []Fix{},
+			out = append(out, Finding{Code: CodeGoalOver, Severity: SeverityInfo, scope: scope, from: from, to: last, Fixes: []Fix{},
 				Message: fmt.Sprintf("%s has %d posts, well over the goal's %d", w.Label, n, target),
 				Detail:  rule + " Fine to keep; ignore it to stop hearing about it."})
 		}

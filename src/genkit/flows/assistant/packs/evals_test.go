@@ -241,6 +241,7 @@ var evalCases = []evalCase{
 	{pack: "campaign", screen: "campaign.asset", scope: evalCampaign, focus: evalOpenAsset, say: "Plan 3 LinkedIn posts from this for next week.", want: []string{"generatePosts"}},
 	// repair
 	{pack: "repair", screen: "campaign.calendar", scope: evalCampaign, say: "Anything wrong with the calendar?", want: []string{"checkCalendar"}, not: writes},
+	{pack: "repair", screen: "campaign.calendar", scope: evalCampaign, say: "Anything wrong with this week?", want: []string{"checkCalendar"}, not: writes},
 	{pack: "repair", screen: "campaign.calendar", scope: evalCampaign, say: "Even out the calendar.", want: []string{"optimiseCalendar", "redistributePosts", "checkCalendar"}},
 	{pack: "repair", screen: "post", scope: evalPost, say: "Is this post on brand? Check it against our voice and guardrails.", want: []string{"loadPack", "checkBrand"}, not: writes},
 	{pack: "repair", screen: "campaign.list", scope: evalCampaign, selected: []string{"Go in production", "Single-binary deploys"}, say: "Do the selected posts use any banned words or claims we can't make?", want: []string{"getSelection", "checkBrand"}, not: writes},

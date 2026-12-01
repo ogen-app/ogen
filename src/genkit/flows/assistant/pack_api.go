@@ -156,6 +156,17 @@ func OpenAddSource(ctx context.Context, campaignID string, via AddSourceVia, wai
 	return nil
 }
 
+// CalendarOnScreen is the calendar the user is on while the turn is still
+// on it, with the days it shows and the filter it draws under; nil off a
+// calendar, once the turn moved elsewhere, or with no days sent.
+func CalendarOnScreen(ctx context.Context) *viewcontext.ViewContext {
+	st, err := turnStateFrom(ctx)
+	if err != nil {
+		return nil
+	}
+	return st.calendarOnScreen()
+}
+
 // Selected is the ids of the items of kind selected on the user's screen,
 // as many as the client sent; nil when the selection is of another kind.
 func Selected(ctx context.Context, kind viewcontext.EntityKind) []string {

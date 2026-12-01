@@ -50,8 +50,8 @@ func repairPack(d Deps) assistant.Pack {
 		End:   endResults(repairPackName),
 		Define: func(g *genkit.Genkit) ([]assistantkit.Spec, error) {
 			check := genkit.DefineTool(g, "checkCalendar",
-				"Checks a campaign's calendar: posts outside its dates or on days it doesn't publish, crowded days and slots, long silences, goal periods short of posts, posts due soon that aren't written or ready, posts of a type the campaign no longer includes, and posts from one idea or source published close together. Each finding comes with its fixes, offered for the user to confirm.",
-				assistantkit.Wrap(recorded(repairPackName, "checkCalendar", nil, func(ctx context.Context, in CampaignRef) (*CheckCalendarOutput, error) {
+				"Checks a campaign's calendar, over the days the calendar on screen shows unless told otherwise: posts outside its dates or on days it doesn't publish, crowded days and slots, long silences, goal periods short of posts, posts due soon that aren't written or ready, posts of a type the campaign no longer includes, and posts from one idea or source published close together. Each finding comes with its fixes, offered for the user to confirm.",
+				assistantkit.Wrap(recorded(repairPackName, "checkCalendar", nil, func(ctx context.Context, in CheckCalendarInput) (*CheckCalendarOutput, error) {
 					return checkCalendar(ctx, d, in)
 				})), ai.WithStrictSchema(false))
 			optimise := genkit.DefineTool(g, "optimiseCalendar",
@@ -82,7 +82,7 @@ func repairPack(d Deps) assistant.Pack {
 				}), ai.WithStrictSchema(false))
 			specs := []assistantkit.Spec{
 				spec(repairPackName, check, assistantkit.TierRead,
-					`Call this when the user asks what's wrong with the calendar or plan, or to check it — "anything I should fix?", "is the calendar ok?". Relay the findings in order and offer their fixes, which are already offered (proposalId) or are a post to open (navigate to it). A fix moving one post offers its free slots as options; the card shows them, so name the nearest and say the others are there. Don't fix anything they didn't pick. When the user asks to fix one problem by its key (as the campaign's Overview does), check and offer only that finding's fixes.`),
+					`Call this when the user asks what's wrong with the calendar or plan, or to check it — "anything I should fix?", "is the calendar ok?". On a calendar it checks the days on screen: answer about those days only, and when outsideWindow counts more findings, say so in one line and offer to check the whole campaign, without listing them. Pass from and to when the user names other days ("next week"), and wholeCampaign when they ask about the whole campaign or plan, or to fix a finding by its key. Relay the findings in order and offer their fixes, which are already offered (proposalId) or are a post to open (navigate to it). A fix moving one post offers its free slots as options; the card shows them, so name the nearest and say the others are there. Don't fix anything they didn't pick. When the user asks to fix one problem by its key (as the campaign's Overview does), check and offer only that finding's fixes.`),
 				spec(repairPackName, optimise, assistantkit.TierRead,
 					`Call this when the user asks to even out, rebalance or optimise the calendar. It offers the moves; show a few of them (old → new date), say that the scheduled posts stay locked in place, and that the moves run once the user confirms.`),
 				spec(repairPackName, apply, assistantkit.TierProposal,
@@ -148,6 +148,22 @@ type CampaignRef struct {
 	CampaignID string `json:"campaignId,omitempty" jsonschema:"description=Defaults to the thread's campaign"`
 }
 
+// CheckCalendarInput is the campaign to check, and the days to check it
+// over.
+type CheckCalendarInput struct {
+	CampaignID string `json:"campaignId,omitempty" jsonschema:"description=Defaults to the thread's campaign"`
+	From       string `json:"from,omitempty" jsonschema:"description=First day to check, YYYY-MM-DD, with to. Leave both out to check the days the calendar on screen shows"`
+	To         string `json:"to,omitempty" jsonschema:"description=Last day to check, YYYY-MM-DD, with from"`
+	// WholeCampaign checks every day of the campaign, as off a calendar.
+	WholeCampaign bool `json:"wholeCampaign,omitempty" jsonschema:"description=Check every day of the campaign instead: when the user asks about the whole campaign or plan, or to fix a finding by its key"`
+}
+
+// CalendarView keeps the post ids a calendar's view draws: its filter on
+// its window's days; viewresolve.Resolver.
+type CalendarView interface {
+	OnScreen(ctx context.Context, v *viewcontext.ViewContext, ids []string) ([]string, error)
+}
+
 func (d Deps) loadCampaign(ctx context.Context, ref CampaignRef) (*models.Campaign, error) {
 	id := strings.TrimSpace(ref.CampaignID)
 	if id == "" {
@@ -181,16 +197,24 @@ type CheckCalendarOutput struct {
 	// card to show and restore.
 	Dismissed         int          `json:"dismissed,omitempty"`
 	DismissedFindings []FindingOut `json:"dismissedFindings"`
+	// Window is the days the check covered; nil for the whole campaign.
+	// OutsideWindow counts the open findings about other days, left out.
+	Window        *Window `json:"window,omitempty"`
+	OutsideWindow int     `json:"outsideWindow,omitzero"`
 	// CheckedAt is when the calendar was read.
 	CheckedAt time.Time `json:"checkedAt"`
 }
 
-func checkCalendar(ctx context.Context, d Deps, in CampaignRef) (*CheckCalendarOutput, error) {
-	c, err := d.loadCampaign(ctx, in)
+func checkCalendar(ctx context.Context, d Deps, in CheckCalendarInput) (*CheckCalendarOutput, error) {
+	c, err := d.loadCampaign(ctx, CampaignRef{CampaignID: in.CampaignID})
 	if err != nil {
 		return nil, err
 	}
 	posts, err := d.Posts.ListByCampaign(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	days, err := checkDays(ctx, d, c, posts, in)
 	if err != nil {
 		return nil, err
 	}
@@ -206,9 +230,20 @@ func checkCalendar(ctx context.Context, d Deps, in CampaignRef) (*CheckCalendarO
 	}
 	now := time.Now().UTC()
 	out := &CheckCalendarOutput{CampaignID: c.ID, Findings: []FindingOut{}, DismissedFindings: []FindingOut{}, CheckedAt: now}
+	findings := calendarcheck.Check(c, posts, ideas, now)
+	if days != nil {
+		var outside []calendarcheck.Finding
+		findings, outside = calendarcheck.Within(findings, days.from, days.to, days.shown)
+		out.Window = &Window{From: days.from.Format(time.DateOnly), To: days.to.Format(time.DateOnly)}
+		for _, f := range outside {
+			if !dismissed[f.Key] {
+				out.OutsideWindow++
+			}
+		}
+	}
 	// One redistribution fixes every finding that offers it.
 	var redistributeID string
-	for _, f := range calendarcheck.Check(c, posts, ideas, now) {
+	for _, f := range findings {
 		fo := FindingOut{Finding: f, Fixes: []FixOffer{}}
 		if dismissed[f.Key] {
 			out.Dismissed++
@@ -228,6 +263,57 @@ func checkCalendar(ctx context.Context, d Deps, in CampaignRef) (*CheckCalendarO
 	}
 	assistant.Emit(ctx, "calendar_findings", out)
 	return out, nil
+}
+
+// checkWindow is the days a calendar check covers, and which posts are on
+// view in them; shown nil has every post on view.
+type checkWindow struct {
+	from, to time.Time
+	shown    func(id string) bool
+}
+
+// checkDays is the days in names, else the days the calendar on screen
+// shows for c, with the posts its filter draws; nil for the whole campaign.
+func checkDays(ctx context.Context, d Deps, c *models.Campaign, posts []models.Post, in CheckCalendarInput) (*checkWindow, error) {
+	if in.WholeCampaign {
+		return nil, nil
+	}
+	if in.From != "" || in.To != "" {
+		from, errFrom := time.Parse(time.DateOnly, in.From)
+		to, errTo := time.Parse(time.DateOnly, in.To)
+		if errFrom != nil || errTo != nil || to.Before(from) {
+			return nil, assistantkit.Refused("from and to must both be days, YYYY-MM-DD, from no later than to")
+		}
+		return &checkWindow{from: from, to: to}, nil
+	}
+	// Another campaign's calendar says nothing of c's days.
+	v := assistant.CalendarOnScreen(ctx)
+	if v == nil || (v.Scope.Kind == models.AssistantScopeCampaign && v.Scope.ID != c.ID) {
+		return nil, nil
+	}
+	from, errFrom := time.Parse(time.DateOnly, v.Window.From)
+	to, errTo := time.Parse(time.DateOnly, v.Window.To)
+	if errFrom != nil || errTo != nil || to.Before(from) {
+		return nil, nil
+	}
+	w := &checkWindow{from: from, to: to}
+	if d.Calendar == nil {
+		return w, nil
+	}
+	ids := make([]string, len(posts))
+	for i, p := range posts {
+		ids[i] = p.ID
+	}
+	shown, err := d.Calendar.OnScreen(ctx, v, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read the posts on the calendar: %w", err)
+	}
+	on := make(map[string]bool, len(shown))
+	for _, id := range shown {
+		on[id] = true
+	}
+	w.shown = func(id string) bool { return on[id] }
+	return w, nil
 }
 
 // offerFix makes a fix's offer: one shared redistribution (its id kept in

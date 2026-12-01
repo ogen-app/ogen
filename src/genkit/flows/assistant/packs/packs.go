@@ -114,6 +114,10 @@ type Deps struct {
 	PostLogs   repository.PostLogRepository
 	Users      repository.UserRepository
 	Dismissals repository.AssistantDismissalRepository
+	// Calendar keeps the posts the calendar on screen draws under its
+	// filter, for a calendar check of the days on screen; nil narrows the
+	// check by the days alone.
+	Calendar CalendarView
 	// CheckBrief and CheckPosts review a campaign's consistency; nil leaves
 	// reviewCampaign out of the repair pack.
 	CheckBrief func(ctx context.Context, campaignID string, onEvent consistency.OnEventFunc) (*consistency.BriefReview, error)
