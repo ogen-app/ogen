@@ -582,16 +582,16 @@ func TestRevisePost_KeepsThePostsGrounding(t *testing.T) {
 	}
 }
 
-// onCalendar draws every post but those it hides, and keeps the view it was
-// asked about.
+// onCalendar draws the posts it names, as a calendar draws those on its
+// days under its filter, and keeps the view it was asked about.
 type onCalendar struct {
-	hidden map[string]bool
-	asked  *viewcontext.ViewContext
+	draws map[string]bool
+	asked *viewcontext.ViewContext
 }
 
 func (o *onCalendar) OnScreen(_ context.Context, v *viewcontext.ViewContext, ids []string) ([]string, error) {
 	o.asked = v
-	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return o.hidden[id] }), nil
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !o.draws[id] }), nil
 }
 
 func calendarTurn(t *testing.T, scope viewcontext.Scope, from, to string) context.Context {
@@ -606,8 +606,10 @@ func calendarTurn(t *testing.T, scope viewcontext.Scope, from, to string) contex
 // its days, and a count of what lies elsewhere in place of those findings.
 // Asked about the whole campaign, or about days by name, it reads those.
 func TestCheckCalendar_DaysOnScreen(t *testing.T) {
-	d, _, dismissals := repairDeps()
-	cal := &onCalendar{}
+	d, posts, dismissals := repairDeps()
+	// Ready, so Early is never due soon, whenever the test runs.
+	posts.posts[0].Status = models.PostStatusReadyForPublish
+	cal := &onCalendar{draws: map[string]bool{"p2": true, "p3": true}}
 	d.Calendar = cal
 	ctx := calendarTurn(t, campaign1, "2027-03-01", "2027-03-07")
 
@@ -676,14 +678,24 @@ func TestCheckCalendar_FilterHidesPosts(t *testing.T) {
 	today := time.Now().UTC()
 	from, to := today.AddDate(0, 0, -1).Format(time.DateOnly), today.AddDate(0, 0, 5).Format(time.DateOnly)
 
-	d.Calendar = &onCalendar{}
+	soon := func(f FindingOut) bool {
+		return f.Code == calendarcheck.CodeNotReadySoon && slices.Equal(f.PostIDs, []string{"p4"})
+	}
+
+	d.Calendar = &onCalendar{draws: map[string]bool{"p4": true}}
 	out, err := checkCalendar(calendarTurn(t, campaign1, from, to), d, CheckCalendarInput{})
-	if err != nil || !slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == calendarcheck.CodeNotReadySoon }) {
+	if err != nil || !slices.ContainsFunc(out.Findings, soon) {
 		t.Fatalf("shown = %+v, %v", out, err)
 	}
-	d.Calendar = &onCalendar{hidden: map[string]bool{"p4": true}}
+	shownOutside := out.OutsideWindow
+
+	// Hidden, it is neither on view nor counted as about other days.
+	d.Calendar = &onCalendar{}
 	out, err = checkCalendar(calendarTurn(t, campaign1, from, to), d, CheckCalendarInput{})
-	if err != nil || slices.ContainsFunc(out.Findings, func(f FindingOut) bool { return f.Code == calendarcheck.CodeNotReadySoon }) {
+	if err != nil || slices.ContainsFunc(out.Findings, soon) {
 		t.Fatalf("hidden = %+v, %v", out, err)
+	}
+	if out.OutsideWindow != shownOutside {
+		t.Fatalf("outside = %d, want %d: the hidden post's finding counted as other days", out.OutsideWindow, shownOutside)
 	}
 }
