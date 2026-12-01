@@ -192,11 +192,8 @@ func (p *ProcessImageProcessor) step(ctx context.Context, in StepInput) (StepOut
 		return p.start(ctx, task, in.lastAttempt())
 	}
 	ext, err := p.ensureExtraction(ctx, task)
-	if errors.Is(err, errAssetGone) {
-		return done("skipped_deleted")
-	}
 	if err != nil {
-		return retry("process_image", err)
+		return runLoadFailed("process_image", err)
 	}
 	switch st.Phase {
 	case imagePhaseExtract:
@@ -229,11 +226,8 @@ func (p *ProcessImageProcessor) start(ctx context.Context, in ProcessImageTask, 
 	}
 
 	ext, err := p.ensureExtraction(ctx, in)
-	if errors.Is(err, errAssetGone) {
-		return done("skipped_deleted")
-	}
 	if err != nil {
-		return retry("process_image", err)
+		return runLoadFailed("process_image", err)
 	}
 	if ext.Status == models.ImageExtractionStatusComplete {
 		return done("already_complete") // idempotent re-drive of a finished run
