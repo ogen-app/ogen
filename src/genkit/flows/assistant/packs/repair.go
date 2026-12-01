@@ -289,9 +289,11 @@ func checkDays(ctx context.Context, d Deps, c *models.Campaign, posts []models.P
 		}
 		return &checkWindow{from: from, to: to}, nil
 	}
-	// Another campaign's calendar says nothing of c's days.
+	// Another campaign's calendar, or the workspace's narrowed to another
+	// campaign, says nothing of c's days.
 	v := assistant.CalendarOnScreen(ctx)
-	if v == nil || (v.Scope.Kind == models.AssistantScopeCampaign && v.Scope.ID != c.ID) {
+	if v == nil || (v.Scope.Kind == models.AssistantScopeCampaign && v.Scope.ID != c.ID) ||
+		(v.Window.CampaignID != "" && v.Window.CampaignID != c.ID) {
 		return nil, nil
 	}
 	from, errFrom := time.Parse(time.DateOnly, v.Window.From)
