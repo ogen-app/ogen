@@ -60,7 +60,7 @@ type pluginVideoResponse struct {
 
 // PresignVideo godoc
 // @Summary     Start sending a rendered video to a post
-// @Description Returns a presigned PUT URL valid for 30 minutes. PUT the MP4 or WebM bytes to upload_url with the same Content-Type and no Authorization header, then call finalize with s3_key. size_bytes is checked against limits.max_video_bytes from /me and against the workspace's media storage quota.
+// @Description Returns a signed PUT URL valid for 30 minutes, on the assets domain where one is configured. PUT the MP4 or WebM bytes to upload_url with the same Content-Type, a Content-Length and no Authorization header, then call finalize with s3_key. A body larger than limits.max_video_bytes is refused with 413. size_bytes is checked against limits.max_video_bytes from /me and against the workspace's media storage quota.
 // @Tags        plugins
 // @Accept      json
 // @Produce     json
@@ -90,7 +90,7 @@ func (h *FigmaPluginHandler) PresignVideo(c *fiber.Ctx) error {
 	if !slices.Contains(pluginVideoContentTypes, ct) {
 		return rejectCode(c, fiber.StatusUnsupportedMediaType, models.UploadCodeUnsupportedMediaType, "only MP4 and WebM videos are accepted")
 	}
-	out, err := h.attachments.presignVideoUpload(c, post, ct, req.SizeBytes, h.maxVideoBytes())
+	out, err := h.attachments.presignVideoUpload(c, post, ct, req.SizeBytes, h.maxVideoBytes(), h.urls)
 	if err != nil {
 		return attachmentError(c, err)
 	}
@@ -222,12 +222,16 @@ func readPluginFinalizeVideo(c *fiber.Ctx) (pluginFinalizeVideoRequest, error) {
 }
 
 // maxVideoBytes is the plugin's video cap: the configured plugin limit, never
-// above the web app's.
+// above the web app's or what one upload URL can carry.
 func (h *FigmaPluginHandler) maxVideoBytes() int64 {
+	limit := maxVideoUploadBytes()
 	if h.maxPluginVideoBytes > 0 {
-		return min(h.maxPluginVideoBytes, maxVideoUploadBytes())
+		limit = min(limit, h.maxPluginVideoBytes)
 	}
-	return maxVideoUploadBytes()
+	if h.urls != nil && h.urls.MaxPutBytes() > 0 {
+		limit = min(limit, h.urls.MaxPutBytes())
+	}
+	return limit
 }
 
 // videoResponse describes att and the rules it breaks on its post, given the

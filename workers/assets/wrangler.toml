@@ -1,0 +1,25 @@
+# Assets Worker: signed GET/PUT on our own domain, bound to the storage bucket.
+# See README.md for deploying and the API settings it pairs with.
+#
+# The top level is for `wrangler dev` (a local R2 bucket); deploy with
+# `wrangler deploy --env production`. Secrets (SIGNING_KEY, and
+# SIGNING_KEY_PREVIOUS during a rotation) are set with `wrangler secret put`.
+name = "ogen-assets-local"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "ogen-local"
+
+[observability]
+enabled = true
+
+[env.production]
+name = "ogen-assets"
+routes = [{ pattern = "assets.getogen.com", custom_domain = true }]
+
+[[env.production.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "ogen-production"

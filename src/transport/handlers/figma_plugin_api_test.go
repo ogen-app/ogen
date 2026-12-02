@@ -115,6 +115,7 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 			PostAttachments: postAttRepo,
 			MediaPreviews:   repository.NewMediaPreviewRepository(db),
 			Storage:         store,
+			URLs:            &fakeClientURLs{store: store, base: "https://assets.example.com"},
 			Previews:        renderer,
 		}).Register(app)
 
@@ -621,7 +622,9 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 			}
 			return []any{*m.PreviewURL, *m.PreviewWidth, *m.PreviewHeight}
 		}
-		signed := "https://pub.example.com/signed/"
+		// Previews are signed for the assets domain; image-service still gets
+		// storage presigns to render the copies.
+		signed := "https://assets.example.com/"
 
 		media := get()
 		ids := make([]string, len(media))
@@ -635,7 +638,7 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 		Expect(media[6].Kind).To(Equal("pdf"))
 
 		// A JPEG that fits is served as stored.
-		Expect(preview(media[0])).To(Equal([]any{signed + "k/a.jpg", 2160, 2700}))
+		Expect(preview(media[0])).To(Equal([]any{signed + "k/a.jpg?m=GET", 2160, 2700}))
 		// WebP, an oversized PNG and a poster are copied, the WebP once for
 		// both attachments with its bytes.
 		Expect(*media[1].PreviewURL).To(HavePrefix(signed + "t/" + models.DefaultTenantID + "/media-previews/"))

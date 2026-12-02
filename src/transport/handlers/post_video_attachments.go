@@ -92,7 +92,7 @@ func (h *PostAttachmentsHandler) PresignVideo(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
-	out, err := h.presignVideoUpload(c, post, req.ContentType, req.SizeBytes, maxVideoUploadBytes())
+	out, err := h.presignVideoUpload(c, post, req.ContentType, req.SizeBytes, maxVideoUploadBytes(), nil)
 	if err != nil {
 		return attachmentError(c, err)
 	}
@@ -102,8 +102,9 @@ func (h *PostAttachmentsHandler) PresignVideo(c *fiber.Ctx) error {
 // presignVideoUpload mints a presigned PUT for a declared video upload of at
 // most maxBytes. The declared size is checked against media_storage_bytes up
 // front so a workspace over its plan never uploads; finalize re-checks the
-// real size. Upload rejects come back as *attachmentReject.
-func (h *PostAttachmentsHandler) presignVideoUpload(c *fiber.Ctx, post *models.Post, contentType string, size, maxBytes int64) (*presignVideoResponse, error) {
+// real size. Upload rejects come back as *attachmentReject. urls, when set,
+// mints the upload URL in place of the storage's presign, bound to maxBytes.
+func (h *PostAttachmentsHandler) presignVideoUpload(c *fiber.Ctx, post *models.Post, contentType string, size, maxBytes int64, urls storage.ClientURLs) (*presignVideoResponse, error) {
 	if h.storage == nil {
 		return nil, fiber.NewError(fiber.StatusServiceUnavailable, "storage not configured")
 	}
@@ -134,7 +135,12 @@ func (h *PostAttachmentsHandler) presignVideoUpload(c *fiber.Ctx, post *models.P
 	}
 	key := videoKeyPrefix(c, post) + token + videoContentTypeToExt(contentType)
 
-	url, err := h.storage.PresignedPutURL(reqCtx(c), key, contentType, presignPutTTL)
+	var url string
+	if urls != nil {
+		url, err = urls.PutURL(reqCtx(c), key, contentType, maxBytes, presignPutTTL)
+	} else {
+		url, err = h.storage.PresignedPutURL(reqCtx(c), key, contentType, presignPutTTL)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("post_attachments: presign put: %w", err)
 	}

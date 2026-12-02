@@ -1,0 +1,29 @@
+name: assets-worker
+
+# Tests the assets Worker (workers/assets) against the signed URL vectors the
+# Go signer mints; the Go side checks the same file in its own tests. Deploying
+# the Worker is manual: see workers/assets/README.md.
+on:
+  push:
+    branches: [main]
+    paths: ["workers/assets/**"]
+  pull_request:
+    paths: ["workers/assets/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    defaults:
+      run:
+        working-directory: workers/assets
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test

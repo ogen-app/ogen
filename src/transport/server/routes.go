@@ -163,6 +163,7 @@ func registerIntegrationRoutes(app *fiber.App, d *deps) {
 		PostAttachments: r.postAttachmentRepo,
 		MediaPreviews:   r.mediaPreviewRepo,
 		Storage:         d.store,
+		URLs:            storage.NewClientURLs(d.cfg, d.store),
 		Previews:        d.clients.previewRenderer(),
 		BillingGate:     d.billingGate(),
 	}).Register(app)

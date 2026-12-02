@@ -1,0 +1,47 @@
+{
+  "secret": "test-signing-key-0123456789abcdef-0123",
+  "vectors": [
+    {
+      "name": "put",
+      "now": 1800000000,
+      "url": "https://assets.example.com/t/tenant-1/posts/post-1/videos/tok%20en+1.mp4?ct=video%2Fmp4\u0026exp=1800001800\u0026m=PUT\u0026max=52428800\u0026sig=WgXC77DPPj9n4ZpeCksOYLTavS6kSvGkdnBagpS4lf4",
+      "key": "t/tenant-1/posts/post-1/videos/tok en+1.mp4",
+      "exp": 1800001800,
+      "ct": "video/mp4",
+      "max": 52428800,
+      "valid": true
+    },
+    {
+      "name": "get",
+      "now": 1800000000,
+      "url": "https://assets.example.com/t/tenant-1/media-previews/abc-1920?exp=1800001500\u0026m=GET\u0026sig=88-L6z_48GVx1NAKAoXvOfdB8XXPflxa1rRmU44HPKM",
+      "key": "t/tenant-1/media-previews/abc-1920",
+      "exp": 1800001500,
+      "valid": true
+    },
+    {
+      "name": "put expired",
+      "now": 1800001860,
+      "url": "https://assets.example.com/t/tenant-1/posts/post-1/videos/tok%20en+1.mp4?ct=video%2Fmp4\u0026exp=1800001800\u0026m=PUT\u0026max=52428800\u0026sig=WgXC77DPPj9n4ZpeCksOYLTavS6kSvGkdnBagpS4lf4",
+      "key": "t/tenant-1/posts/post-1/videos/tok en+1.mp4",
+      "exp": 0,
+      "valid": false
+    },
+    {
+      "name": "put tampered max",
+      "now": 1800000000,
+      "url": "https://assets.example.com/t/tenant-1/posts/post-1/videos/tok%20en+1.mp4?ct=video%2Fmp4\u0026exp=1800001800\u0026m=PUT\u0026max=99999999\u0026sig=WgXC77DPPj9n4ZpeCksOYLTavS6kSvGkdnBagpS4lf4",
+      "key": "t/tenant-1/posts/post-1/videos/tok en+1.mp4",
+      "exp": 0,
+      "valid": false
+    },
+    {
+      "name": "get tampered key",
+      "now": 1800000000,
+      "url": "https://assets.example.com/t/tenant-1/media-previews/abd-1920?exp=1800001500\u0026m=GET\u0026sig=88-L6z_48GVx1NAKAoXvOfdB8XXPflxa1rRmU44HPKM",
+      "key": "",
+      "exp": 0,
+      "valid": false
+    }
+  ]
+}
