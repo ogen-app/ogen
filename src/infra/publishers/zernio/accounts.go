@@ -11,17 +11,22 @@ import (
 )
 
 // Account mirrors a Zernio social-account object. Zernio's documented
-// schema only confirms _id and platform; the remaining fields here
-// (username, display name, avatar, etc.) are tolerated as zero-values
-// when absent. The full payload is preserved in Raw so future Zernio
-// fields survive into the local raw_json column unchanged.
+// schema only requires _id, platform, profileId and isActive; the remaining
+// fields here (username, display name, picture) are tolerated as
+// zero-values when absent. The full payload is preserved in Raw so future
+// Zernio fields survive into the local raw_json column unchanged.
+//
+// The picture arrives as `profilePicture` (SocialAccount in Zernio's
+// OpenAPI spec), null when the platform gives none. It was once read from
+// an `avatarUrl` key Zernio never sends, which left every account's
+// avatar_url empty (CON-550).
 type Account struct {
 	ID          string          `json:"_id"`
 	ProfileID   string          `json:"profileId,omitempty"`
 	Platform    string          `json:"platform"`
 	Username    string          `json:"username,omitempty"`
 	DisplayName string          `json:"displayName,omitempty"`
-	AvatarURL   string          `json:"avatarUrl,omitempty"`
+	AvatarURL   string          `json:"profilePicture,omitempty"`
 	IsActive    bool            `json:"isActive,omitzero"`
 	CreatedAt   time.Time       `json:"createdAt,omitzero"`
 	UpdatedAt   time.Time       `json:"updatedAt,omitzero"`
@@ -92,7 +97,7 @@ func (a *Account) UnmarshalJSON(data []byte) error {
 		Platform    string          `json:"platform"`
 		Username    string          `json:"username"`
 		DisplayName string          `json:"displayName"`
-		AvatarURL   string          `json:"avatarUrl"`
+		AvatarURL   string          `json:"profilePicture"`
 		IsActive    bool            `json:"isActive"`
 		CreatedAt   time.Time       `json:"createdAt"`
 		UpdatedAt   time.Time       `json:"updatedAt"`

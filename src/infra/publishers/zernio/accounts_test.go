@@ -69,3 +69,27 @@ func TestAccountUnmarshalMalformedProfileID(t *testing.T) {
 		t.Fatalf("expected error on numeric profileId, got %+v", a)
 	}
 }
+
+// The picture is Zernio's `profilePicture` (CON-550). `avatarUrl` is not a
+// Zernio field, and reading it is what left every avatar_url empty.
+func TestAccountUnmarshalProfilePicture(t *testing.T) {
+	raw := []byte(`{"_id":"acc1","platform":"linkedin","profilePicture":"https://media.licdn.com/p.jpg"}`)
+	var a Account
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if a.AvatarURL != "https://media.licdn.com/p.jpg" {
+		t.Errorf("AvatarURL: got %q want the profilePicture URL", a.AvatarURL)
+	}
+}
+
+func TestAccountUnmarshalNullProfilePicture(t *testing.T) {
+	raw := []byte(`{"_id":"acc1","platform":"tiktok","profilePicture":null}`)
+	var a Account
+	if err := json.Unmarshal(raw, &a); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if a.AvatarURL != "" {
+		t.Errorf("AvatarURL: got %q want empty for a null picture", a.AvatarURL)
+	}
+}
