@@ -59,7 +59,7 @@ var _ = Describe("Signed-in hint", func() {
 		hint := hintOf(do(newApp("getogen.com"), http.MethodDelete, "/logout"))
 		Expect(hint).NotTo(BeNil())
 		Expect(hint.Value).To(BeEmpty())
-		Expect(hint.Expires.Before(time.Now())).To(BeTrue())
+		Expect(hint.MaxAge).To(BeNumerically("<", 0))
 	})
 
 	It("leaves responses that do not touch the session alone", func() {

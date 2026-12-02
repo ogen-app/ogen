@@ -4,7 +4,6 @@ import (
 	"net"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
@@ -30,8 +29,10 @@ const SignedInHintCookie = "ogen_signed_in"
 // hint with it, since the browser drops both at the same moment.
 //
 // A session that ends server-side before its expiry (revoked, or logged out
-// in another browser) leaves the hint behind until the app next loads and
-// clears it; the site then shows "Dashboard", which lands on the login page.
+// in another browser) is rejected with a 401 that carries no cookie, so the
+// hint outlives it here. The web app clears the hint from script when its
+// session check finds no user; until then the site shows "Dashboard", which
+// lands on the login page.
 //
 // Mount it before the routes that set the session cookie; with an empty
 // domain it is a no-op.
@@ -57,7 +58,6 @@ func SignedInHint(sessionCookie, domain string) fiber.Handler {
 			HTTPOnly: false,
 		}
 		if len(session.Value()) == 0 {
-			hint.Expires = time.Unix(0, 0)
 			hint.MaxAge = -1
 		} else {
 			hint.Value = "1"
