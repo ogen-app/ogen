@@ -101,9 +101,11 @@ type analyzeState struct {
 	Started time.Time `json:"started"`
 }
 
-// step runs the lens. An edit-triggered run snoozes until the asset has been
-// quiet for the whole edit debounce; snoozing uses no attempt, and the
-// snoozed job still folds in later saves. A run whose asset changed while it
+// step runs the lens. An edit-triggered or backfill run snoozes until the
+// asset has been quiet for the whole edit debounce; snoozing uses no attempt,
+// and the snoozed job still folds in later saves. The backfill picks only
+// quiet assets, so its run waits only when the asset was edited after it was
+// picked. A run whose asset changed while it
 // ran snoozes the same way to read the new text, since the saves it raced
 // were folded into it. With Runs wired the model call runs detached and the
 // job waits on it; a job restarted meanwhile (a deploy) finds the run in
@@ -130,7 +132,7 @@ func (p *AnalyzeAssetProcessor) step(ctx context.Context, in StepInput) (StepOut
 	if st.Token != "" {
 		return p.poll(ctx, task, st, in.lastAttempt())
 	}
-	if task.Reason == assetanalysis.ReasonEdited {
+	if task.Reason == assetanalysis.ReasonEdited || task.Reason == assetanalysis.ReasonBackfill {
 		if wait, _ := p.Deps.Runner.EditWait(ctx, lens, time.Time{}); wait > 0 {
 			return snooze("edit debounce", wait)
 		}

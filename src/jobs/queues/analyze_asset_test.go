@@ -114,16 +114,39 @@ func TestEditedAnalysisSnoozesUntilTheAssetIsQuiet(t *testing.T) {
 	}
 }
 
-func TestOnlyEditedAnalysesWait(t *testing.T) {
+// The backfill picks a note quiet for the whole debounce; one saved again
+// before its job starts waits like an edit-triggered run, so the unfinished
+// text is not read.
+func TestBackfillAnalysisOfANoteEditedSinceSnoozes(t *testing.T) {
+	runner := &fakeAnalysisRunner{editWait: 4 * time.Minute}
+	proc := &queues.AnalyzeAssetProcessor{Deps: queues.AnalysisDeps{Runner: runner}}
+	task := queues.AnalyzeAssetTask{TenantID: "t1", AssetID: "a1", Reason: assetanalysis.ReasonBackfill}
+
+	err := proc.Process(t.Context(), task, false)
+	snooze, ok := errors.AsType[*queues.SnoozeError](err)
+	if !ok || snooze.After != 4*time.Minute || len(runner.ran) != 0 {
+		t.Fatalf("a backfill of a note edited since should snooze, got %v after %d runs", err, len(runner.ran))
+	}
+
+	runner.editWait = 0
+	if err := proc.Process(t.Context(), task, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.ran) != 1 || runner.reasons[0] != assetanalysis.ReasonBackfill {
+		t.Fatalf("ran = %+v reasons = %v", runner.ran, runner.reasons)
+	}
+}
+
+func TestOnlyEditedAndBackfillAnalysesWait(t *testing.T) {
 	runner := &fakeAnalysisRunner{editWait: time.Minute}
 	proc := &queues.AnalyzeAssetProcessor{Deps: queues.AnalysisDeps{Runner: runner}}
-	for _, reason := range []string{assetanalysis.ReasonIngested, assetanalysis.ReasonAttached, assetanalysis.ReasonRetry, assetanalysis.ReasonBackfill} {
+	for _, reason := range []string{assetanalysis.ReasonIngested, assetanalysis.ReasonAttached, assetanalysis.ReasonRetry} {
 		if err := proc.Process(t.Context(), queues.AnalyzeAssetTask{TenantID: "t1", AssetID: "a1", Reason: reason}, false); err != nil {
 			t.Fatalf("%s: %v", reason, err)
 		}
 	}
-	if len(runner.ran) != 4 {
-		t.Fatalf("ran %d of 4 immediate analyses", len(runner.ran))
+	if len(runner.ran) != 3 {
+		t.Fatalf("ran %d of 3 immediate analyses", len(runner.ran))
 	}
 }
 
