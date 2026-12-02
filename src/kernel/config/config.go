@@ -2,6 +2,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/kelseyhightower/envconfig"
@@ -210,6 +213,18 @@ type Config struct {
 	// it only when the bucket (or a CDN in front of it) serves anonymous reads;
 	// a configured STORAGE_PUBLIC_URL alone does not imply that.
 	StoragePublicRead bool `envconfig:"STORAGE_PUBLIC_READ" default:"false"`
+	// AssetsSignedURLBase is the origin of the assets Worker (workers/assets),
+	// e.g. https://assets.getogen.com. When set, the URLs the Figma plugin
+	// uploads videos to and loads board media from are signed for that Worker
+	// with AssetsSigningKey instead of presigned on R2's S3 API host, which a
+	// published plugin may not reach. Empty keeps the R2 presigns.
+	AssetsSignedURLBase string `envconfig:"ASSETS_SIGNED_URL_BASE" default:""`
+	// AssetsSigningKey is the HMAC secret shared with the assets Worker (its
+	// SIGNING_KEY secret); at least 32 characters.
+	AssetsSigningKey string `envconfig:"ASSETS_SIGNING_KEY" default:""`
+	// AssetsMaxPutBytes caps one upload through the assets Worker: the request
+	// body limit of the Cloudflare plan (100 MB on Free and Pro).
+	AssetsMaxPutBytes int64 `envconfig:"ASSETS_MAX_PUT_BYTES" default:"100000000"`
 
 	// PDF parsing microservice. The API streams PDF bytes to
 	// pdf-service over gRPC — exclusively over the Railway private network — and
@@ -570,6 +585,33 @@ func (c *Config) validate() error {
 	// they come out as "/<key>", which resolves against the app's own origin.
 	if c.StorageEndpoint != "" && c.StoragePublicRead && c.StoragePublicURL == "" {
 		return errors.New("STORAGE_PUBLIC_READ=true requires STORAGE_PUBLIC_URL")
+	}
+	return c.validateAssetsSigning()
+}
+
+// minAssetsSigningKeyLen is the shortest ASSETS_SIGNING_KEY accepted;
+// `openssl rand -base64 32` prints 44 characters.
+const minAssetsSigningKeyLen = 32
+
+// validateAssetsSigning rejects a half-configured assets Worker: the plugin
+// would get URLs nothing can serve.
+func (c *Config) validateAssetsSigning() error {
+	if c.AssetsSignedURLBase == "" {
+		if c.AssetsSigningKey != "" {
+			return errors.New("ASSETS_SIGNING_KEY is set without ASSETS_SIGNED_URL_BASE")
+		}
+		return nil
+	}
+	u, err := url.Parse(c.AssetsSignedURLBase)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		return errors.New("ASSETS_SIGNED_URL_BASE must be an origin such as https://assets.example.com")
+	}
+	if len(c.AssetsSigningKey) < minAssetsSigningKeyLen {
+		return fmt.Errorf("ASSETS_SIGNED_URL_BASE requires an ASSETS_SIGNING_KEY of at least %d characters", minAssetsSigningKeyLen)
+	}
+	if c.AssetsMaxPutBytes < 0 {
+		return errors.New("ASSETS_MAX_PUT_BYTES must not be negative")
 	}
 	return nil
 }

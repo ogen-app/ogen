@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	. "github.com/onsi/ginkgo/v2"
@@ -19,6 +20,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 )
 
@@ -42,6 +44,32 @@ type pluginVideoWire struct {
 	Code    string `json:"code"`
 }
 
+// fakeClientURLs serves the storage's presigns until a spec sets base, then
+// mints assets-Worker-style URLs on it, recording the size each PUT allows.
+type fakeClientURLs struct {
+	store    storage.Storage
+	base     string
+	maxBytes int64
+	putMax   int64
+}
+
+func (f *fakeClientURLs) PutURL(ctx context.Context, key, contentType string, maxBytes int64, ttl time.Duration) (string, error) {
+	if f.base == "" {
+		return f.store.PresignedPutURL(ctx, key, contentType, ttl)
+	}
+	f.putMax = maxBytes
+	return f.base + "/" + key + "?m=PUT", nil
+}
+
+func (f *fakeClientURLs) GetURL(ctx context.Context, key string, window, ttl time.Duration) (string, error) {
+	if f.base == "" {
+		return f.store.CacheableGetURL(ctx, key, window, ttl)
+	}
+	return f.base + "/" + key + "?m=GET", nil
+}
+
+func (f *fakeClientURLs) MaxPutBytes() int64 { return f.maxBytes }
+
 // The workspace runs on the seeded Trial tier (media_storage_bytes = 100 MiB);
 // usage is stubbed per spec.
 var _ = Describe("Figma plugin video API", Ordered, func() {
@@ -56,6 +84,7 @@ var _ = Describe("Figma plugin video API", Ordered, func() {
 		app          *fiber.App
 		db           *bun.DB
 		store        *stubStorage
+		urls         *fakeClientURLs
 		prober       *fakeVideoProber
 		hub          eventhub.Hub
 		jane         *models.User
@@ -129,6 +158,7 @@ var _ = Describe("Figma plugin video API", Ordered, func() {
 		assetRepo := repository.NewAssetRepository(db, tagRepo, fileRepo)
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		store = &stubStorage{returnURL: "https://pub.example.com/x", objects: map[string][]byte{}}
+		urls = &fakeClientURLs{store: store}
 		prober = &fakeVideoProber{result: probedMP4()}
 		hub = eventhub.New(eventhub.Config{})
 
@@ -155,6 +185,7 @@ var _ = Describe("Figma plugin video API", Ordered, func() {
 			Assets:        assets,
 			Attachments:   attachments,
 			MaxVideoBytes: pluginCap,
+			URLs:          urls,
 		}).Register(app)
 
 		jane = seedTenantUser(db, "Jane", "jane-video@example.com", "jane-password")
@@ -270,6 +301,43 @@ var _ = Describe("Figma plugin video API", Ordered, func() {
 		Expect(fin.StatusCode).To(Equal(fiber.StatusBadRequest))
 		Expect(out.Code).To(Equal(models.UploadCodeTooLarge))
 		Expect(store.objects).NotTo(HaveKey(key))
+	})
+
+	It("hands out an upload URL on the assets domain, bound to the plugin cap", func() {
+		urls.base = "https://assets.example.com"
+		resp := presign(postID, fiber.Map{"content_type": "video/mp4", "size_bytes": 4096})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var out struct {
+			UploadURL string `json:"upload_url"`
+			S3Key     string `json:"s3_key"`
+		}
+		Expect(json.NewDecoder(resp.Body).Decode(&out)).To(Succeed())
+		Expect(out.UploadURL).To(Equal("https://assets.example.com/" + out.S3Key + "?m=PUT"))
+		Expect(urls.putMax).To(BeEquivalentTo(pluginCap))
+
+		// The upload is still recorded, so the sweep can take it if abandoned.
+		n, err := db.NewSelect().TableExpr("pending_uploads").Where("s3_key = ?", out.S3Key).Count(tenantCtx())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(Equal(1))
+	})
+
+	It("caps a video at what one upload URL can carry, and publishes that cap", func() {
+		urls.base, urls.maxBytes = "https://assets.example.com", 2048
+		resp := presign(postID, fiber.Map{"content_type": "video/mp4", "size_bytes": 2049})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusBadRequest))
+		Expect(errorCode(resp)).To(Equal(models.UploadCodeTooLarge))
+
+		req := httptest.NewRequest(fiber.MethodGet, "/api/plugins/figma/me", nil)
+		req.Header.Set(fiber.HeaderAuthorization, "Bearer "+token)
+		me, err := app.Test(req, -1)
+		Expect(err).NotTo(HaveOccurred())
+		var body struct {
+			Limits struct {
+				MaxVideoBytes int64 `json:"max_video_bytes"`
+			} `json:"limits"`
+		}
+		Expect(json.NewDecoder(me.Body).Decode(&body)).To(Succeed())
+		Expect(body.Limits.MaxVideoBytes).To(BeEquivalentTo(2048))
 	})
 
 	It("refuses with 402 over the media storage budget, at presign and at finalize", func() {

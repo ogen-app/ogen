@@ -59,10 +59,13 @@ type pluginMedia struct {
 
 // pluginMediaResolver lists campaign post media with Figma-ready previews.
 // Copies are rendered by image-service once and recorded in media_previews.
+// store signs the copies' transfers for image-service; urls signs the
+// previews the plugin loads.
 type pluginMediaResolver struct {
 	attachments repository.PostAttachmentRepository
 	previews    repository.MediaPreviewRepository
 	store       storage.Storage
+	urls        storage.ClientURLs
 	renderer    PreviewRenderer
 }
 
@@ -151,7 +154,7 @@ func planPreview(a *models.PostAttachment, kind string) (previewPlan, bool) {
 // attachPreviews fills in the preview of every planned attachment: recorded
 // copies are reused, missing ones rendered, and each signed for GET.
 func (r *pluginMediaResolver) attachPreviews(ctx context.Context, out map[string][]pluginMedia, plans []previewPlan) {
-	if r.store == nil || len(plans) == 0 {
+	if r.store == nil || r.urls == nil || len(plans) == 0 {
 		return
 	}
 	copies := r.copies(ctx, plans)
@@ -164,7 +167,7 @@ func (r *pluginMediaResolver) attachPreviews(ctx context.Context, out map[string
 			}
 			key, w, h = c.S3Key, c.Width, c.Height
 		}
-		url, err := r.store.PresignedGetURL(ctx, key, PresignedURLTTL)
+		url, err := r.urls.GetURL(ctx, key, PresignWindow, PresignedURLTTL)
 		if err != nil {
 			slog.WarnContext(ctx, "presign media preview failed", logging.AttrComponent, "figma_plugin", logging.AttrError, err)
 			continue

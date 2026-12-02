@@ -45,6 +45,8 @@ type FigmaPluginHandler struct {
 	attachments *PostAttachmentsHandler
 	activity    *activity.Recorder
 	media       *pluginMediaResolver
+	// urls signs the storage URLs the plugin uploads to and loads from.
+	urls storage.ClientURLs
 	// maxPluginVideoBytes caps one plugin video; 0 leaves the web app's cap.
 	maxPluginVideoBytes int64
 
@@ -61,7 +63,9 @@ type FigmaPluginHandler struct {
 // (0 = the web app's video cap). PostAttachments, MediaPreviews, Storage and
 // Previews supply the post media of a single campaign: without Storage no
 // previews are signed, without Previews (image-service) only media that Figma
-// takes as stored get one.
+// takes as stored get one. URLs signs the video uploads and previews the
+// plugin is handed; nil uses Storage's presigns, which a published plugin may
+// not reach.
 type FigmaPluginDeps struct {
 	Pairing       *plugins.Service
 	AppBaseURL    string
@@ -77,6 +81,7 @@ type FigmaPluginDeps struct {
 	PostAttachments repository.PostAttachmentRepository
 	MediaPreviews   repository.MediaPreviewRepository
 	Storage         storage.Storage
+	URLs            storage.ClientURLs
 	Previews        PreviewRenderer
 
 	// BillingGate, when set, holds a workspace that must check out first.
@@ -91,6 +96,10 @@ func pluginAuthOptions(gate BillingGate) []AuthOption {
 }
 
 func NewFigmaPluginHandler(d FigmaPluginDeps) *FigmaPluginHandler {
+	urls := d.URLs
+	if urls == nil {
+		urls = storage.PresignedClientURLs(d.Storage)
+	}
 	return &FigmaPluginHandler{
 		pairing:     d.Pairing,
 		appBaseURL:  strings.TrimRight(d.AppBaseURL, "/"),
@@ -102,8 +111,9 @@ func NewFigmaPluginHandler(d FigmaPluginDeps) *FigmaPluginHandler {
 		attachments: d.Attachments,
 		activity:    d.Activity,
 		media: &pluginMediaResolver{
-			attachments: d.PostAttachments, previews: d.MediaPreviews, store: d.Storage, renderer: d.Previews,
+			attachments: d.PostAttachments, previews: d.MediaPreviews, store: d.Storage, urls: urls, renderer: d.Previews,
 		},
+		urls:                urls,
 		maxPluginVideoBytes: d.MaxVideoBytes,
 		startLimiter:        newKeyedRateLimiter(pairingStartsPerMinute, time.Minute),
 		pollLimiter:         newKeyedRateLimiter(pairingPollsPerMinute, time.Minute),
