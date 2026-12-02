@@ -17,7 +17,7 @@ var _ = Describe("Signed-in hint", func() {
 
 	newApp := func(domain string) *fiber.App {
 		app := fiber.New()
-		app.Use(handlers.SignedInHint("c3_session", domain, true))
+		app.Use(handlers.SignedInHint("c3_session", domain))
 		app.Post("/login", func(c *fiber.Ctx) error {
 			c.Cookie(&fiber.Cookie{Name: "c3_session", Value: "tok", Path: "/", Expires: expires, HTTPOnly: true})
 			return c.SendStatus(http.StatusCreated)
