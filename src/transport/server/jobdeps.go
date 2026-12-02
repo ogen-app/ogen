@@ -5,8 +5,10 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/overview"
+	"github.com/ogen-app/ogen/src/usecase/displaycopy"
 	"github.com/ogen-app/ogen/src/usecase/weeklyreport"
 )
 
@@ -54,6 +56,7 @@ func queueDeps(d *deps) queues.Deps {
 		Audio:                 d.ingest.audio,
 		Image:                 d.ingest.image,
 		URL:                   d.ingest.url,
+		DisplayCopies:         queues.DisplayCopyDeps{Repo: repository.NewDisplayCopyRepository(d.db), Service: displaycopy.New(d.store, d.clients.previewRenderer())},
 		Analysis:              queues.AnalysisDeps{Runner: d.analysis, Runs: d.analysis, Distiller: d.analysis, DistillRuns: d.analysis, Tenants: r.tenantRepo, BackfillBatch: cfg.AnalysisBackfillBatch},
 		BrandDistill:          queues.BrandDistillDeps{Runner: d.brandDistill, Runs: d.brandDistill, Tenants: r.tenantRepo},
 		QualityAuto:           d.qualityAuto,

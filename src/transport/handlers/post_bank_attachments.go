@@ -125,6 +125,7 @@ func (h *PostAttachmentsHandler) attachBankAsset(c *fiber.Ctx, post *models.Post
 	att.IsAnimated = prep.IsAnimated
 	att.ChecksumSHA256 = prep.ChecksumSHA256
 	att.S3Key = cleanKey
+	h.addDisplayCopy(reqCtx(c), att)
 	if err := h.saveAttachment(c, att, nil, quota, session.TenantID, source); err != nil {
 		return nil, err
 	}

@@ -75,6 +75,40 @@ func (httpImagePreparer) PrepareAttachment(ctx context.Context, opts imageclient
 	}, nil
 }
 
+// RenderPreview does the real presigned-URL dance too: it GETs the source and
+// PUTs it back unchanged as the "copy", reporting the size scaled to fit.
+func (httpImagePreparer) RenderPreview(ctx context.Context, opts imageclient.RenderPreviewOptions) (*imageclient.RenderPreviewResult, error) {
+	getResp, err := http.Get(opts.SourceURL)
+	if err != nil {
+		return nil, grpcstatus.Error(codes.Unavailable, err.Error())
+	}
+	raw, _ := io.ReadAll(getResp.Body)
+	_ = getResp.Body.Close()
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return nil, grpcstatus.Error(codes.InvalidArgument, "not a readable image")
+	}
+	putReq, err := http.NewRequestWithContext(ctx, http.MethodPut, opts.DestPutURL, bytes.NewReader(raw))
+	if err != nil {
+		return nil, grpcstatus.Error(codes.Internal, err.Error())
+	}
+	putReq.Header.Set("Content-Type", http.DetectContentType(raw))
+	putResp, err := http.DefaultClient.Do(putReq)
+	if err != nil {
+		return nil, grpcstatus.Error(codes.Unavailable, err.Error())
+	}
+	_, _ = io.Copy(io.Discard, putResp.Body)
+	_ = putResp.Body.Close()
+	if putResp.StatusCode < 200 || putResp.StatusCode >= 300 {
+		return nil, grpcstatus.Errorf(codes.Unavailable, "PUT preview: unexpected status %s", putResp.Status)
+	}
+	w, h := cfg.Width, cfg.Height
+	if long := max(w, h); long > opts.MaxLongEdge {
+		w, h = w*opts.MaxLongEdge/long, h*opts.MaxLongEdge/long
+	}
+	return &imageclient.RenderPreviewResult{Mime: http.DetectContentType(raw), Width: w, Height: h, SizeBytes: int64(len(raw))}, nil
+}
+
 func (httpImagePreparer) GenerateAltText(_ context.Context, _ imageclient.GenerateAltTextOptions) (*imageclient.GenerateAltTextResult, error) {
 	return &imageclient.GenerateAltTextResult{}, nil
 }

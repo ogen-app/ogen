@@ -82,6 +82,10 @@ func (s *stubStorage) PresignedGetURL(_ context.Context, key string, _ time.Dura
 	return "https://pub.example.com/signed/" + key, nil
 }
 
+func (s *stubStorage) CacheableGetURL(ctx context.Context, key string, _, ttl time.Duration) (string, error) {
+	return s.PresignedGetURL(ctx, key, ttl)
+}
+
 func (s *stubStorage) PresignedPutURL(_ context.Context, key, _ string, _ time.Duration) (string, error) {
 	return "https://pub.example.com/put/" + key, nil
 }
