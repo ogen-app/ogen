@@ -36,6 +36,10 @@ func (s decorateStubStorage) PresignedGetURL(_ context.Context, key string, _ ti
 	return signBase + key + "?X-Amz-Signature=abc&X-Amz-Expires=900", nil
 }
 
+func (s decorateStubStorage) CacheableGetURL(ctx context.Context, key string, _, ttl time.Duration) (string, error) {
+	return s.PresignedGetURL(ctx, key, ttl)
+}
+
 // TestDecorateFile_MintsNormalizedURL covers CON-299: decorateFile turns the
 // stored original / thumbnail / normalized keys into URLs. The normalized copy is
 // the browser-drawable one shown for HEIC/TIFF; its absence (a failed or pending

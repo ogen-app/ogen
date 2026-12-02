@@ -82,6 +82,9 @@ func (s *fakeStorage) PublicURL(string) string                    { return "" }
 func (s *fakeStorage) PresignedGetURL(context.Context, string, time.Duration) (string, error) {
 	return "", nil
 }
+func (s *fakeStorage) CacheableGetURL(context.Context, string, time.Duration, time.Duration) (string, error) {
+	return "", nil
+}
 func (s *fakeStorage) PresignedPutURL(context.Context, string, string, time.Duration) (string, error) {
 	return "", nil
 }

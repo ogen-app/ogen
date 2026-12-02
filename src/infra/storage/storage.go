@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
@@ -57,6 +60,12 @@ type Storage interface {
 	// at key. Used for serving private images to the browser and for
 	// handing image bytes to Zernio at publish time.
 	PresignedGetURL(ctx context.Context, key string, ttl time.Duration) (string, error)
+	// CacheableGetURL is PresignedGetURL for a URL a browser loads. It is
+	// signed at the start of the current window, so every read within the
+	// window gets the same URL, and stays valid for window+ttl from then, so
+	// it is good for at least ttl after any read. The response carries a
+	// Cache-Control for that lifetime, so the browser reuses what it loaded.
+	CacheableGetURL(ctx context.Context, key string, window, ttl time.Duration) (string, error)
 	// PresignedPutURL returns a short-lived signed PUT URL for uploading an
 	// object directly to storage under key, bypassing the API process — the
 	// large-file video ingest path. contentType binds the
@@ -224,4 +233,29 @@ func (s *s3Storage) PresignedGetURL(ctx context.Context, key string, ttl time.Du
 		return "", fmt.Errorf("storage: presign get %s: %w", key, err)
 	}
 	return req.URL, nil
+}
+
+func (s *s3Storage) CacheableGetURL(ctx context.Context, key string, window, ttl time.Duration) (string, error) {
+	lifetime := window + ttl
+	req, err := s.presign.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:               aws.String(s.bucket),
+		Key:                  aws.String(key),
+		ResponseCacheControl: aws.String("private, max-age=" + strconv.Itoa(int(lifetime.Seconds()))),
+	}, s3.WithPresignExpires(lifetime), func(o *s3.PresignOptions) {
+		o.Presigner = signedAt{inner: o.Presigner, at: time.Now().Truncate(window)}
+	})
+	if err != nil {
+		return "", fmt.Errorf("storage: presign get %s: %w", key, err)
+	}
+	return req.URL, nil
+}
+
+// signedAt signs with a fixed signing time instead of the current one.
+type signedAt struct {
+	inner s3.HTTPPresignerV4
+	at    time.Time
+}
+
+func (p signedAt) PresignHTTP(ctx context.Context, creds aws.Credentials, r *http.Request, payloadHash, service, region string, _ time.Time, optFns ...func(*v4.SignerOptions)) (string, http.Header, error) {
+	return p.inner.PresignHTTP(ctx, creds, r, payloadHash, service, region, p.at, optFns...)
 }

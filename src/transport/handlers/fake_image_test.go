@@ -24,7 +24,11 @@ import (
 // "cleaned" (pixel-identical) copy to the destination key, and returns metadata —
 // so the attachment light-path can be exercised without a live service. Alt-text
 // generation returns empty so the async generator is a no-op in tests.
-type fakeImagePreparer struct{ store *stubStorage }
+type fakeImagePreparer struct {
+	store *stubStorage
+	// renderErr makes RenderPreview fail.
+	renderErr error
+}
 
 func (f *fakeImagePreparer) PrepareAttachment(_ context.Context, opts imageclient.PrepareAttachmentOptions) (*imageclient.PrepareAttachmentResult, error) {
 	srcKey := strings.TrimPrefix(opts.SourceURL, "https://pub.example.com/signed/")
@@ -65,6 +69,28 @@ func (f *fakeImagePreparer) GenerateAltText(_ context.Context, _ imageclient.Gen
 	// Empty alt → the async attachment generator writes nothing (keeps tests
 	// deterministic; no post-response DB mutation to race with AfterEach).
 	return &imageclient.GenerateAltTextResult{}, nil
+}
+
+// fakeDisplayCopy is the bytes fakeImagePreparer writes for a display copy.
+var fakeDisplayCopy = []byte("display copy")
+
+// RenderPreview writes fakeDisplayCopy to the destination key and reports the
+// source's size scaled to fit MaxLongEdge.
+func (f *fakeImagePreparer) RenderPreview(_ context.Context, opts imageclient.RenderPreviewOptions) (*imageclient.RenderPreviewResult, error) {
+	if f.renderErr != nil {
+		return nil, f.renderErr
+	}
+	srcKey := strings.TrimPrefix(opts.SourceURL, "https://pub.example.com/signed/")
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(f.store.objects[srcKey]))
+	if err != nil {
+		return nil, grpcstatus.Error(codes.InvalidArgument, "not a readable image")
+	}
+	w, h := cfg.Width, cfg.Height
+	if long := max(w, h); long > opts.MaxLongEdge {
+		w, h = w*opts.MaxLongEdge/long, h*opts.MaxLongEdge/long
+	}
+	f.store.objects[strings.TrimPrefix(opts.DestPutURL, "https://pub.example.com/put/")] = fakeDisplayCopy
+	return &imageclient.RenderPreviewResult{Mime: "image/jpeg", Width: w, Height: h, SizeBytes: int64(len(fakeDisplayCopy))}, nil
 }
 
 // fakePreviewRenderer records each source it renders and reports the size in

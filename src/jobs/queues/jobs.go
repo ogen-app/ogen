@@ -93,6 +93,9 @@ type Deps struct {
 	// `image` queue.
 	Image ImageDeps
 
+	// The backfill_display_copies sweep's dependencies.
+	DisplayCopies DisplayCopyDeps
+
 	// The process_url worker's dependencies (Firecrawl scrape client,
 	// embedder, storage, asset/image repos, eventhub). A nil Scraper (no
 	// firecrawl_api_key) makes the job a no-op.

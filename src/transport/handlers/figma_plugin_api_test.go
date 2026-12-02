@@ -311,6 +311,16 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 		Expect(att.S3Key).To(ContainSubstring("post-attachments/" + postID + "/" + att.ID))
 	})
 
+	It("gives a large frame sent to a post a display copy", func() {
+		resp, out := sendImage("f.png", pngBytes(1600, 900), frame(map[string]string{"post_id": postID}))
+		Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+
+		var att models.PostAttachment
+		Expect(db.NewSelect().Model(&att).Where("id = ?", out.Attachment.ID).Scan(tenantCtx())).To(Succeed())
+		Expect(att.Width).To(Equal(1600))
+		Expect(att.ThumbnailS3Key).To(HaveSuffix("post-attachments/" + postID + "/" + att.ID + ".thumb"))
+	})
+
 	It("refuses a post that can't take the frame and stores nothing", func() {
 		countAll := func() (assets, atts int) {
 			GinkgoHelper()

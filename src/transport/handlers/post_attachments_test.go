@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 
 	"github.com/gofiber/fiber/v2"
 	. "github.com/onsi/ginkgo/v2"
@@ -175,6 +177,7 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 		campaignID string
 		userID     string
 		stub       *stubStorage
+		images     *fakeImagePreparer
 		hub        eventhub.Hub
 	)
 
@@ -215,7 +218,8 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 		handlers.NewPostsHandler(postRepo, postVersionRepo, repository.NewPlatformRepository(db), postAttRepo, auth, handlers.PostsOptions{Storage: stub}).Register(app)
 		assetRepo := repository.NewAssetRepository(db, tagRepo, repository.NewAssetFileRepository(db))
 		hub = eventhub.New(eventhub.Config{})
-		handlers.NewPostAttachmentsHandler(postAttRepo, postRepo, stub, fakePDFRenderer{}, nil, &fakeImagePreparer{store: stub}, nil, 280, auth, nil).
+		images = &fakeImagePreparer{store: stub}
+		handlers.NewPostAttachmentsHandler(postAttRepo, postRepo, stub, fakePDFRenderer{}, nil, images, nil, 280, auth, nil).
 			WithContentBank(assetRepo).WithEventHub(hub).Register(app)
 
 		userID = seedTenantUser(db, "Admin", "att@example.com", "att-password").ID
@@ -699,6 +703,19 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 			Expect(stored["alt_text_edited_by_user"]).To(BeTrue())
 		})
 
+		It("gives a large bank image a display copy of the attachment's own", func() {
+			postID := createPostWithPlatform(linkedinPlatformID)
+			assetID, _ := seedBankImage([]byte(pngBytes(1600, 1200)), "photo.png", "image/png", "A photo", true)
+
+			resp := attachFromAsset(postID, fiber.Map{"asset_id": assetID})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			got := decode(resp)
+			thumbKey := got["thumbnail_s3_key"].(string)
+			Expect(thumbKey).To(Equal(strings.TrimSuffix(got["s3_key"].(string), ".png") + ".thumb"))
+			Expect(stub.objects[thumbKey]).To(Equal(fakeDisplayCopy))
+			Expect(got["thumbnail_url"]).To(Equal("https://pub.example.com/signed/" + thumbKey))
+		})
+
 		It("keeps a generated alt text un-edited", func() {
 			postID := createPostWithPlatform(linkedinPlatformID)
 			assetID, _ := seedBankImage(minimalPNG(), "photo.png", "image/png", "Generated description", false)
@@ -924,6 +941,77 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 			Expect(json.NewDecoder(resp.Body).Decode(&updated)).To(Succeed())
 			Expect(updated["cover_url"]).To(Equal(one["cover_url"]))
 			Expect(updated["media_urls"]).To(BeEmpty())
+		})
+	})
+
+	// ── display copy of an image ─────────────────────────────────────────────
+
+	Describe("display copy of an image", func() {
+		upload := func(postID string, content []byte) map[string]any {
+			GinkgoHelper()
+			resp, err := uploadPNG(postID, content)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			var att map[string]any
+			Expect(json.NewDecoder(resp.Body).Decode(&att)).To(Succeed())
+			return att
+		}
+		coverOf := func(postID string) any {
+			GinkgoHelper()
+			req := httptest.NewRequest("GET", "/api/posts/"+postID, nil)
+			req.AddCookie(authCookie)
+			resp, err := app.Test(req)
+			Expect(err).NotTo(HaveOccurred())
+			var post map[string]any
+			Expect(json.NewDecoder(resp.Body).Decode(&post)).To(Succeed())
+			return post["cover_url"]
+		}
+
+		It("gives a large image a copy that thumbnail_url and cover_url point to, keeping presigned_url on the original", func() {
+			postID := createPostWithPlatform(linkedinPlatformID)
+			att := upload(postID, []byte(pngBytes(1600, 1200)))
+
+			key := att["s3_key"].(string)
+			thumbKey := att["thumbnail_s3_key"].(string)
+			Expect(thumbKey).To(Equal(strings.TrimSuffix(key, ".png") + ".thumb"))
+			Expect(stub.objects[thumbKey]).To(Equal(fakeDisplayCopy))
+			Expect(att["thumbnail_url"]).To(Equal("https://pub.example.com/signed/" + thumbKey))
+			Expect(att["presigned_url"]).To(Equal("https://pub.example.com/signed/" + key))
+			Expect(att["width"]).To(BeEquivalentTo(1600))
+			Expect(coverOf(postID)).To(Equal("https://pub.example.com/signed/" + thumbKey))
+		})
+
+		It("leaves a small image without one: its cover is the image itself", func() {
+			postID := createPostWithPlatform(linkedinPlatformID)
+			att := upload(postID, []byte(pngBytes(600, 400)))
+
+			Expect(att).NotTo(HaveKey("thumbnail_s3_key"))
+			Expect(att).NotTo(HaveKey("thumbnail_url"))
+			Expect(coverOf(postID)).To(Equal("https://pub.example.com/signed/" + att["s3_key"].(string)))
+		})
+
+		It("still saves the image when the copy can't be rendered", func() {
+			images.renderErr = errors.New("image-service unavailable")
+			postID := createPostWithPlatform(linkedinPlatformID)
+			att := upload(postID, []byte(pngBytes(1600, 1200)))
+
+			Expect(att).NotTo(HaveKey("thumbnail_s3_key"))
+			Expect(att).NotTo(HaveKey("thumbnail_url"))
+			Expect(stub.objects).NotTo(HaveKey(strings.TrimSuffix(att["s3_key"].(string), ".png") + ".thumb"))
+		})
+
+		It("is deleted with the attachment", func() {
+			postID := createPostWithPlatform(linkedinPlatformID)
+			att := upload(postID, []byte(pngBytes(1600, 1200)))
+			thumbKey := att["thumbnail_s3_key"].(string)
+			Expect(stub.objects).To(HaveKey(thumbKey))
+
+			req := httptest.NewRequest("DELETE", "/api/posts/"+postID+"/attachments/"+att["id"].(string), nil)
+			req.AddCookie(authCookie)
+			resp, err := app.Test(req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
+			Expect(stub.objects).NotTo(HaveKey(thumbKey))
 		})
 	})
 

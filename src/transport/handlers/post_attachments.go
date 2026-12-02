@@ -31,6 +31,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	imageclient "github.com/ogen-app/ogen/src/transport/grpc/client/image"
 	"github.com/ogen-app/ogen/src/transport/grpc/client/pdf"
+	"github.com/ogen-app/ogen/src/usecase/displaycopy"
 	"github.com/ogen-app/ogen/src/usecase/ingest"
 )
 
@@ -67,12 +68,14 @@ type PDFRenderer interface {
 }
 
 // ImagePreparer runs the image-service light path: validate + metadata
-// + EXIF-strip with pixels preserved (PrepareAttachment), and async alt-text
-// (GenerateAltText). Implemented by *imageclient.Client; a nil preparer disables
-// image attachments — image-service is a hard dependency (imageprobe deleted, D6).
+// + EXIF-strip with pixels preserved (PrepareAttachment), async alt-text
+// (GenerateAltText), and the small display copy (RenderPreview). Implemented by
+// *imageclient.Client; a nil preparer disables image attachments — image-service
+// is a hard dependency (imageprobe deleted, D6).
 type ImagePreparer interface {
 	PrepareAttachment(ctx context.Context, opts imageclient.PrepareAttachmentOptions) (*imageclient.PrepareAttachmentResult, error)
 	GenerateAltText(ctx context.Context, opts imageclient.GenerateAltTextOptions) (*imageclient.GenerateAltTextResult, error)
+	displaycopy.Renderer
 }
 
 // PresignedURLTTL controls how long pre-signed GET URLs returned in
@@ -97,7 +100,10 @@ type PostAttachmentsHandler struct {
 	// the alt-text vision call (CON-86, nil-safe); altTextMaxChars is the
 	// generation target length. The model is the vision/alt_text slot, resolved
 	// per call.
-	image           ImagePreparer
+	image ImagePreparer
+	// display renders the ≤800px copy of an image that views draw instead of
+	// the original. Nil (no storage or image-service) skips it.
+	display         *displaycopy.Service
 	recorder        *usage.Recorder
 	altTextMaxChars int
 	auth            fiber.Handler
@@ -133,6 +139,7 @@ func NewPostAttachmentsHandler(
 		pdf:             renderer,
 		video:           prober,
 		image:           preparer,
+		display:         displaycopy.New(store, preparer),
 		recorder:        recorder,
 		altTextMaxChars: altTextMaxChars,
 		auth:            auth,
@@ -175,20 +182,21 @@ type listResponse struct {
 }
 
 // hydratePresigned fills att.PresignedURL (and ThumbnailURL when a
-// thumbnail key is present) when storage is configured. Errors are
-// swallowed — a missing presigned URL still leaves callers with the
-// metadata, and the binary is never the source of truth.
+// thumbnail key is present) when storage is configured. Both are cacheable:
+// the same between reads within presignWindow. Errors are swallowed — a
+// missing presigned URL still leaves callers with the metadata, and the binary
+// is never the source of truth.
 func (h *PostAttachmentsHandler) hydratePresigned(c *fiber.Ctx, att *models.PostAttachment) {
 	if h.storage == nil || att == nil {
 		return
 	}
 	if att.S3Key != "" {
-		if url, err := h.storage.PresignedGetURL(reqCtx(c), att.S3Key, PresignedURLTTL); err == nil {
+		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.S3Key, presignWindow, PresignedURLTTL); err == nil {
 			att.PresignedURL = url
 		}
 	}
 	if att.ThumbnailS3Key != "" {
-		if url, err := h.storage.PresignedGetURL(reqCtx(c), att.ThumbnailS3Key, PresignedURLTTL); err == nil {
+		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.ThumbnailS3Key, presignWindow, PresignedURLTTL); err == nil {
 			att.ThumbnailURL = url
 		}
 	}
@@ -601,8 +609,8 @@ func (h *PostAttachmentsHandler) prepareImage(ctx context.Context, up *attachmen
 }
 
 // storeImage stages the original, has image-service write its metadata-stripped
-// copy to the attachment's own key, and fills att from the result. The original
-// is always discarded.
+// copy to the attachment's own key, and fills att from the result, display copy
+// included. The original is always discarded.
 func (h *PostAttachmentsHandler) storeImage(ctx context.Context, att *models.PostAttachment, raw []byte, mime, ext, filename string) error {
 	cleanKey := attachmentKey(ctx, att, ext)
 	orig, err := ingest.PutBlob(ctx, h.storage, attachmentKey(ctx, att, ".orig"+ext), raw, mime)
@@ -622,7 +630,25 @@ func (h *PostAttachmentsHandler) storeImage(ctx context.Context, att *models.Pos
 	att.IsAnimated = prep.IsAnimated
 	att.ChecksumSHA256 = prep.ChecksumSHA256
 	att.S3Key = cleanKey
+	h.addDisplayCopy(ctx, att)
 	return nil
+}
+
+// addDisplayCopy renders the stored image's display copy when it needs one
+// and records its key on att, before the row is written. Best-effort: on
+// failure the attachment is saved without one, and the backfill sweep makes it
+// later.
+func (h *PostAttachmentsHandler) addDisplayCopy(ctx context.Context, att *models.PostAttachment) {
+	if h.display == nil || !displaycopy.Needed(att) {
+		return
+	}
+	key, err := h.display.Render(ctx, att)
+	if err != nil {
+		slog.WarnContext(ctx, "attachment display copy failed", logging.AttrComponent, "post_attachments",
+			"attachment_id", att.ID, "mime_type", att.MimeType, logging.AttrError, err)
+		return
+	}
+	att.ThumbnailS3Key = key
 }
 
 // stripImage hands image-service presigned GET/PUT URLs for the staged

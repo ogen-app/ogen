@@ -23,7 +23,8 @@ type PostAttachmentRepository interface {
 	// CoverKeysByPostIDs returns, per post, the storage key of the picture a
 	// post card leads with: the first attachment (thread root first, then by
 	// position) that a browser can draw — its rendered thumbnail (PDF first
-	// page, video poster) or, for a plain image, the image itself. Posts with
+	// page, video poster, an image's display copy) or, for a small drawable
+	// image with no copy, the image itself. Posts with
 	// no drawable attachment are absent from the map. One query for the whole
 	// list, so a calendar of N posts never costs N lookups.
 	CoverKeysByPostIDs(ctx context.Context, postIDs []string) (map[string]string, error)
@@ -61,6 +62,24 @@ type PostAttachmentRepository interface {
 	SumSizeBytesInTenant(ctx context.Context) (int64, error)
 }
 
+// DisplayCopyRepository is what the display-copy backfill reads and writes on
+// post attachments.
+type DisplayCopyRepository interface {
+	// ListDisplayCopyBacklog returns up to limit image attachments of active
+	// tenants, oldest first, that have no display copy but need one: larger
+	// than maxEdge on the long edge (or of unknown size), or of a type a
+	// browser can't draw. Images that failed maxFailures times are left out.
+	// Runs across tenants (a system context).
+	ListDisplayCopyBacklog(ctx context.Context, maxEdge, maxFailures, limit int) ([]models.PostAttachment, error)
+	// SetDisplayCopy records key as the attachment's display copy, but only
+	// while it has none; it reports whether it did.
+	SetDisplayCopy(ctx context.Context, id, key string) (bool, error)
+	// RecordDisplayCopyFailure counts a failed attempt at the attachment's
+	// display copy.
+	RecordDisplayCopyFailure(ctx context.Context, id string) error
+	GetByID(ctx context.Context, id string) (*models.PostAttachment, error)
+}
+
 // AttachmentPatch is a partial update of a post attachment. Nil fields are left
 // untouched. A user-supplied AltText also marks the text as user-edited, so
 // async auto-generation never overwrites it. SetSegmentIndex distinguishes
@@ -82,6 +101,10 @@ type postAttachmentRepository struct {
 }
 
 func NewPostAttachmentRepository(db *bun.DB) PostAttachmentRepository {
+	return &postAttachmentRepository{db: db}
+}
+
+func NewDisplayCopyRepository(db *bun.DB) DisplayCopyRepository {
 	return &postAttachmentRepository{db: db}
 }
 
@@ -168,6 +191,51 @@ func (r *postAttachmentRepository) CoverKeysByPostIDs(ctx context.Context, postI
 		keys[row.PostID] = row.Key
 	}
 	return keys, nil
+}
+
+func (r *postAttachmentRepository) ListDisplayCopyBacklog(ctx context.Context, maxEdge, maxFailures, limit int) ([]models.PostAttachment, error) {
+	var atts []models.PostAttachment
+	err := r.db.NewSelect().
+		Model(&atts).
+		Where("pa.mime_type LIKE 'image/%'").
+		Where("COALESCE(pa.thumbnail_s3_key, '') = ''").
+		Where("pa.display_copy_failures < ?", maxFailures).
+		WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
+			return q.Where("GREATEST(pa.width, pa.height) > ?", maxEdge).
+				WhereOr("pa.width = 0 OR pa.height = 0").
+				WhereOr("pa.mime_type NOT IN (?)", bun.List(coverImageMimes))
+		}).
+		Where("EXISTS (SELECT 1 FROM tenants t WHERE t.id = pa.tenant_id AND t.status = ?)", models.TenantStatusActive).
+		OrderExpr("pa.created_at ASC").
+		Limit(limit).
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return atts, nil
+}
+
+func (r *postAttachmentRepository) SetDisplayCopy(ctx context.Context, id, key string) (bool, error) {
+	res, err := r.db.NewUpdate().
+		Model((*models.PostAttachment)(nil)).
+		Set("thumbnail_s3_key = ?", key).
+		Where("id = ?", id).
+		Where("COALESCE(thumbnail_s3_key, '') = ''").
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *postAttachmentRepository) RecordDisplayCopyFailure(ctx context.Context, id string) error {
+	_, err := r.db.NewUpdate().
+		Model((*models.PostAttachment)(nil)).
+		Set("display_copy_failures = display_copy_failures + 1").
+		Where("id = ?", id).
+		Exec(ctx)
+	return err
 }
 
 func (r *postAttachmentRepository) ListS3KeysByPostID(ctx context.Context, postID string) ([]string, error) {

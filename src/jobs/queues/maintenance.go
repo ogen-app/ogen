@@ -42,6 +42,9 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 		BackfillAssetAnalysesKind: sweep(5*time.Minute, func(ctx context.Context) error {
 			return newBackfillAssetAnalyses(d).Process(ctx)
 		}),
+		BackfillDisplayCopiesKind: sweep(3*time.Minute, func(ctx context.Context) error {
+			return backfillDisplayCopies(ctx, d.DisplayCopies)
+		}),
 		BillingWebhookSweepQueue: sweep(time.Minute, func(ctx context.Context) error {
 			if d.Billing == nil {
 				return nil

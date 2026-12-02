@@ -5,17 +5,23 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
+// presignWindow is how long a browser-facing signed URL stays the same between
+// reads, so the browser's cache can serve the object again.
+const presignWindow = 10 * time.Minute
+
 // objectURL mints a link a browser can load for the stored object at key: a
-// presigned GET valid for PresignedURLTTL, or the plain public URL when the
-// deployment opted in to public reads (publicRead, STORAGE_PUBLIC_READ). It
-// returns nil when there is nothing to link or signing fails — never a public
-// fallback, which a private bucket answers with 403. Clients treat a missing URL
-// as "nothing to show".
+// cacheable presigned GET (the same URL for every read within presignWindow,
+// valid at least PresignedURLTTL after any of them), or the plain public URL
+// when the deployment opted in to public reads (publicRead,
+// STORAGE_PUBLIC_READ). It returns nil when there is nothing to link or signing
+// fails — never a public fallback, which a private bucket answers with 403.
+// Clients treat a missing URL as "nothing to show".
 //
 // A signed URL expires; clients refetch the resource (on focus, through their
 // polls) and so pick up a fresh one before a page left open goes stale.
@@ -26,7 +32,7 @@ func objectURL(ctx context.Context, store storage.Storage, publicRead bool, key 
 	if publicRead {
 		return new(store.PublicURL(key))
 	}
-	u, err := store.PresignedGetURL(ctx, key, PresignedURLTTL)
+	u, err := store.CacheableGetURL(ctx, key, presignWindow, PresignedURLTTL)
 	if err != nil {
 		slog.WarnContext(ctx, "presign object url failed", logging.AttrComponent, "handlers.object_urls",
 			"key", key, logging.AttrError, err)
