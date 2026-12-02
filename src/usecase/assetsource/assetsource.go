@@ -45,13 +45,15 @@ type Chunks interface {
 	GetByAssetID(ctx context.Context, assetID string) ([]models.AssetChunk, error)
 }
 
-// Read returns the asset's text as segments.
+// Read returns the asset's text as segments. A markdown or web-page asset
+// with a blank body has none: its chunks are the embed of its title and
+// body, so without a body they hold only the title.
 func Read(ctx context.Context, chunks Chunks, asset *models.Asset) (Source, error) {
 	src := Source{AssetID: asset.ID, Title: asset.Title}
 	if asset.Type != nil && *asset.Type == models.AssetTypeAudio {
 		src.Recording = true
 	}
-	if !models.IsServiceIngestedAssetType(asset.Type) && strings.TrimSpace(asset.Content) != "" {
+	if !models.IsServiceIngestedAssetType(asset.Type) {
 		src.Segments = Sections(asset.Content)
 		return src, nil
 	}

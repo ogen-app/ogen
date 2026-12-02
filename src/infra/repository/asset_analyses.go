@@ -76,9 +76,11 @@ type AssetAnalysisRepository interface {
 	// should exist but don't: analysable assets without a workspace lens and
 	// campaign memberships without a campaign lens. It also lists stranded
 	// lenses: pending for over pendingGrace with no analysis job stepping on
-	// them for as long, because queueing failed after the row was made. At most perTenant per
-	// tenant, oldest asset first.
-	ListMissingLenses(ctx context.Context, perTenant int, pendingGrace time.Duration) ([]MissingLens, error)
+	// them for as long, because queueing failed after the row was made. An
+	// asset edited within quiet is passed over for a missing lens, since its
+	// save queued a debounced analysis. At most perTenant per tenant, oldest
+	// asset first.
+	ListMissingLenses(ctx context.Context, perTenant int, pendingGrace, quiet time.Duration) ([]MissingLens, error)
 }
 
 // MissingLens names a lens with no row yet; a nil CampaignID is the
@@ -495,27 +497,29 @@ func (r *assetAnalysisRepository) CountRunsSince(ctx context.Context, since time
 // missingLensesSQL finds the absent and stranded lenses of active tenants. A
 // NULL type is legacy markdown, analysable like models.IsAnalyzableAssetType
 // says. A brand source never gets a workspace lens on its own (its ingest
-// writes a skipped one). A stranded lens is a pending one whose analysis job
+// writes a skipped one). An asset edited within the quiet window gets no
+// missing lens yet: its save queued a debounced analysis, which makes the lens
+// once the typing stops. A stranded lens is a pending one whose analysis job
 // hasn't stepped within the grace either: the job's steps stamp
 // last_activity_at, so ogen never reads the job queue, which lives in
 // river-service.
 const missingLensesSQL = `
 WITH live AS (
-	SELECT a.tenant_id, a.id, a.created_at, a.origin
+	SELECT a.tenant_id, a.id, a.created_at, a.updated_at, a.origin
 	FROM assets AS a
 	JOIN tenants AS t ON t.id = a.tenant_id AND t.status = ? AND t.deleted_at IS NULL
 	WHERE (a.type IS NULL OR a.type IN (?)) AND a.status IN (?)
 ), missing AS (
 	SELECT l.tenant_id, l.id AS asset_id, NULL::text AS campaign_id, l.created_at
 	FROM live AS l
-	WHERE l.origin <> ? AND NOT EXISTS (
+	WHERE l.origin <> ? AND l.updated_at < ? AND NOT EXISTS (
 		SELECT 1 FROM asset_analyses AS aa WHERE aa.asset_id = l.id AND aa.campaign_id IS NULL)
 	UNION ALL
 	SELECT l.tenant_id, l.id, c.id, l.created_at
 	FROM campaigns AS c
 	CROSS JOIN LATERAL jsonb_array_elements_text(c.asset_ids) AS m(asset_id)
 	JOIN live AS l ON l.id = m.asset_id AND l.tenant_id = c.tenant_id
-	WHERE c.deleted_at IS NULL
+	WHERE c.deleted_at IS NULL AND l.updated_at < ?
 		AND NOT EXISTS (
 			SELECT 1 FROM asset_analyses AS aa WHERE aa.asset_id = l.id AND aa.campaign_id = c.id)
 	UNION ALL
@@ -535,14 +539,17 @@ SELECT tenant_id, asset_id, campaign_id FROM (
 WHERE n <= ?
 ORDER BY tenant_id, n`
 
-func (r *assetAnalysisRepository) ListMissingLenses(ctx context.Context, perTenant int, pendingGrace time.Duration) ([]MissingLens, error) {
+func (r *assetAnalysisRepository) ListMissingLenses(ctx context.Context, perTenant int, pendingGrace, quiet time.Duration) ([]MissingLens, error) {
 	out := []MissingLens{}
-	cutoff := time.Now().Add(-pendingGrace)
+	now := time.Now()
+	cutoff, quietSince := now.Add(-pendingGrace), now.Add(-quiet)
 	err := r.db.NewRaw(missingLensesSQL,
 		models.TenantStatusActive,
 		bun.List(models.AnalyzableAssetTypes),
 		bun.List(models.AnalyzableAssetStatuses),
 		models.AssetOriginBrandDistill,
+		quietSince,
+		quietSince,
 		models.AssetAnalysisStatusPending,
 		cutoff,
 		cutoff,
