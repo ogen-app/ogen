@@ -70,8 +70,8 @@ func TestAccountUnmarshalMalformedProfileID(t *testing.T) {
 	}
 }
 
-// The picture is Zernio's `profilePicture` (CON-550). `avatarUrl` is not a
-// Zernio field, and reading it is what left every avatar_url empty.
+// The picture is Zernio's `profilePicture`. `avatarUrl` is not a Zernio
+// field, and reading it is what left every avatar_url empty.
 func TestAccountUnmarshalProfilePicture(t *testing.T) {
 	raw := []byte(`{"_id":"acc1","platform":"linkedin","profilePicture":"https://media.licdn.com/p.jpg"}`)
 	var a Account

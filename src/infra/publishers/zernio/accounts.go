@@ -19,7 +19,7 @@ import (
 // The picture arrives as `profilePicture` (SocialAccount in Zernio's
 // OpenAPI spec), null when the platform gives none. It was once read from
 // an `avatarUrl` key Zernio never sends, which left every account's
-// avatar_url empty (CON-550).
+// avatar_url empty.
 type Account struct {
 	ID          string          `json:"_id"`
 	ProfileID   string          `json:"profileId,omitempty"`

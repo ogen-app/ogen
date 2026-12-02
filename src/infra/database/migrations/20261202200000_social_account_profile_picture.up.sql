@@ -1,5 +1,5 @@
 -- A social account's picture was read from an `avatarUrl` key Zernio never
--- sends; the picture is `profilePicture` (CON-550). Every row's avatar_url is
+-- sends; the picture is `profilePicture`. Every row's avatar_url is
 -- therefore empty, and raw_json holds the whole Zernio payload, so the
 -- picture is recovered from there instead of waiting for the next sync.
 --
