@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -90,12 +89,6 @@ type SignedURLs struct {
 }
 
 func (s *SignedURLs) PutURL(_ context.Context, key, contentType string, maxBytes int64, ttl time.Duration) (string, error) {
-	if contentType == "" {
-		return "", errors.New("storage: signed put needs a content type")
-	}
-	if maxBytes <= 0 {
-		return "", errors.New("storage: signed put needs a size limit")
-	}
 	if s.maxBytes > 0 {
 		maxBytes = min(maxBytes, s.maxBytes)
 	}

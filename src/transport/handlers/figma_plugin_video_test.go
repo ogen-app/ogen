@@ -316,7 +316,7 @@ var _ = Describe("Figma plugin video API", Ordered, func() {
 		Expect(urls.putMax).To(BeEquivalentTo(pluginCap))
 
 		// The upload is still recorded, so the sweep can take it if abandoned.
-		n, err := db.NewSelect().TableExpr("pending_uploads").Where("s3_key = ?", out.S3Key).Count(tenantCtx())
+		n, err := repository.CountRows(tenantCtx(), db.NewSelect().TableExpr("pending_uploads").Where("s3_key = ?", out.S3Key))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(Equal(1))
 	})
