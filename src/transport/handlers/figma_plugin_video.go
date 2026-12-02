@@ -233,7 +233,7 @@ func (h *FigmaPluginHandler) maxVideoBytes() int64 {
 // videoResponse describes att and the rules it breaks on its post, given the
 // post's attachments including att.
 func (h *FigmaPluginHandler) videoResponse(c *fiber.Ctx, post *models.Post, att *models.PostAttachment, atts []models.PostAttachment) pluginVideoResponse {
-	h.attachments.hydratePresigned(c, att)
+	h.attachments.hydrateURLs(reqCtx(c), att)
 	return pluginVideoResponse{
 		Attachment: pluginVideoAttachment{
 			ID: att.ID, PostID: att.PostID, MimeType: att.MimeType, DurationMs: att.DurationMs,

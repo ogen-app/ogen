@@ -312,7 +312,7 @@ func (d *deps) newAssetsHandler() *handlers.AssetsHandler {
 // attach-from-bank, attachment events and pending-upload tracking enabled. Stateless, so the plugin API builds its own.
 func (d *deps) newPostAttachmentsHandler() *handlers.PostAttachmentsHandler {
 	r := d.r
-	return handlers.NewPostAttachmentsHandler(r.postAttachmentRepo, r.postRepo, d.store, d.clients.pdfRenderer(), d.clients.videoProber(), d.clients.imagePreparer(), d.usage.recorder, d.cfg.AltTextGenMaxChars, d.auth, d.entitlements.limiter).WithContentBank(r.pieceRepo).WithEventHub(d.hub).WithPendingUploads(r.pendingUploadRepo)
+	return handlers.NewPostAttachmentsHandler(r.postAttachmentRepo, r.postRepo, d.store, d.clients.pdfRenderer(), d.clients.videoProber(), d.clients.imagePreparer(), d.usage.recorder, d.cfg.AltTextGenMaxChars, d.auth, d.entitlements.limiter).WithContentBank(r.pieceRepo).WithEventHub(d.hub).WithPendingUploads(r.pendingUploadRepo).WithPublicRead(d.cfg.StoragePublicRead)
 }
 
 // publishers lists the publishers the platforms handler reports on. The

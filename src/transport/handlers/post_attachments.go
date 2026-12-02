@@ -118,6 +118,9 @@ type PostAttachmentsHandler struct {
 	// so the sweep can delete the abandoned ones. Nil disables the tracking;
 	// set via WithPendingUploads.
 	pending repository.PendingUploadRepository
+	// publicRead serves public object URLs instead of presigned ones; set via
+	// WithPublicRead.
+	publicRead bool
 }
 
 func NewPostAttachmentsHandler(
@@ -181,25 +184,30 @@ type listResponse struct {
 	PlatformValidation []platforms.ValidationError `json:"platform_validation"`
 }
 
-// hydratePresigned fills att.PresignedURL (and ThumbnailURL when a
-// thumbnail key is present) when storage is configured. Both are cacheable:
-// the same between reads within PresignWindow. Errors are swallowed — a
-// missing presigned URL still leaves callers with the metadata, and the binary
-// is never the source of truth.
-func (h *PostAttachmentsHandler) hydratePresigned(c *fiber.Ctx, att *models.PostAttachment) {
-	if h.storage == nil || att == nil {
+// hydrateURLs fills att.PresignedURL (and ThumbnailURL when a thumbnail key is
+// present) when storage is configured, through objectURL like a post's cover:
+// the public STORAGE_PUBLIC_URL link when the deployment serves public reads,
+// else a cacheable presigned GET. The field keeps its presigned_url name on the
+// wire either way. A URL that can't be minted is left empty — the metadata
+// still stands, and the binary is never the source of truth.
+func (h *PostAttachmentsHandler) hydrateURLs(ctx context.Context, att *models.PostAttachment) {
+	if att == nil {
 		return
 	}
-	if att.S3Key != "" {
-		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.S3Key, PresignWindow, PresignedURLTTL); err == nil {
-			att.PresignedURL = url
-		}
+	if u := objectURL(ctx, h.storage, h.publicRead, att.S3Key); u != nil {
+		att.PresignedURL = *u
 	}
-	if att.ThumbnailS3Key != "" {
-		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.ThumbnailS3Key, PresignWindow, PresignedURLTTL); err == nil {
-			att.ThumbnailURL = url
-		}
+	if u := objectURL(ctx, h.storage, h.publicRead, att.ThumbnailS3Key); u != nil {
+		att.ThumbnailURL = *u
 	}
+}
+
+// WithPublicRead makes attachment reads hand out public STORAGE_PUBLIC_URL
+// links instead of presigned GETs (STORAGE_PUBLIC_READ). Set it only when the
+// bucket, or the custom domain in front of it, serves anonymous reads.
+func (h *PostAttachmentsHandler) WithPublicRead(publicRead bool) *PostAttachmentsHandler {
+	h.publicRead = publicRead
+	return h
 }
 
 // List godoc
@@ -232,7 +240,7 @@ func (h *PostAttachmentsHandler) List(c *fiber.Ctx) error {
 		PlatformValidation: platforms.ValidatePostAttachments(atts, post.Platform),
 	}
 	for i := range atts {
-		h.hydratePresigned(c, &atts[i])
+		h.hydrateURLs(reqCtx(c), &atts[i])
 		out.Attachments = append(out.Attachments, attachmentResponse{
 			PostAttachment:     &atts[i],
 			PlatformValidation: platforms.ValidateAttachment(&atts[i], post.Platform),
@@ -266,7 +274,7 @@ func (h *PostAttachmentsHandler) Get(c *fiber.Ctx) error {
 	if att.PostID != post.ID {
 		return fiber.NewError(fiber.StatusNotFound, "attachment not found")
 	}
-	h.hydratePresigned(c, att)
+	h.hydrateURLs(reqCtx(c), att)
 	return c.JSON(attachmentResponse{
 		PostAttachment:     att,
 		PlatformValidation: platforms.ValidateAttachment(att, post.Platform),
@@ -409,7 +417,7 @@ var altTextSlots = make(chan struct{}, 4)
 // respondAttachment answers 201 with a saved attachment and its per-platform
 // soft warnings.
 func (h *PostAttachmentsHandler) respondAttachment(c *fiber.Ctx, post *models.Post, att *models.PostAttachment) error {
-	h.hydratePresigned(c, att)
+	h.hydrateURLs(reqCtx(c), att)
 	return c.Status(fiber.StatusCreated).JSON(attachmentResponse{
 		PostAttachment:     att,
 		PlatformValidation: platforms.ValidateAttachment(att, post.Platform),
@@ -919,7 +927,7 @@ func (h *PostAttachmentsHandler) Update(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	h.hydratePresigned(c, updated)
+	h.hydrateURLs(reqCtx(c), updated)
 	return c.JSON(attachmentResponse{
 		PostAttachment:     updated,
 		PlatformValidation: platforms.ValidateAttachment(updated, post.Platform),
@@ -1004,7 +1012,7 @@ func (h *PostAttachmentsHandler) ReorderAll(c *fiber.Ctx) error {
 		PlatformValidation: platforms.ValidatePostAttachments(updated, post.Platform),
 	}
 	for i := range updated {
-		h.hydratePresigned(c, &updated[i])
+		h.hydrateURLs(reqCtx(c), &updated[i])
 		out.Attachments = append(out.Attachments, attachmentResponse{
 			PostAttachment:     &updated[i],
 			PlatformValidation: platforms.ValidateAttachment(&updated[i], post.Platform),
