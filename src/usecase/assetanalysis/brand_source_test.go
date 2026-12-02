@@ -2,6 +2,7 @@ package assetanalysis_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/usecase/assetanalysis"
@@ -75,6 +76,9 @@ func TestBackfillPassesOverBrandSources(t *testing.T) {
 	f.markBrandSource(t, "deck")
 	f.seedAsset(t, "md-1", models.AssetTypeMarkdown, models.AssetStatusReady, "text")
 	f.seedCampaign(t, "camp-a", "deck")
+	for _, id := range []string{"deck", "md-1"} {
+		f.ageAsset(t, id, time.Now().Add(-time.Hour))
+	}
 
 	if _, err := f.svc.Backfill(f.ctx, 10); err != nil {
 		t.Fatal(err)

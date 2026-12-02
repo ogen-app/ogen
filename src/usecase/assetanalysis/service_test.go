@@ -522,6 +522,26 @@ func TestRunStoresAnEmptyAnalysisForSilentSources(t *testing.T) {
 	}
 }
 
+// A new note is created with a blank body. Once it has a title its chunks
+// hold the title alone, which is not something to read.
+func TestRunStoresAnEmptyAnalysisForABlankNote(t *testing.T) {
+	f := newFixture(t, nil)
+	f.seedAsset(t, "md-blank", models.AssetTypeMarkdown, models.AssetStatusReady, " ")
+	if err := f.repos.Chunks.UpsertChunks(f.ctx, "md-blank", []models.AssetChunk{
+		{ID: "c1", AssetID: "md-blank", ChunkIndex: 0, Content: "Asset md-blank", TokenCount: 3,
+			Embedding: pgvector.NewHalfVector(make([]float32, 3072))},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	run(t, f, "md-blank", nil)
+
+	a := f.lens(t, "md-blank", nil)
+	if a.Status != models.AssetAnalysisStatusReady || a.Summary != "" || len(f.stub.reqs) != 0 {
+		t.Fatalf("lens = %s %q, calls = %d; want an empty reading and no model call", a.Status, a.Summary, len(f.stub.reqs))
+	}
+}
+
 func TestRunSettlesFlowFailures(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -813,10 +833,14 @@ func TestBackfillQueuesMissingLensesInBatches(t *testing.T) {
 	}
 }
 
-// ageAsset moves an asset's creation time, which orders the backfill.
+// ageAsset moves an asset's creation and last edit to at: creation orders
+// the backfill, and the backfill passes over an asset edited within the edit
+// debounce.
 func (f *fixture) ageAsset(t *testing.T, id string, at time.Time) {
 	t.Helper()
-	if _, err := f.db.NewUpdate().Model((*models.Asset)(nil)).Set("created_at = ?", at).Where("id = ?", id).Exec(f.ctx); err != nil {
+	if _, err := f.db.NewUpdate().Model((*models.Asset)(nil)).
+		Set("created_at = ?", at).Set("updated_at = ?", at).
+		Where("id = ?", id).Exec(f.ctx); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -836,6 +860,24 @@ func (f *fixture) seedSuspendedTenantAsset(t *testing.T, tenantID, assetID strin
 	}
 	if _, err := f.db.NewInsert().Model(a).Exec(tenantctx.With(context.Background(), tenantID)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A note being written has a debounced analysis queued by its save; the
+// backfill leaves it to that job until the note has been quiet as long.
+func TestBackfillPassesOverAssetsBeingEdited(t *testing.T) {
+	f := newFixture(t, nil)
+	f.seedAsset(t, "md-typing", models.AssetTypeMarkdown, models.AssetStatusReady, "half a thought")
+	f.seedAsset(t, "md-quiet", models.AssetTypeMarkdown, models.AssetStatusReady, "a finished note")
+	f.ageAsset(t, "md-quiet", time.Now().Add(-editDebounce-time.Minute))
+	f.seedCampaign(t, "camp-a", "md-typing")
+
+	if _, err := f.svc.Backfill(f.ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	want := []queued{{"md-quiet", "", assetanalysis.ReasonBackfill}}
+	if !slices.Equal(f.jobs.analyses, want) {
+		t.Fatalf("queued = %+v, want only the note quiet for the whole debounce", f.jobs.analyses)
 	}
 }
 

@@ -94,3 +94,14 @@ func TestReadLocatesChunks(t *testing.T) {
 		t.Fatalf("a part has a locator: %+v, %v", parts.Segments, err)
 	}
 }
+
+// A markdown asset's chunks are the embed of its title and body: with a blank
+// body they hold only the title, so there is nothing to read.
+func TestReadBlankBodyHasNoSegments(t *testing.T) {
+	typ := models.AssetTypeMarkdown
+	rows := chunks{{Content: "Launch notes"}}
+	src, err := assetsource.Read(t.Context(), rows, &models.Asset{ID: "a5", Title: "Launch notes", Type: &typ, Content: " \n"})
+	if err != nil || len(src.Segments) != 0 {
+		t.Fatalf("segments = %+v, %v; want none", src.Segments, err)
+	}
+}
