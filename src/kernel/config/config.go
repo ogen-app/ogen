@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"time"
 
 	"github.com/kelseyhightower/envconfig"
@@ -557,5 +558,18 @@ func Load() (*Config, error) {
 	if err := envconfig.Process("", &cfg); err != nil {
 		return nil, err
 	}
+	if err := cfg.validate(); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
+}
+
+// validate rejects settings that load but can't work together.
+func (c *Config) validate() error {
+	// Public reads build every object link from STORAGE_PUBLIC_URL; without it
+	// they come out as "/<key>", which resolves against the app's own origin.
+	if c.StorageEndpoint != "" && c.StoragePublicRead && c.StoragePublicURL == "" {
+		return errors.New("STORAGE_PUBLIC_READ=true requires STORAGE_PUBLIC_URL")
+	}
+	return nil
 }

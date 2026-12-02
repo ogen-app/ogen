@@ -7,8 +7,8 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 )
 
-// TestHydrateURLs covers CON-548: an attachment's original and its display
-// copy are minted like a post's cover — public STORAGE_PUBLIC_URL links when
+// TestHydrateURLs checks that an attachment's original and its display copy
+// are minted like a post's cover — public STORAGE_PUBLIC_URL links when
 // the deployment serves public reads, presigned GETs otherwise. Presigned URLs
 // can't be served from an R2 custom domain, so an attachment that ignored the
 // flag kept the editor on the S3 API domain while covers moved off it.
