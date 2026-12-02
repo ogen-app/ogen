@@ -44,6 +44,8 @@ func TestLoad_AssetsSigningConfiguredTogether(t *testing.T) {
 		{"short key", "https://assets.example.com", "short", true},
 		{"base with a path", "https://assets.example.com/files", key, true},
 		{"base without a scheme", "assets.example.com", key, true},
+		{"base with a fragment", "https://assets.example.com/#prod", key, true},
+		{"base with user information", "https://user@assets.example.com", key, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

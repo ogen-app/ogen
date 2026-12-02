@@ -604,7 +604,7 @@ func (c *Config) validateAssetsSigning() error {
 	}
 	u, err := url.Parse(c.AssetsSignedURLBase)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" ||
-		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" {
+		strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
 		return errors.New("ASSETS_SIGNED_URL_BASE must be an origin such as https://assets.example.com")
 	}
 	if len(c.AssetsSigningKey) < minAssetsSigningKeyLen {

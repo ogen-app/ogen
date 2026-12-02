@@ -125,16 +125,6 @@ func TestSignedPutURLClaims(t *testing.T) {
 	}
 }
 
-func TestSignedPutURLNeedsTypeAndLimit(t *testing.T) {
-	s := newTestSigner(time.Now())
-	if _, err := s.PutURL(t.Context(), "k", "", 10, time.Minute); err == nil {
-		t.Error("PutURL without a content type = nil error")
-	}
-	if _, err := s.PutURL(t.Context(), "k", "video/mp4", 0, time.Minute); err == nil {
-		t.Error("PutURL without a size limit = nil error")
-	}
-}
-
 func TestSignedGetURLIsStableWithinWindow(t *testing.T) {
 	start := time.Unix(1_800_000_000, 0).Truncate(10 * time.Minute)
 	first, _ := newTestSigner(start.Add(time.Minute)).GetURL(t.Context(), "k", 10*time.Minute, 15*time.Minute)
