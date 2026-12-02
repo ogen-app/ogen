@@ -31,6 +31,9 @@ const (
 	// upload for long.
 	renderTimeout = 30 * time.Second
 
+	// discardTimeout caps deleting a copy no attachment recorded.
+	discardTimeout = 5 * time.Second
+
 	// transferTTL is how long image-service has to read the original and
 	// write the copy through their presigned URLs.
 	transferTTL = 15 * time.Minute
@@ -70,10 +73,17 @@ func Needed(att *models.PostAttachment) bool {
 	return att.Width <= 0 || att.Height <= 0 || max(att.Width, att.Height) > MaxLongEdge
 }
 
-// Key is where att's display copy is stored, under the tenant in ctx. Its
-// format (JPEG or PNG) is image-service's choice, so the key has no extension.
-func Key(ctx context.Context, att *models.PostAttachment) string {
-	return storage.TenantKey(ctx, "post-attachments/"+att.PostID+"/"+att.ID+".thumb")
+// newKey is where one render of att's display copy is stored, under the
+// tenant in ctx. Each render gets its own key, so a render that fails or loses
+// a race only ever deletes its own object, never a copy another one recorded.
+// The format (JPEG or PNG) is image-service's choice, so the key has no
+// extension.
+func newKey(ctx context.Context, att *models.PostAttachment) (string, error) {
+	nonce, err := models.NewID()
+	if err != nil {
+		return "", err
+	}
+	return storage.TenantKey(ctx, "post-attachments/"+att.PostID+"/"+att.ID+"."+nonce+".thumb"), nil
 }
 
 var tracer = otel.Tracer("ogen/displaycopy")
@@ -94,10 +104,13 @@ func (s *Service) Render(ctx context.Context, att *models.PostAttachment) (strin
 	ctx, cancel := context.WithTimeout(ctx, renderTimeout)
 	defer cancel()
 
-	key := Key(ctx, att)
+	key, err := newKey(ctx, att)
+	if err != nil {
+		return "", err
+	}
 	res, err := s.render(ctx, att.S3Key, key)
 	if err != nil {
-		_ = s.store.Delete(context.WithoutCancel(ctx), key)
+		_ = s.Discard(ctx, key)
 		span.RecordError(err)
 		span.SetStatus(codes.Error, err.Error())
 		return "", err
@@ -111,10 +124,14 @@ func (s *Service) Render(ctx context.Context, att *models.PostAttachment) (strin
 }
 
 // Discard deletes a copy Render wrote that no attachment ended up recording.
+// It runs on its own short deadline, detached from ctx's, so a caller whose
+// time ran out still cleans up and a stalled delete never holds it for long.
 func (s *Service) Discard(ctx context.Context, key string) error {
 	if s == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), discardTimeout)
+	defer cancel()
 	return s.store.Delete(ctx, key)
 }
 

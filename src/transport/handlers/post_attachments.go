@@ -183,7 +183,7 @@ type listResponse struct {
 
 // hydratePresigned fills att.PresignedURL (and ThumbnailURL when a
 // thumbnail key is present) when storage is configured. Both are cacheable:
-// the same between reads within presignWindow. Errors are swallowed — a
+// the same between reads within PresignWindow. Errors are swallowed — a
 // missing presigned URL still leaves callers with the metadata, and the binary
 // is never the source of truth.
 func (h *PostAttachmentsHandler) hydratePresigned(c *fiber.Ctx, att *models.PostAttachment) {
@@ -191,12 +191,12 @@ func (h *PostAttachmentsHandler) hydratePresigned(c *fiber.Ctx, att *models.Post
 		return
 	}
 	if att.S3Key != "" {
-		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.S3Key, presignWindow, PresignedURLTTL); err == nil {
+		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.S3Key, PresignWindow, PresignedURLTTL); err == nil {
 			att.PresignedURL = url
 		}
 	}
 	if att.ThumbnailS3Key != "" {
-		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.ThumbnailS3Key, presignWindow, PresignedURLTTL); err == nil {
+		if url, err := h.storage.CacheableGetURL(reqCtx(c), att.ThumbnailS3Key, PresignWindow, PresignedURLTTL); err == nil {
 			att.ThumbnailURL = url
 		}
 	}
