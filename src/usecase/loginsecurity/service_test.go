@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -123,6 +124,17 @@ func (f *fixture) loginFrom(t *testing.T, cookie string) string {
 	return tok
 }
 
+// loginAt observes a cookieless login from ip. Unknown devices on a network
+// the account already uses enrol silently, so a test that wants an alert puts
+// the earlier logins somewhere else.
+func (f *fixture) loginAt(t *testing.T, ip string) string {
+	t.Helper()
+	home := f.login.IP
+	f.login.IP = ip
+	defer func() { f.login.IP = home }()
+	return f.loginFrom(t, "")
+}
+
 // secureToken extracts the raw alert token from the last email's link.
 func (f *fixture) secureToken(t *testing.T) string {
 	t.Helper()
@@ -167,7 +179,7 @@ func TestObserveKnownDeviceIsSilent(t *testing.T) {
 
 func TestObserveNewDeviceSendsAlert(t *testing.T) {
 	f := newFixture(t)
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
 	f.loginFrom(t, "not-a-real-cookie") // malformed counts as no cookie
 
 	if f.devices(t) != 2 || f.emails.count() != 1 {
@@ -199,8 +211,8 @@ func TestObserveNewDeviceSendsAlert(t *testing.T) {
 func TestObserveCapsAlertsPerHour(t *testing.T) {
 	f := newFixture(t)
 	f.loginFrom(t, "")
-	for range alertsPerHour + 2 {
-		f.loginFrom(t, "")
+	for i := range alertsPerHour + 2 {
+		f.loginAt(t, fmt.Sprintf("198.51.100.%d", i))
 	}
 	if f.emails.count() != alertsPerHour {
 		t.Fatalf("sent %d alerts, want the cap of %d", f.emails.count(), alertsPerHour)
@@ -209,7 +221,7 @@ func TestObserveCapsAlertsPerHour(t *testing.T) {
 		t.Fatalf("suppressed logins must still enrol: %d devices", f.devices(t))
 	}
 	f.now = f.now.Add(alertWindow + time.Minute)
-	f.loginFrom(t, "")
+	f.loginAt(t, "192.0.2.1")
 	if f.emails.count() != alertsPerHour+1 {
 		t.Fatal("the cap must reset after the window")
 	}
@@ -244,8 +256,8 @@ func TestEnrollIsSilentAndMakesTheDeviceKnown(t *testing.T) {
 func TestPreviewAndSecure(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	f.loginFrom(t, "")
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
+	f.loginAt(t, "198.51.100.8")
 	f.loginFrom(t, "") // a second pending alert, voided by securing
 	raw := f.secureToken(t)
 
@@ -319,7 +331,7 @@ func TestPreviewAndSecure(t *testing.T) {
 func TestSecureRejectsUnusableTokens(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
 	f.loginFrom(t, "")
 	raw := f.secureToken(t)
 
@@ -343,7 +355,7 @@ func TestSecureRejectsUnusableTokens(t *testing.T) {
 
 func TestSecureConcurrentSubmitsSpendOnce(t *testing.T) {
 	f := newFixture(t)
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
 	f.loginFrom(t, "")
 	raw := f.secureToken(t)
 

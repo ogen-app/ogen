@@ -14,6 +14,8 @@ import (
 	"database/sql"
 	"expvar"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
@@ -36,12 +38,18 @@ const (
 	alertsPerHour = 10
 	alertWindow   = time.Hour
 
+	// familiarWindow is how recently a browser of the same kind must have been
+	// seen on the login's network for an unknown device to enrol without an
+	// alert.
+	familiarWindow = 30 * 24 * time.Hour
+
 	loginTimeLayout = "2 Jan 2006, 15:04 UTC"
 )
 
 var (
 	metricAlertsSent       = expvar.NewInt("ogen_login_alerts_sent")
 	metricAlertsSuppressed = expvar.NewInt("ogen_login_alerts_suppressed")
+	metricAlertsFamiliar   = expvar.NewInt("ogen_login_alerts_skipped_same_network")
 	metricAccountsSecured  = expvar.NewInt("ogen_accounts_secured")
 )
 
@@ -118,7 +126,8 @@ func (in Login) method() string {
 
 // Observe runs after a successful login. A known device is refreshed
 // silently; an unknown one is enrolled and, unless it is the account's first
-// device or the hourly cap is reached, triggers the alert email. It returns
+// device, a browser of the same kind was recently seen on its network, or the
+// hourly cap is reached, triggers the alert email. It returns
 // the device token the caller must (re)issue as the cookie, or "" if none
 // could be minted. It never fails the login.
 func (s *Service) Observe(ctx context.Context, in Login) string {
@@ -196,6 +205,9 @@ type enrolOutcome struct {
 	first      bool
 	alertSent  bool
 	suppressed bool
+	// sameNetwork: a browser of the same kind was recently seen on this
+	// network, so no alert was sent.
+	sameNetwork bool
 }
 
 // enrolNewDevice stores the device and, when warranted, the alert token plus
@@ -220,6 +232,13 @@ func (s *Service) enrolNewDevice(ctx context.Context, in Login, hash, label stri
 		if err != nil {
 			return err
 		}
+		// Read before the upsert so the device being enrolled can't match itself.
+		var familiar bool
+		if enrolled {
+			if familiar, err = s.familiarNetwork(ctx, tx, in, label, now); err != nil {
+				return err
+			}
+		}
 		d := &models.KnownDevice{
 			ID: deviceID, AccountID: in.AccountID, DeviceHash: hash, DeviceLabel: label,
 			UserAgent: in.UserAgent, LastIP: in.IP, FirstSeenAt: now, LastSeenAt: now,
@@ -230,6 +249,10 @@ func (s *Service) enrolNewDevice(ctx context.Context, in Login, hash, label stri
 		if !enrolled {
 			out.first = true
 			return s.d.Devices.MarkEnrolled(ctx, tx, in.AccountID, now)
+		}
+		if familiar {
+			out.sameNetwork = true
+			return nil
 		}
 		sent, err := s.d.Alerts.CountSince(ctx, tx, in.AccountID, now.Add(-alertWindow))
 		if err != nil {
@@ -243,6 +266,37 @@ func (s *Service) enrolNewDevice(ctx context.Context, in Login, hash, label stri
 		return s.createAlert(ctx, tx, in, d, out.location, now)
 	})
 	return out, err
+}
+
+// familiarNetwork reports whether the account recently used a browser of the
+// same kind (label) on the same network as this login. Such a login is most
+// likely the owner's own browser after it lost the device cookie (a private
+// window, another profile, cookies cleared on exit), so it is enrolled without
+// an alert.
+func (s *Service) familiarNetwork(ctx context.Context, tx bun.Tx, in Login, label string, now time.Time) (bool, error) {
+	ips, err := s.d.Devices.RecentIPs(ctx, tx, in.AccountID, label, now.Add(-familiarWindow))
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(ips, func(ip string) bool { return sameNetwork(ip, in.IP) }), nil
+}
+
+// sameNetwork reports whether two IPs belong to one network: the same address
+// for IPv4, the same /64 for IPv6, where hosts rotate the lower half for
+// privacy. Unparsable addresses never match.
+func sameNetwork(a, b string) bool {
+	x, errA := netip.ParseAddr(a)
+	y, errB := netip.ParseAddr(b)
+	if errA != nil || errB != nil {
+		return false
+	}
+	x, y = x.Unmap().WithZone(""), y.Unmap().WithZone("")
+	if x.Is4() || y.Is4() {
+		return x == y
+	}
+	px, _ := x.Prefix(64)
+	py, _ := y.Prefix(64)
+	return px == py
 }
 
 // createAlert stores the alert token and queues its email in tx.
@@ -295,6 +349,9 @@ func (s *Service) recordNewDevice(ctx context.Context, in Login, out enrolOutcom
 	switch {
 	case out.first:
 		tags = append(tags, "first_device")
+	case out.sameNetwork:
+		tags = append(tags, "alert_skipped_same_network")
+		metricAlertsFamiliar.Add(1)
 	case out.suppressed:
 		tags = append(tags, "alert_suppressed")
 		metricAlertsSuppressed.Add(1)
