@@ -711,7 +711,8 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
 			got := decode(resp)
 			thumbKey := got["thumbnail_s3_key"].(string)
-			Expect(thumbKey).To(Equal(strings.TrimSuffix(got["s3_key"].(string), ".png") + ".thumb"))
+			Expect(thumbKey).To(HavePrefix(strings.TrimSuffix(got["s3_key"].(string), ".png") + "."))
+			Expect(thumbKey).To(HaveSuffix(".thumb"))
 			Expect(stub.objects[thumbKey]).To(Equal(fakeDisplayCopy))
 			Expect(got["thumbnail_url"]).To(Equal("https://pub.example.com/signed/" + thumbKey))
 		})
@@ -973,7 +974,8 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 
 			key := att["s3_key"].(string)
 			thumbKey := att["thumbnail_s3_key"].(string)
-			Expect(thumbKey).To(Equal(strings.TrimSuffix(key, ".png") + ".thumb"))
+			Expect(thumbKey).To(HavePrefix(strings.TrimSuffix(key, ".png") + "."))
+			Expect(thumbKey).To(HaveSuffix(".thumb"))
 			Expect(stub.objects[thumbKey]).To(Equal(fakeDisplayCopy))
 			Expect(att["thumbnail_url"]).To(Equal("https://pub.example.com/signed/" + thumbKey))
 			Expect(att["presigned_url"]).To(Equal("https://pub.example.com/signed/" + key))
@@ -997,7 +999,9 @@ var _ = Describe("PostAttachmentsHandler", Ordered, func() {
 
 			Expect(att).NotTo(HaveKey("thumbnail_s3_key"))
 			Expect(att).NotTo(HaveKey("thumbnail_url"))
-			Expect(stub.objects).NotTo(HaveKey(strings.TrimSuffix(att["s3_key"].(string), ".png") + ".thumb"))
+			for key := range stub.objects {
+				Expect(key).NotTo(HaveSuffix(".thumb"))
+			}
 		})
 
 		It("is deleted with the attachment", func() {

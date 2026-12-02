@@ -390,22 +390,25 @@ var _ = Describe("Post attachments — real S3 (MinIO)", Ordered, func() {
 	// ── Test #6: presigned URL TTL is honored ──────────────────────────────
 
 	It("#6 presigned URL stops working after TTL elapses", func() {
-		// Override the package-level TTL so the next upload's presigned
-		// URL expires within the test's patience window. Defer restore
-		// so other specs aren't affected.
-		original := handlers.PresignedURLTTL
-		handlers.PresignedURLTTL = 2 * time.Second
-		defer func() { handlers.PresignedURLTTL = original }()
+		// Override the package-level TTL and signing window so the next
+		// upload's presigned URL (valid window+TTL from the window's start)
+		// expires within the test's patience window. Defer restore so other
+		// specs aren't affected.
+		originalTTL, originalWindow := handlers.PresignedURLTTL, handlers.PresignWindow
+		handlers.PresignedURLTTL, handlers.PresignWindow = time.Second, time.Second
+		defer func() { handlers.PresignedURLTTL, handlers.PresignWindow = originalTTL, originalWindow }()
 
 		postID := createPost()
 		att := uploadPNG(postID, makePNG(4))
 		presigned := att["presigned_url"].(string)
 
-		// Sanity — works immediately.
+		// Sanity — works immediately, and tells the browser to cache it for
+		// the URL's lifetime.
 		resp, err := http.Get(presigned)
 		Expect(err).NotTo(HaveOccurred())
 		_ = resp.Body.Close()
 		Expect(resp.StatusCode).To(Equal(200))
+		Expect(resp.Header.Get("Cache-Control")).To(Equal("private, max-age=2"))
 
 		time.Sleep(3 * time.Second)
 

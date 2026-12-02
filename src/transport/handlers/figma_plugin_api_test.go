@@ -318,7 +318,8 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 		var att models.PostAttachment
 		Expect(db.NewSelect().Model(&att).Where("id = ?", out.Attachment.ID).Scan(tenantCtx())).To(Succeed())
 		Expect(att.Width).To(Equal(1600))
-		Expect(att.ThumbnailS3Key).To(HaveSuffix("post-attachments/" + postID + "/" + att.ID + ".thumb"))
+		Expect(att.ThumbnailS3Key).To(ContainSubstring("post-attachments/" + postID + "/" + att.ID + "."))
+		Expect(att.ThumbnailS3Key).To(HaveSuffix(".thumb"))
 	})
 
 	It("refuses a post that can't take the frame and stores nothing", func() {

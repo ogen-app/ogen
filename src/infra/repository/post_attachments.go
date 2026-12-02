@@ -77,7 +77,6 @@ type DisplayCopyRepository interface {
 	// RecordDisplayCopyFailure counts a failed attempt at the attachment's
 	// display copy.
 	RecordDisplayCopyFailure(ctx context.Context, id string) error
-	GetByID(ctx context.Context, id string) (*models.PostAttachment, error)
 }
 
 // AttachmentPatch is a partial update of a post attachment. Nil fields are left

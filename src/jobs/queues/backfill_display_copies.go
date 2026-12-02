@@ -2,8 +2,6 @@ package queues
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -87,13 +85,18 @@ feed:
 }
 
 // backfillDisplayCopy renders one image's copy and records it, unless the
-// attachment was deleted or got a copy meanwhile; then the copy is dropped,
-// unless it is the one now recorded.
+// attachment was deleted or got a copy meanwhile; then the copy, which only
+// this render wrote, is dropped.
 func backfillDisplayCopy(ctx context.Context, d DisplayCopyDeps, att *models.PostAttachment, counts *displayCopyCounts) {
 	ctx = tenantctx.With(ctx, att.TenantID)
 	log := func(msg string, err error) {
 		slog.WarnContext(ctx, msg, logging.AttrComponent, "jobs.backfill_display_copies",
 			"attachment_id", att.ID, "mime_type", att.MimeType, logging.AttrError, err)
+	}
+	discard := func(key string) {
+		if err := d.Service.Discard(ctx, key); err != nil {
+			log("unrecorded display copy not deleted", err)
+		}
 	}
 	key, err := d.Service.Render(ctx, att)
 	if err != nil {
@@ -108,7 +111,7 @@ func backfillDisplayCopy(ctx context.Context, d DisplayCopyDeps, att *models.Pos
 	if err != nil {
 		counts.failed.Add(1)
 		log("display copy not recorded", err)
-		_ = d.Service.Discard(ctx, key)
+		discard(key)
 		return
 	}
 	if set {
@@ -116,8 +119,5 @@ func backfillDisplayCopy(ctx context.Context, d DisplayCopyDeps, att *models.Pos
 		return
 	}
 	counts.skipped.Add(1)
-	cur, err := d.Repo.GetByID(ctx, att.ID)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && cur.ThumbnailS3Key != key) {
-		_ = d.Service.Discard(ctx, key)
-	}
+	discard(key)
 }

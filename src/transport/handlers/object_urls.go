@@ -11,12 +11,13 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
-// presignWindow is how long a browser-facing signed URL stays the same between
-// reads, so the browser's cache can serve the object again.
-const presignWindow = 10 * time.Minute
+// PresignWindow is how long a browser-facing signed URL stays the same between
+// reads, so the browser's cache can serve the object again. A var, like
+// PresignedURLTTL, so integration tests can shrink it to assert expiry.
+var PresignWindow = 10 * time.Minute
 
 // objectURL mints a link a browser can load for the stored object at key: a
-// cacheable presigned GET (the same URL for every read within presignWindow,
+// cacheable presigned GET (the same URL for every read within PresignWindow,
 // valid at least PresignedURLTTL after any of them), or the plain public URL
 // when the deployment opted in to public reads (publicRead,
 // STORAGE_PUBLIC_READ). It returns nil when there is nothing to link or signing
@@ -32,7 +33,7 @@ func objectURL(ctx context.Context, store storage.Storage, publicRead bool, key 
 	if publicRead {
 		return new(store.PublicURL(key))
 	}
-	u, err := store.CacheableGetURL(ctx, key, presignWindow, PresignedURLTTL)
+	u, err := store.CacheableGetURL(ctx, key, PresignWindow, PresignedURLTTL)
 	if err != nil {
 		slog.WarnContext(ctx, "presign object url failed", logging.AttrComponent, "handlers.object_urls",
 			"key", key, logging.AttrError, err)

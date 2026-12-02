@@ -49,8 +49,22 @@ func (s *copyStore) has(key string) bool {
 	return s.written[key]
 }
 
+// copiesOf lists the stored copies of attachment id.
+func (s *copyStore) copiesOf(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keys []string
+	for k := range s.written {
+		if strings.HasPrefix(k, "t/default/post-attachments/post-1/"+id+".") {
+			keys = append(keys, k)
+		}
+	}
+	return keys
+}
+
 // copyRenderer writes the copy into its store. A source containing "broken"
-// fails; during runs before returning, as a concurrent request would.
+// fails after writing; during runs before returning, as a concurrent request
+// would.
 type copyRenderer struct {
 	store  *copyStore
 	during func(src string)
@@ -58,12 +72,12 @@ type copyRenderer struct {
 
 func (r *copyRenderer) RenderPreview(_ context.Context, opts imageclient.RenderPreviewOptions) (*imageclient.RenderPreviewResult, error) {
 	src := strings.TrimPrefix(opts.SourceURL, "https://get/")
-	if strings.Contains(src, "broken") {
-		return nil, errors.New("not a readable image")
-	}
 	r.store.mu.Lock()
 	r.store.written[strings.TrimPrefix(opts.DestPutURL, "https://put/")] = true
 	r.store.mu.Unlock()
+	if strings.Contains(src, "broken") {
+		return nil, errors.New("not a readable image") // after a partial write
+	}
 	if r.during != nil {
 		r.during(src)
 	}
@@ -132,11 +146,11 @@ func TestBackfillDisplayCopies(t *testing.T) {
 	}
 
 	for _, id := range []string{"big", "heic"} {
-		want := "t/default/post-attachments/post-1/" + id + ".thumb"
-		if got := thumbKeyOf(t, db, id); got != want {
-			t.Errorf("%s thumbnail_s3_key = %q, want %q", id, got, want)
+		got := thumbKeyOf(t, db, id)
+		if !strings.HasPrefix(got, "t/default/post-attachments/post-1/"+id+".") || !strings.HasSuffix(got, ".thumb") {
+			t.Errorf("%s thumbnail_s3_key = %q, want a copy under the attachment's own key", id, got)
 		}
-		if !store.has(want) {
+		if !store.has(got) {
 			t.Errorf("%s copy not in storage", id)
 		}
 	}
@@ -146,7 +160,10 @@ func TestBackfillDisplayCopies(t *testing.T) {
 	if got := thumbKeyOf(t, db, "broken"); got != "" {
 		t.Errorf("a failed render recorded a copy: %q", got)
 	}
-	if store.has("t/default/post-attachments/post-1/gone.thumb") {
+	if len(store.copiesOf("broken")) > 0 {
+		t.Error("a failed render left its copy behind")
+	}
+	if len(store.copiesOf("gone")) > 0 {
 		t.Error("the copy of an attachment deleted mid-render was kept")
 	}
 
@@ -174,8 +191,7 @@ func TestBackfillDisplayCopies(t *testing.T) {
 }
 
 // TestBackfillDisplayCopyKeepsARecordedCopy: an attachment that got a copy
-// while its render ran keeps it, and the render's own copy is dropped unless
-// it is the one recorded.
+// while its render ran keeps it, and the render's own copy is dropped.
 func TestBackfillDisplayCopyKeepsARecordedCopy(t *testing.T) {
 	db := pgtest.MustDB()
 	t.Cleanup(func() { _ = db.Close() })
@@ -195,7 +211,7 @@ func TestBackfillDisplayCopyKeepsARecordedCopy(t *testing.T) {
 	if got := thumbKeyOf(t, db, "raced"); got != "other.thumb" {
 		t.Errorf("thumbnail_s3_key = %q, want the copy recorded meanwhile", got)
 	}
-	if store.has("t/default/post-attachments/post-1/raced.thumb") {
+	if len(store.copiesOf("raced")) > 0 {
 		t.Error("the unrecorded copy was kept")
 	}
 }
