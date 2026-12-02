@@ -16,7 +16,9 @@ import (
 // host, so the site can see neither it nor anything derived from it.
 //
 // The hint carries no secret — its value is always "1" — and only picks a
-// label. It is readable by script and scoped to the app's parent domain.
+// label. It is readable by script and scoped to the app's parent domain, and
+// always Secure: it only exists on a real parent domain, which is served over
+// HTTPS (localhost gets no hint, see SignedInHintDomain).
 const SignedInHintCookie = "ogen_signed_in"
 
 // SignedInHint mirrors the session cookie into SignedInHintCookie: whenever a
@@ -33,7 +35,7 @@ const SignedInHintCookie = "ogen_signed_in"
 //
 // Mount it before the routes that set the session cookie; with an empty
 // domain it is a no-op.
-func SignedInHint(sessionCookie, domain string, secure bool) fiber.Handler {
+func SignedInHint(sessionCookie, domain string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		err := c.Next()
 		if domain == "" {
@@ -49,8 +51,10 @@ func SignedInHint(sessionCookie, domain string, secure bool) fiber.Handler {
 			Name:     SignedInHintCookie,
 			Path:     "/",
 			Domain:   domain,
-			Secure:   secure,
+			Secure:   true,
 			SameSite: "Lax",
+			// The marketing site reads it from script; it holds no secret.
+			HTTPOnly: false,
 		}
 		if len(session.Value()) == 0 {
 			hint.Expires = time.Unix(0, 0)
@@ -59,7 +63,7 @@ func SignedInHint(sessionCookie, domain string, secure bool) fiber.Handler {
 			hint.Value = "1"
 			hint.Expires = session.Expire()
 		}
-		c.Cookie(hint)
+		c.Cookie(hint) // NOSONAR: script-readable by design, see HTTPOnly above
 		return err
 	}
 }
