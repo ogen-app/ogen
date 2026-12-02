@@ -27,6 +27,9 @@ type KnownDeviceRepository interface {
 	// Upsert inserts the device, or refreshes it if a concurrent login inserted
 	// the same (account, hash) first, and sets d.ID to the stored row's id.
 	Upsert(ctx context.Context, db bun.IDB, d *models.KnownDevice) error
+	// RecentIPs returns the last IP of each of the account's devices with this
+	// label that was seen at or after since.
+	RecentIPs(ctx context.Context, db bun.IDB, accountID, label string, since time.Time) ([]string, error)
 	// DeleteForAccount forgets every device of the account and its enrolment,
 	// so the next login enrols silently again.
 	DeleteForAccount(ctx context.Context, db bun.IDB, accountID string) (int, error)
@@ -91,6 +94,17 @@ func (r *knownDeviceRepository) Upsert(ctx context.Context, db bun.IDB, d *model
 		Returning("id").
 		Exec(ctx)
 	return err
+}
+
+func (r *knownDeviceRepository) RecentIPs(ctx context.Context, db bun.IDB, accountID, label string, since time.Time) ([]string, error) {
+	var ips []string
+	err := r.idb(db).NewSelect().Model((*models.KnownDevice)(nil)).
+		Column("last_ip").
+		Where("account_id = ?", accountID).
+		Where("device_label = ?", label).
+		Where("last_seen_at >= ?", since).
+		Scan(ctx, &ips)
+	return ips, err
 }
 
 func (r *knownDeviceRepository) DeleteForAccount(ctx context.Context, db bun.IDB, accountID string) (int, error) {

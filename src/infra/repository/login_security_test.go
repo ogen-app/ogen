@@ -68,6 +68,20 @@ func TestKnownDeviceRepository(t *testing.T) {
 	if ok, err := repo.Touch(ctx, "acc", "h1", "203.0.113.1", "ua", "Chrome on macOS", now.Add(time.Minute)); err != nil || !ok {
 		t.Fatalf("touch of a known device = %v, %v; want true", ok, err)
 	}
+	for _, c := range []struct {
+		label string
+		since time.Time
+		want  int
+	}{
+		{"Chrome on macOS", now, 1},
+		{"Chrome on macOS", now.Add(2 * time.Minute), 0},
+		{"Firefox on Windows", now, 0},
+	} {
+		ips, err := repo.RecentIPs(ctx, nil, "acc", c.label, c.since)
+		if err != nil || len(ips) != c.want || (c.want == 1 && ips[0] != "203.0.113.1") {
+			t.Fatalf("RecentIPs(%q, %v) = %v, %v; want %d", c.label, c.since, ips, err, c.want)
+		}
+	}
 
 	if n, err := repo.DeleteUnseenSince(ctx, now.Add(30*time.Second)); err != nil || n != 1 {
 		t.Fatalf("stale sweep deleted %d, %v; want only the untouched device", n, err)

@@ -16,7 +16,7 @@ func (f *fixture) linkGoogle(t *testing.T) {
 func TestGoogleSignInAlertNamesGoogle(t *testing.T) {
 	f := newFixture(t)
 	f.linkGoogle(t)
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
 	f.login.Method = models.LoginMethodGoogle
 	f.loginFrom(t, "")
 
@@ -41,7 +41,7 @@ func TestGoogleSignInAlertNamesGoogle(t *testing.T) {
 func TestPasswordSignInAlertKeepsGoogle(t *testing.T) {
 	f := newFixture(t)
 	f.linkGoogle(t)
-	f.loginFrom(t, "")
+	f.loginAt(t, "198.51.100.7")
 	f.loginFrom(t, "")
 
 	if f.emails.sent[0].vars.LoginMethod != "" {

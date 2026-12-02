@@ -83,6 +83,15 @@ var _ = Describe("Login security", Ordered, func() {
 		app    *fiber.App
 		db     *bun.DB
 		alerts *recordedAlerts
+		// userAgent is the browser requests come from. Every test request shares
+		// one IP, so an unknown device that should alert must be another kind of
+		// browser: the same kind on a familiar network enrols silently.
+		userAgent string
+	)
+
+	const (
+		firefoxOnWindows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0"
+		chromeOnMacOS    = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
 	)
 
 	BeforeAll(func() {
@@ -120,6 +129,7 @@ var _ = Describe("Login security", Ordered, func() {
 
 	BeforeEach(func() {
 		alerts = &recordedAlerts{}
+		userAgent = firefoxOnWindows
 		app = buildApp(newLoginSecurity(db, alerts))
 	})
 
@@ -139,7 +149,7 @@ var _ = Describe("Login security", Ordered, func() {
 		}
 		req := httptest.NewRequest(method, path, &buf)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:131.0) Gecko/20100101 Firefox/131.0")
+		req.Header.Set("User-Agent", userAgent)
 		for _, c := range cookies {
 			if c != nil {
 				req.AddCookie(c)
@@ -176,12 +186,17 @@ var _ = Describe("Login security", Ordered, func() {
 		Expect(alerts.count()).To(Equal(0))
 
 		login(nil)
+		Expect(alerts.count()).To(Equal(0), "the same kind of browser on a familiar network is enrolled silently")
+
+		userAgent = chromeOnMacOS
+		login(nil)
 		Expect(alerts.count()).To(Equal(1), "an unknown device is reported")
 	})
 
 	It("secures the account from the alert link", func() {
 		seedTenantUser(db, "Jane", "jane@acme.com", "password123")
 		login(nil)
+		userAgent = chromeOnMacOS
 		intruder := login(nil)
 		intruderSession := cookieNamed(intruder, testCookieName)
 		Expect(do("GET", "/api/current_user", nil, intruderSession).StatusCode).To(Equal(fiber.StatusOK))
@@ -192,7 +207,7 @@ var _ = Describe("Login security", Ordered, func() {
 		var preview loginsecurity.Preview
 		decode(resp, &preview)
 		Expect(preview.Status).To(Equal(models.LoginAlertPending))
-		Expect(preview.Device).To(Equal("Firefox on Windows"))
+		Expect(preview.Device).To(Equal("Chrome on macOS"))
 		Expect(preview.Email).To(Equal("j***@acme.com"))
 
 		resp = do("POST", "/api/security/login-alerts/"+token+"/secure", nil)
@@ -240,6 +255,7 @@ var _ = Describe("Login security", Ordered, func() {
 
 		login(device)
 		Expect(alerts.count()).To(Equal(0))
+		userAgent = chromeOnMacOS
 		login(nil)
 		Expect(alerts.count()).To(Equal(1))
 	})
@@ -263,6 +279,7 @@ var _ = Describe("Login security", Ordered, func() {
 
 		login(device)
 		Expect(alerts.count()).To(Equal(0))
+		userAgent = chromeOnMacOS
 		login(nil)
 		Expect(alerts.count()).To(Equal(1))
 	})
