@@ -103,6 +103,9 @@ func registerAuthRoutes(app *fiber.App, d *deps) {
 	// Secure cookies everywhere but debug mode, so localhost over plain HTTP
 	// still works.
 	secure := !cfg.Debug
+	// Mirror the session cookie into the marketing site's signed-in hint. Mounted
+	// before every route below that opens or ends a session.
+	app.Use(handlers.SignedInHint(cfg.SessionCookieName, handlers.SignedInHintDomain(cfg.AppBaseURL), secure))
 	handlers.NewUsersHandler(d.db, r.userRepo, r.accountRepo, r.settingRepo, d.auth, rec, lim).Register(app)
 
 	sessions := handlers.NewSessionsHandler(r.userRepo, r.accountRepo, r.sessionRepo, cfg.SessionCookieName, secure, rec)
