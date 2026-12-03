@@ -214,7 +214,7 @@ type Config struct {
 	// a configured STORAGE_PUBLIC_URL alone does not imply that.
 	StoragePublicRead bool `envconfig:"STORAGE_PUBLIC_READ" default:"false"`
 	// AssetsSignedURLBase is the origin of the assets Worker (workers/assets),
-	// e.g. https://assets.getogen.com. When set, the URLs the Figma plugin
+	// e.g. https://plugin-assets.getogen.com. When set, the URLs the Figma plugin
 	// uploads videos to and loads board media from are signed for that Worker
 	// with AssetsSigningKey instead of presigned on R2's S3 API host, which a
 	// published plugin may not reach. Empty keeps the R2 presigns.

@@ -1,8 +1,8 @@
 # Assets Worker
 
-Serves the storage bucket on `assets.getogen.com` through an R2 binding, for
+Serves the storage bucket on `plugin-assets.getogen.com` through an R2 binding, for
 clients that may reach only our own domains — a published Figma plugin's
-`networkAccess.allowedDomains` has `api.getogen.com` and `assets.getogen.com`.
+`networkAccess.allowedDomains` has `api.getogen.com` and `plugin-assets.getogen.com`.
 R2 presigned URLs work on R2's S3 API host only, so the API signs these URLs
 itself (`storage.SignedURLs`, `src/infra/storage/client_urls.go`) and this
 Worker checks them:
@@ -27,7 +27,7 @@ presigns.
 | -- | -- | -- |
 | Worker secret | `SIGNING_KEY` | `openssl rand -base64 32` |
 | Worker secret | `SIGNING_KEY_PREVIOUS` | the old key, during a rotation only |
-| API (Railway) | `ASSETS_SIGNED_URL_BASE` | `https://assets.getogen.com` |
+| API (Railway) | `ASSETS_SIGNED_URL_BASE` | `https://plugin-assets.getogen.com` |
 | API (Railway) | `ASSETS_SIGNING_KEY` | the same value as `SIGNING_KEY` |
 | API (Railway) | `ASSETS_MAX_PUT_BYTES` | the plan's request body limit; default `100000000` (Free/Pro) |
 
@@ -52,9 +52,11 @@ npx wrangler secret put SIGNING_KEY --env production
 npm run deploy    # wrangler deploy --env production
 ```
 
-The custom domain route in `wrangler.toml` creates the `assets.getogen.com`
+The custom domain route in `wrangler.toml` creates the `plugin-assets.getogen.com`
 DNS record and certificate; the `getogen.com` zone must be in the same
-Cloudflare account as the `ogen-production` bucket.
+Cloudflare account as the `ogen-production` bucket. The hostname must have no
+DNS record of its own, or Cloudflare refuses the domain (code 100117); that is
+why the Worker is not on `assets.getogen.com`, which is already in use.
 
 ## Rotate the key
 

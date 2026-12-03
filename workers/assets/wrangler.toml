@@ -18,7 +18,7 @@ enabled = true
 
 [env.production]
 name = "ogen-assets"
-routes = [{ pattern = "assets.getogen.com", custom_domain = true }]
+routes = [{ pattern = "plugin-assets.getogen.com", custom_domain = true }]
 
 [[env.production.r2_buckets]]
 binding = "BUCKET"
