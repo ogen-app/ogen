@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 )
 
 // fakePreviewPlatformRepo is a minimal PlatformRepository for the stateless
@@ -159,6 +160,78 @@ func TestPreviewThread_OverLimitSegment(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("want max_content_chars error, got %+v", out.Errors)
+	}
+}
+
+func TestPreviewThread_SegmentsCarryPositionAndBreak(t *testing.T) {
+	app := previewApp()
+	const content = "😀 root\n\n***\n\nreply"
+	resp, out := doPreview(t, app, content, "xplat")
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if len(out.Segments) != 2 {
+		t.Fatalf("segments = %+v, want 2", out.Segments)
+	}
+	runes := []rune(content)
+	for i, want := range []struct {
+		source string
+		brk    platforms.ThreadBreak
+	}{{"😀 root", platforms.BreakDivider}, {"reply", platforms.BreakEnd}} {
+		s := out.Segments[i]
+		if got := string(runes[s.Start:s.End]); got != want.source {
+			t.Errorf("segment %d: content[%d:%d] = %q, want %q", i, s.Start, s.End, got, want.source)
+		}
+		if s.Break != want.brk {
+			t.Errorf("segment %d: break = %q, want %q", i, s.Break, want.brk)
+		}
+		if s.Errors == nil || len(s.Errors) != 0 {
+			t.Errorf("segment %d: want an empty errors list, got %+v", i, s.Errors)
+		}
+	}
+	if want := platforms.GlobalLimits().MaxThreadSegments; out.MaxSegments != want {
+		t.Errorf("max_segments = %d, want %d", out.MaxSegments, want)
+	}
+}
+
+func TestPreviewThread_AutoSplitBreaks(t *testing.T) {
+	app := previewApp()
+	resp, out := doPreview(t, app, strings.Repeat("word ", 100), "xplat")
+	defer resp.Body.Close()
+	if len(out.Segments) != 2 {
+		t.Fatalf("segments = %d, want 2", len(out.Segments))
+	}
+	if out.Segments[0].Break != platforms.BreakAuto || out.Segments[1].Break != platforms.BreakEnd {
+		t.Errorf("breaks = %q, %q, want auto, end", out.Segments[0].Break, out.Segments[1].Break)
+	}
+	if out.Segments[0].End > out.Segments[1].Start {
+		t.Errorf("segments overlap: %+v", out.Segments)
+	}
+}
+
+func TestPreviewThread_ErrorsLandOnTheirSegment(t *testing.T) {
+	app := previewApp()
+	resp, out := doPreview(t, app, "root\n---\n"+strings.Repeat("a", 281), "xplat")
+	defer resp.Body.Close()
+	if len(out.Segments) != 2 {
+		t.Fatalf("segments = %d, want 2", len(out.Segments))
+	}
+	if len(out.Segments[0].Errors) != 0 {
+		t.Errorf("root: want no errors, got %+v", out.Segments[0].Errors)
+	}
+	if errs := out.Segments[1].Errors; len(errs) != 1 || errs[0].Rule != platforms.RuleMaxContentChars {
+		t.Errorf("reply: want one max_content_chars error, got %+v", errs)
+	}
+	if len(out.Errors) != 1 || out.Errors[0].Rule != platforms.RuleMaxContentChars {
+		t.Errorf("top-level errors: want the max_content_chars copy, got %+v", out.Errors)
+	}
+
+	// A whole-thread problem stays top-level only.
+	resp, out = doPreview(t, app, "only one", "xplat")
+	defer resp.Body.Close()
+	if len(out.Segments) != 1 || len(out.Segments[0].Errors) != 0 {
+		t.Errorf("single post: want no per-post errors, got %+v", out.Segments)
 	}
 }
 

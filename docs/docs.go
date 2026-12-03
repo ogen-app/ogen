@@ -10935,7 +10935,7 @@ const docTemplate = `{
                         "PluginToken": []
                     }
                 ],
-                "description": "Returns a presigned PUT URL valid for 30 minutes. PUT the MP4 or WebM bytes to upload_url with the same Content-Type and no Authorization header, then call finalize with s3_key. size_bytes is checked against limits.max_video_bytes from /me and against the workspace's media storage quota.",
+                "description": "Returns a signed PUT URL valid for 30 minutes, on the assets domain where one is configured. PUT the MP4 or WebM bytes to upload_url with the same Content-Type, a Content-Length and no Authorization header, then call finalize with s3_key. A body larger than limits.max_video_bytes is refused with 413. size_bytes is checked against limits.max_video_bytes from /me and against the workspace's media storage quota.",
                 "consumes": [
                     "application/json"
                 ],
@@ -11411,7 +11411,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Splits a single authored body into thread segments (manual \"---\"\ndelimiters, else auto-split by the platform's per-segment limit)\nand validates them exactly as the publish gate will. Stateless.",
+                "description": "Splits a single authored body into thread segments (on divider\nlines such as \"***\" or \"---\", else auto-split by the platform's\nper-segment limit) and validates them exactly as the publish gate\nwill. Each segment reports its rune offsets into the content, why\nit ends there, and its own errors. Stateless.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19629,11 +19629,36 @@ const docTemplate = `{
         "handlers.previewSegment": {
             "type": "object",
             "properties": {
+                "break": {
+                    "description": "Break says why the post ends here: \"divider\" (the author's divider line),\n\"auto\" (the splitter cut at the limit) or \"end\" (the last post).",
+                    "enum": [
+                        "divider",
+                        "auto",
+                        "end"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/platforms.ThreadBreak"
+                        }
+                    ]
+                },
                 "char_count": {
                     "type": "integer"
                 },
                 "content": {
                     "type": "string"
+                },
+                "end": {
+                    "type": "integer"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/platforms.ValidationError"
+                    }
+                },
+                "start": {
+                    "type": "integer"
                 }
             }
         },
@@ -19652,12 +19677,17 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "errors": {
+                    "description": "Errors holds every problem: those about the whole thread, such as the post\ncount, and a copy of each post's own, which also appear on that segment.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/platforms.ValidationError"
                     }
                 },
                 "limit": {
+                    "type": "integer"
+                },
+                "max_segments": {
+                    "description": "MaxSegments is the most posts a thread may have.",
                     "type": "integer"
                 },
                 "segments": {
@@ -24717,6 +24747,10 @@ const docTemplate = `{
                     "description": "MaxContentChars is the body-text ceiling for this post type, resolved\nfrom the platform's TextConstraints (per-post-type override, else the\nplatform default). nil means unbounded — the UI shows no counter cap.\nCounts are Unicode code points, matching the server-side check.",
                     "type": "integer"
                 },
+                "max_segments": {
+                    "description": "MaxSegments caps how many messages a segmented type may carry\n(GlobalLimits().MaxThreadSegments, set in Harbor). nil when the type is\nnot segmented.",
+                    "type": "integer"
+                },
                 "min_attachments": {
                     "type": "integer"
                 },
@@ -24732,6 +24766,19 @@ const docTemplate = `{
                     "type": "boolean"
                 }
             }
+        },
+        "platforms.ThreadBreak": {
+            "type": "string",
+            "enum": [
+                "divider",
+                "auto",
+                "end"
+            ],
+            "x-enum-varnames": [
+                "BreakDivider",
+                "BreakAuto",
+                "BreakEnd"
+            ]
         },
         "platforms.ValidationError": {
             "type": "object",

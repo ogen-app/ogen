@@ -83,11 +83,6 @@ func ValidatePostType(post *models.Post, p *models.Platform, atts []models.PostA
 		}}
 	}
 
-	rule, ok := postTypeRules[post.PlatformPostType]
-	if !ok {
-		return nil
-	}
-
 	// A thread's structure lives in ThreadSegments and the attachments'
 	// segment_index, which the single-message checks can't express, so it
 	// is validated per segment instead.
@@ -95,7 +90,12 @@ func ValidatePostType(post *models.Post, p *models.Platform, atts []models.PostA
 		return validateThread(post, p, atts)
 	}
 
-	var errs []ValidationError
+	// Runs for whitelist-only types too: any single post loses its dividers.
+	errs := checkThreadBreaks(post, p)
+	rule, ok := postTypeRules[post.PlatformPostType]
+	if !ok {
+		return errs
+	}
 	for _, check := range postTypeChecks {
 		errs = append(errs, check(post, p, rule, atts)...)
 	}
@@ -113,6 +113,23 @@ var postTypeChecks = []postTypeCheck{
 	checkAttachmentKinds,
 	checkVideoTitle,
 	checkCharLimits,
+}
+
+// checkThreadBreaks rejects divider lines in a single post on a platform that
+// takes threads. The author meant them as breaks between posts, but a single
+// post publishes flattened, which drops them, so the breaks would vanish. It
+// matches the lines SplitThread splits on, so the two never disagree.
+func checkThreadBreaks(post *models.Post, p *models.Platform) []ValidationError {
+	if _, ok := p.PostTypes[models.PostTypeThread]; !ok || !HasDividerLine(post.Content) {
+		return nil
+	}
+	return []ValidationError{{
+		Platform: p.ID,
+		Rule:     RuleThreadBreaksInSinglePost,
+		Expected: "no divider lines, or post type \"thread\"",
+		Actual:   "divider lines in a " + post.PlatformPostType,
+		Message:  "This has breaks between posts but isn't a thread. Make it a thread, or remove the breaks.",
+	}}
 }
 
 // checkRequiresContent measures the flattened body: content that is only
@@ -470,6 +487,10 @@ type ResolvedPostTypeRule struct {
 	// then carries the PER-SEGMENT limit (X 280 / Threads 500), and the UI renders
 	// the segmented composer with a counter per message. false for every other type.
 	Segmented bool `json:"segmented"`
+	// MaxSegments caps how many messages a segmented type may carry
+	// (GlobalLimits().MaxThreadSegments, set in Harbor). nil when the type is
+	// not segmented.
+	MaxSegments *int `json:"max_segments"`
 }
 
 // PostTypeRuleView is one entry in the platform-scoped rules response.
@@ -518,6 +539,9 @@ func ResolvePostTypeRules(p *models.Platform) []PostTypeRuleView {
 			MaxAttachments:  resolveMaxAttachments(rule, p),
 			MaxContentChars: resolveMaxContentChars(slug, p),
 			Segmented:       slug == models.PostTypeThread,
+		}
+		if view.Rule.Segmented {
+			view.Rule.MaxSegments = new(GlobalLimits().MaxThreadSegments)
 		}
 		view.Canvas = resolveCanvas(slug, rule, p)
 		out = append(out, view)

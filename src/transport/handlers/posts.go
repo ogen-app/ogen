@@ -1114,26 +1114,44 @@ type previewThreadRequest struct {
 	PlatformID string `json:"platform_id"`
 }
 
+// previewSegment is one post of the previewed thread. Start and End are rune
+// (code point) offsets into the submitted content, End exclusive, covering the
+// post's own text and never a divider line; the break sits between one post's End
+// and the next one's Start. The auto split re-joins pieces with single spaces, and
+// a word too long for any post is flattened before it is cut, so content can
+// differ from the runes at [start, end).
 type previewSegment struct {
 	Content   string `json:"content"`
 	CharCount int    `json:"char_count"`
+	Start     int    `json:"start"`
+	End       int    `json:"end"`
+	// Break says why the post ends here: "divider" (the author's divider line),
+	// "auto" (the splitter cut at the limit) or "end" (the last post).
+	Break  platforms.ThreadBreak       `json:"break" enums:"divider,auto,end"`
+	Errors []platforms.ValidationError `json:"errors"`
 }
 
 // previewThreadResponse mirrors what a thread write would derive+validate, so the
 // composer can render the segment breakdown, per-segment counts, and any publish-
 // gate errors before saving. Nothing is persisted.
 type previewThreadResponse struct {
-	Segments []previewSegment            `json:"segments"`
-	Limit    int                         `json:"limit"`
-	Valid    bool                        `json:"valid"`
-	Errors   []platforms.ValidationError `json:"errors"`
+	Segments []previewSegment `json:"segments"`
+	Limit    int              `json:"limit"`
+	// MaxSegments is the most posts a thread may have.
+	MaxSegments int  `json:"max_segments"`
+	Valid       bool `json:"valid"`
+	// Errors holds every problem: those about the whole thread, such as the post
+	// count, and a copy of each post's own, which also appear on that segment.
+	Errors []platforms.ValidationError `json:"errors"`
 }
 
 // PreviewThread godoc
 // @Summary      Preview a thread split
-// @Description  Splits a single authored body into thread segments (manual "---"
-// @Description  delimiters, else auto-split by the platform's per-segment limit)
-// @Description  and validates them exactly as the publish gate will. Stateless.
+// @Description  Splits a single authored body into thread segments (on divider
+// @Description  lines such as "***" or "---", else auto-split by the platform's
+// @Description  per-segment limit) and validates them exactly as the publish gate
+// @Description  will. Each segment reports its rune offsets into the content, why
+// @Description  it ends there, and its own errors. Stateless.
 // @Tags         posts
 // @Security     CookieAuth
 // @Accept       json
@@ -1162,15 +1180,24 @@ func (h *PostsHandler) PreviewThread(c *fiber.Ctx) error {
 	}
 
 	limit := update.ThreadLimitOf(platform)
-	segs := platforms.SplitThread(req.Content, limit)
+	spans := platforms.SplitThreadSpans(req.Content, limit)
 
-	out := make([]previewSegment, len(segs))
-	for i, s := range segs {
+	out := make([]previewSegment, len(spans))
+	segs := make(models.ThreadSegments, len(spans))
+	for i, s := range spans {
 		// char_count is the flattened, visible length — the same number the
 		// publish gate enforces (VisibleLen), so the composer's per-message counter
 		// matches what actually gets validated. Counting raw Markdown here would
 		// overstate a segment with bold/links/headings.
-		out[i] = previewSegment{Content: s.Content, CharCount: platforms.VisibleLen(s.Content)}
+		out[i] = previewSegment{
+			Content:   s.Content,
+			CharCount: platforms.VisibleLen(s.Content),
+			Start:     s.Start,
+			End:       s.End,
+			Break:     s.Break,
+			Errors:    []platforms.ValidationError{},
+		}
+		segs[i] = models.ThreadSegment{Content: s.Content}
 	}
 
 	// Validate the derived thread exactly as the publish gate will (per-segment
@@ -1182,12 +1209,18 @@ func (h *PostsHandler) PreviewThread(c *fiber.Ctx) error {
 			errs = byPlatform[platform.ID]
 		}
 	}
+	for _, e := range errs {
+		if e.Segment != nil && *e.Segment >= 0 && *e.Segment < len(out) {
+			out[*e.Segment].Errors = append(out[*e.Segment].Errors, e)
+		}
+	}
 
 	return c.JSON(previewThreadResponse{
-		Segments: out,
-		Limit:    limit,
-		Valid:    len(errs) == 0,
-		Errors:   errs,
+		Segments:    out,
+		Limit:       limit,
+		MaxSegments: platforms.GlobalLimits().MaxThreadSegments,
+		Valid:       len(errs) == 0,
+		Errors:      errs,
 	})
 }
 
