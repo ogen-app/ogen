@@ -223,6 +223,10 @@ func TestThread_RewriteAsThread(t *testing.T) {
 	if len(splitter.opts) != 1 || splitter.opts[0].Body != written || splitter.opts[0].Note != rewriteNote || splitter.opts[0].Trigger != threadsplit.TriggerAssistant {
 		t.Fatalf("split options = %+v", splitter.opts)
 	}
+	// The split refuses a post changed since the writer read it.
+	if src := splitter.opts[0].Source; src == nil || src.Content != body || src.PlatformID != "threads" {
+		t.Fatalf("split source = %+v, want the body the writer rewrote", src)
+	}
 	if r == nil || r.Action != actionEdited || r.UpdatedContent != written || !r.SaveVersion || r.VersionNote != rewriteNote {
 		t.Fatalf("result = %+v", r)
 	}
@@ -290,6 +294,25 @@ func TestAdaptsAsThread(t *testing.T) {
 	for _, tc := range cases {
 		if got := adaptsAsThread(tc.src, tc.p); got != tc.want {
 			t.Errorf("%s: adaptsAsThread = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An adapted copy that fits one post is no thread: a thread of one post
+// can't publish.
+func TestSplitsIntoPosts(t *testing.T) {
+	cases := map[string]struct {
+		body string
+		want bool
+	}{
+		"one short post":                 {"Short and done.", false},
+		"two posts":                      {thread("One.", "Two."), true},
+		"one long post, split by length": {strings.Repeat("Too long for one X post. ", 20), true},
+		"a divider with nothing after":   {"Only one.\n\n***\n\n", false},
+	}
+	for name, tc := range cases {
+		if got := splitsIntoPosts(tc.body, 280); got != tc.want {
+			t.Errorf("%s: splitsIntoPosts = %v, want %v", name, got, tc.want)
 		}
 	}
 }

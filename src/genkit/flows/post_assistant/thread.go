@@ -127,6 +127,7 @@ func rewriteAsThread(ctx context.Context, st *requestState, instruction, note st
 	note = cmp.Or(note, rewriteNote)
 	res, err := st.threadSplit.Split(ctx, st.postID, threadsplit.Options{
 		Actor: st.actor, Trigger: threadsplit.TriggerAssistant, Body: content, Note: note,
+		Source: &threadsplit.Source{Content: post.Content, PlatformID: post.PlatformID},
 	})
 	if err != nil {
 		return nil, splitToolError(err)
@@ -182,6 +183,12 @@ func adaptsAsThread(src *models.Post, p *models.Platform) bool {
 	}
 	limit := p.TextConstraints.ContentLimitFor(postType)
 	return limit > 0 && platforms.VisibleLen(src.Content) > limit
+}
+
+// splitsIntoPosts reports whether body makes a thread of two posts or more
+// with posts of at most limit characters, as the server splits it.
+func splitsIntoPosts(body string, limit int) bool {
+	return len(platforms.SplitThread(body, limit)) >= 2
 }
 
 // adaptInstruction asks the writer to adapt the post for platform, as a
