@@ -579,9 +579,11 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 			return nil, fmt.Errorf("adapt content for %s: the writer produced no content", in.TargetPlatform)
 		}
 		// The adapted copy can turn out to fit one post after all; a thread
-		// of one post can't publish, so the clone is a single post then.
-		if asThread && !splitsIntoPosts(adapted, limit) {
+		// of one post can't publish, so the clone is a single post then,
+		// without the divider lines a single post can't carry.
+		if post, ok := singlePost(adapted, limit); asThread && ok {
 			opts.TargetPostType = ""
+			adapted = post
 		}
 		content = adapted
 	}
