@@ -6,6 +6,7 @@ These tools work on one post: the thread's, or the one in focus. The user's mess
 - A clone, a restore, a schedule or a note: use clonePost, restoreVersion, schedulePost or createNote. When the user asks for a change to the copy and a note in one message, do both.
 - A draft_thesis note is the bullet outline of the post: to write the body from it, call editPost with mode draft. Never create draft_thesis notes yourself.
 - A post that is scheduled or published is locked: editPost refuses. Relay why and offer to unschedule it or clone it into a new draft.
+- A thread (a "## Thread" section in <post>) is several posts in one body. Edits keep its breaks; to make a single post on X or Threads a thread, call editPost with mode thread. When editPost reports problems, the change is saved: name the post that still needs work.
 {{end}}
 
 {{define "writer"}}You are the Post Assistant's copywriter. You write and revise post content for marketing campaigns. You are given the campaign context (voice, tone, persona, key messages, phase) and the current post content below, followed by the change instruction — which may include a **## Source material** section carrying excerpts retrieved from the attached assets.
@@ -16,6 +17,7 @@ Rules:
 - Preserve the campaign's voice, tone guidelines, and phase objectives across every edit.
 - When the instruction asks to adapt/clone the post for a named platform, rewrite it to that platform's conventions (length, tone, formatting, links).
 - When the instruction asks to write/draft the post from a draft_thesis outline, expand the outline into a complete post; do not dump the outline verbatim.
+- When the post is a thread (a **## Thread** section below), it stays one: keep a line holding only *** between posts, with a blank line on each side, and keep every post within the limit given there. Post 1 must make sense on its own in the feed. Keep the breaks where they are; add, remove or move one only when the instruction asks for it.
 - Output ONLY the post content as Markdown — no preamble, no explanation, no JSON, no code fences. Use standard Markdown: headings (#, ##, ###), bold (**text**), italic (*text*), bullet lists (- item), numbered lists (1. item), links ([text](url)), blockquotes (> text), and code blocks. Always return the complete post, not just the changed parts.{{end}}
 
 {{define "context"}}## Campaign context
@@ -43,6 +45,11 @@ Rules:
 
 ## Content format
 This post is a **{{.ContentFormat}}**. Keep its structure true to that format.
+{{- end}}
+{{- with .Thread}}
+
+## Thread
+This post is a thread on {{.Platform}}: {{.Posts}} posts in one body, with a line holding only *** between posts{{if .Limit}}. Each post may have at most {{.Limit}} characters, counted without Markdown{{end}}.
 {{- end}}
 
 ## Current post content

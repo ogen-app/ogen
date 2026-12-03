@@ -9,6 +9,7 @@
 package threadsplit
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -96,6 +97,13 @@ type Options struct {
 	Actor string
 	// Trigger is TriggerAPI or TriggerAssistant.
 	Trigger string
+	// Body, when set, is the thread written in place of the post's own
+	// words (the Post Assistant's "rewrite as a thread"). Its divider lines
+	// are kept; only a post still over the limit gets more. Empty splits the
+	// post's content as it is.
+	Body string
+	// Note is the thread version's note; empty is VersionNote.
+	Note string
 }
 
 // Result is the outcome of a split.
@@ -158,7 +166,7 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 	if err != nil {
 		return nil, err
 	}
-	body, n, err := Body(post.Content, limit)
+	body, n, err := Body(cmp.Or(opts.Body, post.Content), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +280,7 @@ func (s *Service) save(ctx context.Context, post *models.Post, before models.Pos
 		}
 		if err := postaudit.InsertVersion(ctx, tx, &models.PostVersion{
 			PostID: post.ID, VersionNumber: next, Content: post.Content, PlatformPostType: post.PlatformPostType,
-			Note: VersionNote, Creator: postaudit.CreatorFor(opts.Trigger), CreatedBy: opts.Actor,
+			Note: cmp.Or(opts.Note, VersionNote), Creator: postaudit.CreatorFor(opts.Trigger), CreatedBy: opts.Actor,
 		}); err != nil {
 			return err
 		}

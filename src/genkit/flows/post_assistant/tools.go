@@ -16,6 +16,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/modelconfig"
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/genkit/embedopts"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/flowkit"
@@ -28,6 +29,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -63,7 +65,9 @@ type requestState struct {
 	// by the tool and read by the runner after generation to finalise
 	// the response.
 	cloneSvc *clone.Service
-	actor    string
+	// threadSplit saves a post the writer rewrote as a thread.
+	threadSplit ThreadSplitter
+	actor       string
 	// owner is the post's creator, whom the hub event and the notification
 	// are for; tenant is the post's workspace.
 	owner    string
@@ -136,6 +140,8 @@ type editResult struct {
 	Content     string
 	SaveVersion bool
 	Note        string
+	// Problems is what is still wrong with a thread the writer wrote.
+	Problems []string
 }
 
 // retrievedExcerpt is a chunk the planner pulled via an asset-retrieval tool
@@ -251,7 +257,7 @@ type ClonePostInput struct {
 // full updated post from it.
 type EditPostInput struct {
 	Instruction string `json:"instruction" jsonschema:"description=The user's change request, forwarded verbatim (e.g. 'shorten the intro' or 'write the post from the draft thesis'). Do not paraphrase or pre-write the content."`
-	Mode        string `json:"mode,omitempty" jsonschema:"description=edit for a change to existing content; draft to write the post body from a draft_thesis outline.,enum=edit,enum=draft"`
+	Mode        string `json:"mode,omitempty" jsonschema:"description=edit for a change to existing content; draft to write the post body from a draft_thesis outline; thread to rewrite a single post as a thread on its platform (X or Threads).,enum=edit,enum=draft,enum=thread"`
 	SaveVersion bool   `json:"saveVersion,omitempty" jsonschema:"description=True to save the result as a version: a structural change, new information, a tone shift or a rewrite. False for a small tweak."`
 	VersionNote string `json:"versionNote,omitempty" jsonschema:"description=A short note describing the version, when saveVersion is true."`
 }
@@ -263,6 +269,13 @@ type EditPostInput struct {
 type EditPostOutput struct {
 	OK    bool `json:"ok"`
 	Chars int  `json:"chars"`
+	// Posts is how many posts a thread has after the edit; 0 for a single
+	// post.
+	Posts int `json:"posts,omitempty"`
+	// Problems is what is still wrong with a thread after the writer's one
+	// retry (a post over the limit, lost breaks). The edit is saved; tell the
+	// user which post needs their hand.
+	Problems []string `json:"problems,omitempty"`
 }
 
 // ClonePostOutput is returned to the model after a clone is created.
@@ -368,10 +381,11 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 		spec(genkit.DefineTool(g, "editPost",
 			"Generates or revises the post's content — this is how ALL content changes happen. "+
 				"Pass the user's change request verbatim in instruction (e.g. 'shorten the intro', "+
-				"'make it punchier', 'write the post from the draft thesis') and a mode (edit or draft). "+
-				"The content is written and saved by the server; you do not write it yourself.",
+				"'make it punchier', 'write the post from the draft thesis') and a mode (edit, draft or thread). "+
+				"The content is written and saved by the server; you do not write it yourself. "+
+				"For a thread it returns its post count, and problems when a post still needs fixing.",
 			assistantkit.Wrap(toolEditPost), ai.WithStrictSchema(false)), assistantkit.TierReversible,
-			`Call this for ANY change to the post's copy: rephrase, expand, shorten, change the tone, restructure, work in asset information, or write the body from a draft_thesis note (mode draft). Pass the user's instruction VERBATIM; never write or paraphrase the copy yourself. Set saveVersion for a structural change, new information, a tone shift or a rewrite, with a short versionNote; leave it off for a small tweak. For an asset-grounded edit, retrieve the material first (getAssetChunks / searchAssetChunks) in the same message: what you retrieve is handed to the writer.`),
+			`Call this for ANY change to the post's copy: rephrase, expand, shorten, change the tone, restructure, translate, work in asset information, or write the body from a draft_thesis note (mode draft). Pass the user's instruction VERBATIM; never write or paraphrase the copy yourself. Set saveVersion for a structural change, new information, a tone shift or a rewrite, with a short versionNote; leave it off for a small tweak. For an asset-grounded edit, retrieve the material first (getAssetChunks / searchAssetChunks) in the same message: what you retrieve is handed to the writer. A thread (see "## Thread" in <post>) keeps its breaks through an edit. "Turn this into a thread", "rewrite as a thread", "make it a thread" on a single post on X or Threads: mode thread, which makes the post a thread and saves a version the user can restore to undo it. When the result lists problems, the edit is saved: tell the user which post still needs work.`),
 		spec(genkit.DefineTool(g, "listAssets",
 			"Returns the list of assets attached to the post with their ID, name, type, and chunk count.",
 			assistantkit.Wrap(func(ctx context.Context, _ struct{}) ([]AssetInfo, error) { return toolListAssets(ctx) }), ai.WithStrictSchema(false)), assistantkit.TierRead,
@@ -394,7 +408,7 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 				"adapts the copy to the target platform (pass an optional instruction to steer it). "+
 				"content is an explicit override only. Returns the new draft's id.",
 			assistantkit.Wrap(toolClonePost), ai.WithStrictSchema(false)), assistantkit.TierReversible,
-			`Call this for "clone this post", "duplicate this", "clone this for <platform>". Same platform: no targetPlatform, the copy is verbatim. Another platform: set targetPlatform to its name and let the server adapt the copy (pass the user's steer as instruction). An unknown platform is refused with the available ones: ask which. Cloning never changes this post.`),
+			`Call this for "clone this post", "duplicate this", "clone this for <platform>". Same platform: no targetPlatform, the copy is verbatim. Another platform: set targetPlatform to its name and let the server adapt the copy (pass the user's steer as instruction). An unknown platform is refused with the available ones: ask which. A post too long for one post on X or Threads is adapted there as a thread (postType thread in the result): say so. Cloning never changes this post.`),
 		spec(genkit.DefineTool(g, "restoreVersion",
 			"Rolls the post back to an earlier saved version. Pass versionNumber "+
 				"(e.g. 2) for an explicit version, or relative:\"previous\" to undo the last change. "+
@@ -541,10 +555,20 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 	// legacy path, so this branch is inert there.
 	content := in.Content
 	if content == "" && in.TargetPlatform != "" && st.writerSystem != "" {
-		instr := fmt.Sprintf("Adapt the current post for the %s platform, following its conventions (length, tone, formatting, links). Output the full adapted post.", in.TargetPlatform)
-		if s := strings.TrimSpace(in.Instruction); s != "" {
-			instr += " " + s
+		// A post too long for one post on a platform that takes threads is
+		// adapted as a thread there, not squeezed into one post.
+		asThread, limit := false, 0
+		if in.TargetPostType == "" {
+			src, err := st.repos.Posts.GetByID(ctx, st.postID)
+			if err != nil {
+				return nil, writeErr(err, "load post")
+			}
+			if p := st.platformByID(opts.TargetPlatformID); adaptsAsThread(src, p) {
+				asThread, limit = true, update.ThreadLimitOf(p)
+				opts.TargetPostType = models.PostTypeThread
+			}
 		}
+		instr := adaptInstruction(in.TargetPlatform, strings.TrimSpace(in.Instruction), asThread, limit)
 		adapted, err := runWriter(ctx, st, instr, false)
 		if err != nil {
 			return nil, fmt.Errorf("adapt content for %s: %w", in.TargetPlatform, err)
@@ -717,7 +741,9 @@ func toolEditPost(ctx context.Context, in EditPostInput) (*EditPostOutput, error
 	if instruction == "" {
 		return nil, fmt.Errorf("instruction is required to edit the post")
 	}
-
+	if in.Mode == modeThread {
+		return rewriteAsThread(ctx, st, instruction, in.VersionNote)
+	}
 	content, err := runWriter(ctx, st, instruction, true)
 	if err != nil {
 		return nil, fmt.Errorf("write content: %w", err)
@@ -725,12 +751,27 @@ func toolEditPost(ctx context.Context, in EditPostInput) (*EditPostOutput, error
 	if content == "" {
 		return nil, fmt.Errorf("the writer produced no content")
 	}
+	post, err := st.repos.Posts.GetByID(ctx, st.postID)
+	if err != nil {
+		return nil, writeErr(err, "load post")
+	}
+	// A thread comes back with its breaks and every post within the limit,
+	// or is fixed once; what is still wrong is saved and named, not hidden.
+	thread := st.threadOf(post)
+	var problems []string
+	if thread != nil {
+		content, problems = fitThread(ctx, st, content, thread)
+	}
 	saved, err := commitEdit(ctx, st, content, in.SaveVersion, in.VersionNote)
 	if err != nil {
 		return nil, err
 	}
-	st.editResult = &editResult{Content: content, SaveVersion: saved, Note: in.VersionNote}
-	return &EditPostOutput{OK: true, Chars: len(content)}, nil
+	st.editResult = &editResult{Content: content, SaveVersion: saved, Note: in.VersionNote, Problems: problems}
+	out := &EditPostOutput{OK: true, Chars: len(content), Problems: problems}
+	if thread != nil {
+		out.Posts = len(platforms.SplitThread(content, thread.limit))
+	}
+	return out, nil
 }
 
 // runWriter executes the copywriting sub-call and returns the generated post
@@ -746,7 +787,15 @@ func runWriter(ctx context.Context, st *requestState, instruction string, stream
 	if err != nil {
 		return "", err
 	}
+	return generateCopy(ctx, st, system, composeWriterInstruction(instruction, st.retrieved), stream)
+}
 
+// generateCopy runs the writer model on system and prompt and returns the
+// text it wrote, streamed as content_delta events when stream is set.
+func generateCopy(ctx context.Context, st *requestState, system, prompt string, stream bool) (string, error) {
+	if st.g == nil {
+		return "", fmt.Errorf("content writing is not available")
+	}
 	var buf strings.Builder
 	onText := func(text string) {
 		buf.WriteString(text)
@@ -762,7 +811,7 @@ func runWriter(ctx context.Context, st *requestState, instruction string, stream
 	resp, err := genkit.Generate(ctx, st.g,
 		ai.WithModelName(mc.Ref),
 		ai.WithSystem(system),
-		ai.WithPrompt(composeWriterInstruction(instruction, st.retrieved)),
+		ai.WithPrompt(prompt),
 		ai.WithStreaming(flowkit.StreamCallback(flowkit.StreamHandlers{OnText: onText})),
 		ai.WithMiddleware(st.provider.CallMiddleware(modelconfig.FlowAssistant, record)),
 		st.provider.CallConfig(mc.Model, cmp.Or(st.writerMaxTokens, 64000)),

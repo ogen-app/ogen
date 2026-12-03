@@ -15,10 +15,12 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/genkit/flows/assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/post_assistant"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/vendors/llm"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 )
 
 var _ = Describe("Post assistant flow", Ordered, func() {
@@ -119,8 +121,10 @@ var _ = Describe("Post assistant flow", Ordered, func() {
 			Chunks:    chunksRepo,
 			Campaigns: campaignRepo,
 			Versions:  versionRepo,
+			Platforms: platformRepo,
 		}
-		pack, err := post_assistant.NewPack(g, post_assistant.PostAssistantFlowConfig{Provider: llm.NewProvider()}, repos)
+		split := threadsplit.New(db, postRepo, platformRepo, repository.NewPostAttachmentRepository(db), repository.NewPostLogRepository(db), nil)
+		pack, err := post_assistant.NewPack(g, post_assistant.PostAssistantFlowConfig{Provider: llm.NewProvider(), ThreadSplit: split}, repos)
 		Expect(err).NotTo(HaveOccurred())
 		callback = postCallback(newAssistant(g, assistant.Repos{Messages: messageRepo, Proposals: repository.NewAssistantProposalRepository(db)}, pack))
 	})
@@ -141,16 +145,16 @@ var _ = Describe("Post assistant flow", Ordered, func() {
 		_, _ = db.NewDelete().TableExpr("users").Where("id = ?", userID).Exec(ctx)
 	})
 
-	// seedPost inserts a fresh post with the given Markdown content and
-	// returns its ID.
-	seedPost := func(content string) string {
+	// seedPostOn inserts a fresh post of postType on a platform with the
+	// given Markdown content and returns its ID.
+	seedPostOn := func(platform, postType, content string) string {
 		id, err := models.NewID()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(postRepo.Create(ctx, &models.Post{
 			ID:               id,
 			CampaignID:       campaignID,
-			PlatformID:       platformID,
-			PlatformPostType: "text-post",
+			PlatformID:       platform,
+			PlatformPostType: postType,
 			Title:            "Why Go for AI Engineering",
 			Content:          content,
 			MediaURLs:        models.StringSlice{},
@@ -161,6 +165,8 @@ var _ = Describe("Post assistant flow", Ordered, func() {
 		})).To(Succeed())
 		return id
 	}
+	// seedPost inserts a fresh LinkedIn text post.
+	seedPost := func(content string) string { return seedPostOn(platformID, "text-post", content) }
 
 	Describe("edit mode", func() {
 		It("shortens the post and persists the change with a version snapshot", func() {
@@ -193,6 +199,55 @@ This post explores each of these benefits in detail and explains why teams shipp
 			Expect(err).NotTo(HaveOccurred())
 			Expect(versions).NotTo(BeEmpty(), "at least the initial-version snapshot must exist")
 			Expect(versions[0].Content).NotTo(BeEmpty(), "initial version should hold the pre-edit content")
+		})
+	})
+
+	Describe("threads", func() {
+		const (
+			xPlatform       = "81mUCmc2xsKd" // X: 280 characters a post
+			threadsPlatform = "pQ4yxT3SuE57" // Threads: 500 characters a post
+		)
+		fourPosts := strings.Join([]string{
+			"Go gives AI teams static types that catch schema drift before production does.",
+			"Goroutines fit the parallel tool calls and token streams an AI feature makes.",
+			"A single binary deploys anywhere, with no interpreter or virtualenv to babysit.",
+			"Try Go for your next AI service, and keep Python for the notebooks.",
+		}, "\n\n***\n\n")
+
+		for _, instruction := range []string{"Make it punchier.", "Fix any typos.", "Translate it to Spanish."} {
+			It("keeps a 4-post X thread at 4 posts within 280 characters: "+instruction, func() {
+				postID := seedPostOn(xPlatform, models.PostTypeThread, fourPosts)
+				resp, err := callback(ctx, postTurn{PostID: postID, Instruction: instruction}, nil)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Action).To(Equal("edited"))
+				posts := platforms.SplitThread(resp.UpdatedContent, 280)
+				Expect(posts).To(HaveLen(4), resp.UpdatedContent)
+				for _, p := range posts {
+					Expect(platforms.VisibleLen(p.Content)).To(BeNumerically("<=", 280), p.Content)
+				}
+				persisted, err := postRepo.GetByID(ctx, postID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(persisted.ThreadSegments).To(HaveLen(4))
+			})
+		}
+
+		It("rewrites a 900-character Threads post as a thread of 2 to 4 posts, with a version", func() {
+			body := strings.TrimSpace(strings.Repeat("Go keeps AI services simple: static types catch drift, goroutines carry the streams, and one binary deploys anywhere. ", 8))
+			Expect(len([]rune(body))).To(BeNumerically(">", 880))
+			postID := seedPostOn(threadsPlatform, "text-post", body)
+
+			resp, err := callback(ctx, postTurn{PostID: postID, Instruction: "Turn this into a thread."}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			persisted, err := postRepo.GetByID(ctx, postID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(persisted.PlatformPostType).To(Equal(models.PostTypeThread), resp.Explanation)
+			Expect(len(persisted.ThreadSegments)).To(SatisfyAll(BeNumerically(">=", 2), BeNumerically("<=", 4)), persisted.Content)
+			for _, p := range persisted.ThreadSegments {
+				Expect(platforms.VisibleLen(p.Content)).To(BeNumerically("<=", 500), p.Content)
+			}
+			versions, err := versionRepo.ListByPostID(ctx, postID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(versions[len(versions)-1].PlatformPostType).To(Equal(models.PostTypeThread))
 		})
 	})
 

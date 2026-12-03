@@ -80,12 +80,16 @@ func Check(body string, limit int) Report {
 
 // Better reports whether a body with report r should replace one with
 // report than: a publishable body beats one that isn't, and between two
-// alike the one with fewer problems wins.
+// alike the one with fewer problems wins, then the one with fewer posts over
+// the limit.
 func (r Report) Better(than Report) bool {
 	if r.Publishable != than.Publishable {
 		return r.Publishable
 	}
-	return len(r.Problems()) < len(than.Problems())
+	if a, b := len(r.Problems()), len(than.Problems()); a != b {
+		return a < b
+	}
+	return len(r.Over) < len(than.Over)
 }
 
 // publishable reports whether the saved posts pass the thread checks: two

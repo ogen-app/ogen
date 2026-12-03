@@ -16,6 +16,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/usecase/brandresolve"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 	"github.com/ogen-app/ogen/src/usecase/settings"
 )
 
@@ -102,6 +103,9 @@ func postFingerprint(post *models.Post) string {
 	// The resolved brand block renders the voice's channel note for
 	// post.PlatformID, so a platform change must invalidate the cached context.
 	b.WriteString(post.PlatformID)
+	b.WriteByte('\x1f')
+	// A thread's block says so.
+	b.WriteString(post.PlatformPostType)
 	b.WriteByte('\x1f')
 	b.WriteString(strings.Join(post.UsedAssetIDs, ","))
 	b.WriteByte('\x1f')
@@ -273,9 +277,11 @@ func assembleContext(
 	// Best-effort: a load failure (or no platforms repo) just omits the
 	// section — the tool still validates server-side.
 	var platforms []platformOption
+	thread := threadFactsOf(post, nil)
 	if repos.Platforms != nil {
 		if ps, perr := repos.Platforms.List(ctx); perr == nil {
 			platforms = toPlatformOptions(ps)
+			thread = threadFactsOf(post, ps)
 		}
 	}
 
@@ -290,6 +296,7 @@ func assembleContext(
 		PhaseName:           phaseName,
 		PhaseDescription:    phaseDescription,
 		ContentFormat:       contentFormatLabel(post.ContentFormat),
+		Thread:              thread,
 		PostContent:         post.Content,
 		Assets:              summaries,
 		Platforms:           platforms,
@@ -319,11 +326,37 @@ type contextTemplateData struct {
 	// ContentFormat is the post's format slug (e.g. "how-to"); the label alone
 	// carries the recipe, so no extra prompt material goes with it.
 	ContentFormat string
-	PostContent   string
-	Assets        []assetSummary
-	Platforms     []platformOption
-	Versions      []versionSummary
-	Notes         []noteSummary
+	// Thread is set when the post is a thread.
+	Thread      *threadFacts
+	PostContent string
+	Assets      []assetSummary
+	Platforms   []platformOption
+	Versions    []versionSummary
+	Notes       []noteSummary
+}
+
+// threadFacts is what the post block says about a thread: its platform, how
+// many posts it has and the most characters one may have (0 when unknown).
+type threadFacts struct {
+	Platform string
+	Posts    int
+	Limit    int
+}
+
+// threadFactsOf describes post when it is a thread, with its platform's limit
+// when the platform is among ps; nil for a single post.
+func threadFactsOf(post *models.Post, ps []models.Platform) *threadFacts {
+	if !post.IsThread() {
+		return nil
+	}
+	f := &threadFacts{Platform: "its platform"}
+	for i := range ps {
+		if ps[i].ID == post.PlatformID {
+			f.Platform, f.Limit = ps[i].Name, update.ThreadLimitOf(&ps[i])
+		}
+	}
+	f.Posts = len(platforms.SplitThread(post.Content, f.Limit))
+	return f
 }
 
 // noteBodyPreviewChars bounds a single note's body in the context block so a

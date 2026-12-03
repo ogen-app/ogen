@@ -57,6 +57,7 @@ func TestReport_Better(t *testing.T) {
 	block := strings.Repeat("A short sentence here. ", 12)
 	overPost := "Hook.\n\n***\n\n" + strings.Repeat("x", 150)
 	good := "Hook.\n\n***\n\nSecond."
+	twoOver := "Hook.\n\n***\n\n" + strings.Repeat("x", 150) + "\n\n***\n\n" + strings.Repeat("y", 150)
 	cases := []struct {
 		name    string
 		r, than string
@@ -67,6 +68,8 @@ func TestReport_Better(t *testing.T) {
 		{"clean thread over a block", good, block, true},
 		{"block over a clean thread", block, good, false},
 		{"same body", good, good, false},
+		{"one post over the limit over two", overPost, twoOver, true},
+		{"two posts over the limit over one", twoOver, overPost, false},
 	}
 	for _, tc := range cases {
 		if got := Check(tc.r, 100).Better(Check(tc.than, 100)); got != tc.better {

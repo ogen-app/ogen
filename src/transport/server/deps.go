@@ -482,6 +482,7 @@ func (d *deps) genkitDeps() genkitDeps {
 		},
 		campaignOverviewSvc: d.svc.campaignOverview,
 		cloneSvc:            d.svc.clone,
+		threadSplitSvc:      d.svc.threadSplit,
 		restoreSvc:          d.svc.restore,
 		scheduleSvc:         d.svc.schedule,
 		noteSvc:             d.svc.notes,
