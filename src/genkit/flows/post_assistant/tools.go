@@ -578,6 +578,11 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 			// silently clone the source verbatim onto the target platform.
 			return nil, fmt.Errorf("adapt content for %s: the writer produced no content", in.TargetPlatform)
 		}
+		// The adapted copy can turn out to fit one post after all; a thread
+		// of one post can't publish, so the clone is a single post then.
+		if asThread && !splitsIntoPosts(adapted, limit) {
+			opts.TargetPostType = ""
+		}
 		content = adapted
 	}
 	if content != "" {

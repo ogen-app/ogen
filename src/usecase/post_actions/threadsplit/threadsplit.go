@@ -104,6 +104,16 @@ type Options struct {
 	Body string
 	// Note is the thread version's note; empty is VersionNote.
 	Note string
+	// Source, when set, is the post Body was written from. A post whose body
+	// or platform has changed since is ErrPostChanged, so a rewrite of older
+	// text never replaces a newer edit.
+	Source *Source
+}
+
+// Source is the body and platform a rewrite was written from.
+type Source struct {
+	Content    string
+	PlatformID string
 }
 
 // Result is the outcome of a split.
@@ -161,6 +171,11 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 	post, err := s.posts.GetByID(ctx, postID)
 	if err != nil {
 		return nil, postaudit.NotFound(err, ErrPostNotFound)
+	}
+	// The save below checks the row against post as read here, so a post
+	// already changed since the rewrite began is caught now.
+	if src := opts.Source; src != nil && (post.Content != src.Content || post.PlatformID != src.PlatformID) {
+		return nil, ErrPostChanged
 	}
 	limit, err := s.check(ctx, post)
 	if err != nil {

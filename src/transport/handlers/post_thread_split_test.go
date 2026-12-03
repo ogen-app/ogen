@@ -316,6 +316,22 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(restored.Post.PlatformPostType).To(Equal("text-post"))
 	})
 
+	It("refuses a rewrite of a body that changed since it was written, and saves nothing", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		svc := threadsplit.New(db, repository.NewPostRepository(db), repository.NewPlatformRepository(db),
+			repository.NewPostAttachmentRepository(db), repository.NewPostLogRepository(db), nil)
+
+		_, err := svc.Split(tenantCtx(), p.ID, threadsplit.Options{
+			Actor: userID, Trigger: threadsplit.TriggerAssistant, Body: "Old hook.\n\n***\n\nOld idea.",
+			Source: &threadsplit.Source{Content: "The body before an edit.", PlatformID: splitThreadsPlatform},
+		})
+		Expect(err).To(MatchError(threadsplit.ErrPostChanged))
+		live, err := repository.NewPostRepository(db).GetByID(tenantCtx(), p.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(live.Content).To(Equal(longBody))
+		Expect(live.PlatformPostType).To(Equal("text-post"))
+	})
+
 	It("returns 401 without a session", func() {
 		p := createPost(splitThreadsPlatform, "text-post", longBody)
 		req := httptest.NewRequest("POST", "/api/posts/"+p.ID+"/thread/split", nil)
