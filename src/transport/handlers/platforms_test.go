@@ -14,6 +14,7 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 )
@@ -253,6 +254,35 @@ var _ = Describe("PlatformsHandler", Ordered, func() {
 				Expect(poll.Rule.RequiresContent).To(BeTrue())
 				Expect(poll.Rule.MaxAttachments).NotTo(BeNil())
 				Expect(*poll.Rule.MaxAttachments).To(Equal(0))
+			})
+
+			It("caps the thread type at the operator's post limit", func() {
+				const xID = "81mUCmc2xsKd"
+				req := httptest.NewRequest("GET", "/api/platforms/"+xID+"/post-type-rules", nil)
+				req.AddCookie(authCookie)
+				resp, err := app.Test(req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.StatusCode).To(Equal(200))
+
+				var got []struct {
+					Slug string `json:"slug"`
+					Rule *struct {
+						Segmented   bool `json:"segmented"`
+						MaxSegments *int `json:"max_segments"`
+					} `json:"rule"`
+				}
+				Expect(json.NewDecoder(resp.Body).Decode(&got)).To(Succeed())
+				for _, v := range got {
+					if v.Rule == nil {
+						continue
+					}
+					if v.Slug == models.PostTypeThread {
+						Expect(v.Rule.Segmented).To(BeTrue())
+						Expect(v.Rule.MaxSegments).To(HaveValue(Equal(platforms.GlobalLimits().MaxThreadSegments)))
+					} else {
+						Expect(v.Rule.MaxSegments).To(BeNil(), v.Slug)
+					}
+				}
 			})
 
 			It("returns 404 for an unknown platform id", func() {

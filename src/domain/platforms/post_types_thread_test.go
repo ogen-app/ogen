@@ -216,6 +216,65 @@ func TestResolvePostTypeRules_ThreadSegmented(t *testing.T) {
 	if r := byslug["text-post"].Rule; r == nil || r.Segmented {
 		t.Errorf("text-post: want segmented=false, got %+v", byslug["text-post"].Rule)
 	}
+	if r := byslug["text-post"].Rule; r == nil || r.MaxSegments != nil {
+		t.Errorf("text-post: want no max_segments, got %+v", byslug["text-post"].Rule)
+	}
+}
+
+// useGlobalLimits swaps in operator limits for one test.
+func useGlobalLimits(t *testing.T, lim models.PlatformGlobalLimits) {
+	t.Helper()
+	prev := activeLimits.Load()
+	activeLimits.Store(&lim)
+	t.Cleanup(func() { activeLimits.Store(prev) })
+}
+
+func TestResolvePostTypeRules_ThreadMaxSegmentsFollowsGlobalLimits(t *testing.T) {
+	lim := models.DefaultPlatformGlobalLimits()
+	lim.MaxThreadSegments = 12
+	useGlobalLimits(t, lim)
+
+	for _, v := range ResolvePostTypeRules(threadPlatform()) {
+		if v.Slug != models.PostTypeThread {
+			continue
+		}
+		if v.Rule == nil || v.Rule.MaxSegments == nil || *v.Rule.MaxSegments != 12 {
+			t.Errorf("thread: want max_segments=12, got %+v", v.Rule)
+		}
+		return
+	}
+	t.Fatal("no thread rule")
+}
+
+func TestValidatePostType_DividersInSinglePost(t *testing.T) {
+	const body = "First post\n\n***\n\nSecond post"
+	x := threadPlatform()
+
+	single := &models.Post{PlatformPostType: "text-post", Content: body}
+	if errs := ValidatePostType(single, x, nil); !hasRule(errs, RuleThreadBreaksInSinglePost) {
+		t.Errorf("text post with a divider on X: want %s, got %+v", RuleThreadBreaksInSinglePost, errs)
+	}
+
+	thread := &models.Post{PlatformPostType: models.PostTypeThread, Content: body, ThreadSegments: SplitThread(body, 280)}
+	if errs := ValidatePostType(thread, x, nil); len(errs) != 0 {
+		t.Errorf("the same body as a thread: want no errors, got %+v", errs)
+	}
+
+	plain := &models.Post{PlatformPostType: "text-post", Content: "One post, **no** breaks\n\n- a list"}
+	if errs := ValidatePostType(plain, x, nil); hasRule(errs, RuleThreadBreaksInSinglePost) {
+		t.Errorf("text post without a divider: want no %s, got %+v", RuleThreadBreaksInSinglePost, errs)
+	}
+
+	x.PostTypes["live-video"] = "Live video"
+	whitelisted := &models.Post{PlatformPostType: "live-video", Content: body}
+	if errs := ValidatePostType(whitelisted, x, nil); !hasRule(errs, RuleThreadBreaksInSinglePost) {
+		t.Errorf("whitelist-only type with a divider on X: want %s, got %+v", RuleThreadBreaksInSinglePost, errs)
+	}
+
+	linkedIn := &models.Platform{ID: "li", Name: "LinkedIn", PostTypes: models.PostTypeMap{"text-post": "Text post"}}
+	if errs := ValidatePostType(single, linkedIn, nil); hasRule(errs, RuleThreadBreaksInSinglePost) {
+		t.Errorf("platform without threads: want no %s, got %+v", RuleThreadBreaksInSinglePost, errs)
+	}
 }
 
 // hasSegment reports whether errs carries a failure for the given rule stamped
