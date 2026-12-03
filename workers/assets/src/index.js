@@ -1,5 +1,5 @@
 // Assets Worker: serves the storage bucket on our own domain
-// (assets.getogen.com) through an R2 binding, for clients that can reach no
+// (plugin-assets.getogen.com) through an R2 binding, for clients that can reach no
 // other host, such as a published Figma plugin. R2 presigned URLs only work on
 // R2's S3 API host, so the API signs these URLs itself (storage.SignedURLs in
 // src/infra/storage/client_urls.go) with a secret this Worker shares:
