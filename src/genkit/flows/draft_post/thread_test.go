@@ -109,6 +109,22 @@ func TestThreadDrafts_RepairFails(t *testing.T) {
 	}
 }
 
+// A rewrite that can't publish never replaces a draft that can: a long
+// block the server splits by length beats a rewrite with a post over the
+// limit, which manual breaks leave unsplit.
+func TestThreadDrafts_KeepsThePublishableDraft(t *testing.T) {
+	block := strings.TrimSpace(strings.Repeat("A short sentence here. ", 12))
+	sink, posts, calls := threadSink("Hook.\n\n***\n\n"+strings.Repeat("x", 150), nil)
+	sink.add(t.Context(), modelDraft{Title: "block", Content: block})
+	sink.repairHeld(t.Context())
+	if *calls != 1 || len(posts.rows) != 1 || posts.rows[0].Content != block {
+		t.Fatalf("calls %d, rows %d", *calls, len(posts.rows))
+	}
+	if n := len(posts.rows[0].ThreadSegments); n < 2 {
+		t.Fatalf("%d segments, want the length split", n)
+	}
+}
+
 // Held drafts count toward the requested number, so an over-producing model
 // can't add more posts through the repair.
 func TestThreadDrafts_HeldCountTowardTheCap(t *testing.T) {

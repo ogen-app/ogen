@@ -53,6 +53,28 @@ func TestCheck_TooManyPosts(t *testing.T) {
 	}
 }
 
+func TestReport_Better(t *testing.T) {
+	block := strings.Repeat("A short sentence here. ", 12)
+	overPost := "Hook.\n\n***\n\n" + strings.Repeat("x", 150)
+	good := "Hook.\n\n***\n\nSecond."
+	cases := []struct {
+		name    string
+		r, than string
+		better  bool
+	}{
+		{"unpublishable rewrite of a publishable block", overPost, block, false},
+		{"publishable block over an unpublishable one", block, overPost, true},
+		{"clean thread over a block", good, block, true},
+		{"block over a clean thread", block, good, false},
+		{"same body", good, good, false},
+	}
+	for _, tc := range cases {
+		if got := Check(tc.r, 100).Better(Check(tc.than, 100)); got != tc.better {
+			t.Errorf("%s: better = %v", tc.name, got)
+		}
+	}
+}
+
 func TestRepairPrompt(t *testing.T) {
 	body := "Hook. Second."
 	p := RepairPrompt(body, Check(body, 100))
