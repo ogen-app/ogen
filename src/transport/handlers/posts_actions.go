@@ -143,8 +143,12 @@ type restoreRequest struct {
 // @Description  copied into a brand-new version that becomes the new HEAD, so
 // @Description  the full history is preserved and the restore is itself
 // @Description  reversible. If the live post has unsnapshotted edits, they are
-// @Description  auto-saved as a version first so nothing is lost. Restoring to
-// @Description  the version that already matches the current content is a no-op.
+// @Description  auto-saved as a version first so nothing is lost. A version
+// @Description  saved with a post type (by a split into a thread, a clone, or a
+// @Description  restore) brings that type back too, while the post's platform
+// @Description  offers it, and a thread's posts are split again from the restored
+// @Description  body. Restoring to the version that already matches the current
+// @Description  content and post type is a no-op.
 // @Tags         posts
 // @Accept       json
 // @Produce      json
@@ -220,6 +224,7 @@ const (
 	codeAlreadyThread     = "already_thread"
 	codePostChanged       = "post_changed"
 	codeNoBody            = "no_body"
+	codeNoPostType        = "no_post_type"
 	codeThreadUnsupported = "thread_unsupported"
 	codeFitsOnePost       = "fits_one_post"
 	codeThreadTooLong     = "thread_too_long"
@@ -262,7 +267,7 @@ type splitThreadResponse struct {
 // @Failure      401  {object}  map[string]string
 // @Failure      404  {object}  map[string]string
 // @Failure      409  {object}  map[string]string       "post_locked, already_thread or post_changed"
-// @Failure      422  {object}  map[string]interface{}  "no_body, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts"
+// @Failure      422  {object}  map[string]interface{}  "no_body, no_post_type, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts"
 // @Failure      503  {object}  map[string]string
 // @Router       /api/posts/{id}/thread/split [post]
 func (h *PostActionsHandler) SplitThread(c *fiber.Ctx) error {
@@ -316,6 +321,7 @@ func rejectSplit(c *fiber.Ctx, err error) error {
 		{threadsplit.ErrAlreadyThread, fiber.StatusConflict, codeAlreadyThread},
 		{threadsplit.ErrPostChanged, fiber.StatusConflict, codePostChanged},
 		{threadsplit.ErrNoBody, fiber.StatusUnprocessableEntity, codeNoBody},
+		{threadsplit.ErrNoPostType, fiber.StatusUnprocessableEntity, codeNoPostType},
 		{threadsplit.ErrThreadsUnsupported, fiber.StatusUnprocessableEntity, codeThreadUnsupported},
 		{threadsplit.ErrFitsOnePost, fiber.StatusUnprocessableEntity, codeFitsOnePost},
 	} {

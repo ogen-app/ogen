@@ -12221,7 +12221,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Restore is non-destructive: the target version's content is\ncopied into a brand-new version that becomes the new HEAD, so\nthe full history is preserved and the restore is itself\nreversible. If the live post has unsnapshotted edits, they are\nauto-saved as a version first so nothing is lost. Restoring to\nthe version that already matches the current content is a no-op.",
+                "description": "Restore is non-destructive: the target version's content is\ncopied into a brand-new version that becomes the new HEAD, so\nthe full history is preserved and the restore is itself\nreversible. If the live post has unsnapshotted edits, they are\nauto-saved as a version first so nothing is lost. A version\nsaved with a post type (by a split into a thread, a clone, or a\nrestore) brings that type back too, while the post's platform\noffers it, and a thread's posts are split again from the restored\nbody. Restoring to the version that already matches the current\ncontent and post type is a no-op.",
                 "consumes": [
                     "application/json"
                 ],
@@ -12446,7 +12446,7 @@ const docTemplate = `{
                         }
                     },
                     "422": {
-                        "description": "no_body, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts",
+                        "description": "no_body, no_post_type, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true

@@ -99,6 +99,16 @@ func TestInsertThreadBreaks_KeepsExistingDividers(t *testing.T) {
 	}
 }
 
+// A post over the limit only by its runs of spaces is written as it
+// publishes, so it fits.
+func TestInsertThreadBreaks_WhitespaceOverLimit(t *testing.T) {
+	content := "Opening.\n\n***\n\na" + strings.Repeat(" ", 300) + "b"
+	got := InsertThreadBreaks(content, 280)
+	if want := "Opening.\n\n***\n\na b"; got != want {
+		t.Errorf("want %q, got %q", want, got)
+	}
+}
+
 func TestInsertThreadBreaks_DividersAlreadyWithinLimitUnchanged(t *testing.T) {
 	content := "One.\n***\nTwo."
 	if got := InsertThreadBreaks(content, 280); got != content {

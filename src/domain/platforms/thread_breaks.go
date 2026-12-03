@@ -49,7 +49,9 @@ func InsertThreadBreaks(content string, limit int) string {
 // no divider lines.
 func autoBreaks(content string, limit int) string {
 	spans := SplitThreadSpans(content, limit)
-	if len(spans) < 2 {
+	// One post is left as written unless only its runs of whitespace,
+	// which the split counted as one, take it over the limit.
+	if len(spans) == 0 || len(spans) == 1 && VisibleLen(content) <= limit {
 		return content
 	}
 	runes := []rune(content)
