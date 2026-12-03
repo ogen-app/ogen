@@ -32,7 +32,7 @@ ssh -t "$host" "zsh -lc 'export PATH=\$(go env GOPATH)/bin:\$PATH; cd ~/$dir && 
 rc=$?
 set -e
 
-if [ "$pkgs" = ./... ]; then
+if [[ "$pkgs" == ./... ]]; then
 	rsync -az "$host:$dir/coverage.out" "$root/" 2>/dev/null || true
 fi
 exit $rc

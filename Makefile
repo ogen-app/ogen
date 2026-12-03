@@ -64,7 +64,8 @@ test-remote:
 # packages whose tests import them (scripts/affected-packages.sh); CI still
 # runs everything. BASE sets the branch point (default origin/main).
 test-affected:
-	@pkgs=$$(scripts/affected-packages.sh | tr '\n' ' ') || exit 1; \
+	@pkgs=$$(scripts/affected-packages.sh) || exit 1; \
+	pkgs=$$(printf '%s' "$$pkgs" | tr '\n' ' '); \
 	if [ -z "$$pkgs" ]; then echo "No Go package changed since $${BASE:-origin/main}; nothing to test."; exit 0; fi; \
 	echo "Testing: $$pkgs"; \
 	PKGS="$$pkgs" scripts/test-remote.sh

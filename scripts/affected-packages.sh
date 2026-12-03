@@ -13,11 +13,14 @@ set -euo pipefail
 base=${BASE:-origin/main}
 cd "$(git rev-parse --show-toplevel)"
 
+# Each step on its own so a failure (an unknown BASE, say) stops the script
+# instead of reading as "nothing changed".
+fork=$(git merge-base "$base" HEAD)
 changed=$({
-	git diff --name-only "$(git merge-base "$base" HEAD)"
-	git ls-files --others --exclude-standard
+	git diff --name-only "$fork" &&
+		git ls-files --others --exclude-standard
 } | sort -u)
-[ -n "$changed" ] || exit 0
+[[ -n "$changed" ]] || exit 0
 
 # Changes that alter every build or how the suite runs.
 if grep -qxE 'go\.mod|go\.sum|Makefile|scripts/(test-remote|affected-packages)\.sh' <<<"$changed"; then
@@ -30,19 +33,31 @@ module=$(go list -m)
 pkgs=$(go list -e -f '{{.Dir}}	{{.ImportPath}}' ./...)
 root=$(pwd)
 
+pkgOf() { awk -F'\t' -v d="$root/$1" '$1 == d { print $2; exit }' <<<"$pkgs"; }
+
 touched=$(while read -r file; do
 	dir=$(dirname "$file")
+	# A deleted package is gone from go list, so its importers can't be traced
+	# through it: their now-broken imports need the full suite.
+	if [[ "$file" == *.go && ! -e "$file" && -z "$(pkgOf "$dir")" ]]; then
+		echo ALL
+		break
+	fi
 	while :; do
-		pkg=$(awk -F'\t' -v d="$root/$dir" '$1 == d { print $2; exit }' <<<"$pkgs")
-		if [ -n "$pkg" ]; then
+		pkg=$(pkgOf "$dir")
+		if [[ -n "$pkg" ]]; then
 			echo "$pkg"
 			break
 		fi
-		[ "$dir" = . ] && break
+		[[ "$dir" == . ]] && break
 		dir=$(dirname "$dir")
 	done
 done <<<"$changed" | sort -u)
-[ -n "$touched" ] || exit 0
+if grep -qx ALL <<<"$touched"; then
+	echo ./...
+	exit 0
+fi
+[[ -n "$touched" ]] || exit 0
 
 # Each test binary (pkg.test) lists everything it links, test-only imports of
 # both internal and external tests included. Deps of a test variant carry a
