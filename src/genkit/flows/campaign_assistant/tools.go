@@ -343,7 +343,7 @@ type DraftPostInput struct {
 	Platforms      []string `json:"platforms"                jsonschema:"description=Platform names or ids to draft for, e.g. [\"LinkedIn\"]. Must be platforms the campaign already targets."`
 	Count          int      `json:"count,omitempty"          jsonschema:"description=Number of posts to draft per platform: the exact number the user names (\"draft 1 post\"->1, \"3 LinkedIn posts\"->3). Omit for 1. Capped per call."`
 	PublishDate    string   `json:"publishDate,omitempty"    jsonschema:"description=Publish date (ISO YYYY-MM-DD) resolved from the requested timeframe against today: a range such as next week is its first day; omit to spread across the next two weeks. Must be today or later. Never ask the user for an exact day."`
-	PostType       string   `json:"postType,omitempty"       jsonschema:"description=Optional post-type slug (e.g. text-post, article); omit for the platform default."`
+	PostType       string   `json:"postType,omitempty"       jsonschema:"description=Optional post-type slug (e.g. text-post, article, thread); thread when the user asks for a thread. Omit for the platform default."`
 	SourceMaterial string   `json:"sourceMaterial,omitempty" jsonschema:"description=Optional override source text to turn into posts. Omit to use the research already discussed earlier in this chat (the normal case)."`
 	// Instruction is the user's steering for the writer. An offer stores it
 	// with the research, so confirming later drafts what was offered.
