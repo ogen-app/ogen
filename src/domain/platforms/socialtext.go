@@ -28,27 +28,16 @@ func FlattenSocialText(markdown string) string {
 
 	lines := strings.Split(strings.ReplaceAll(markdown, "\r\n", "\n"), "\n")
 	out := make([]string, 0, len(lines))
-	var fenceMarker byte // 0 when not inside a fenced code block
-	var fenceLen int
+	var fence codeFence
 
 	for _, line := range lines {
 		// Fenced code: keep the contents, drop the fences. Nothing inside is
-		// Markdown, so it passes through untouched. A block opened with one marker
-		// closes only on a line of the SAME marker, at least as long, with nothing
-		// but whitespace after it (CommonMark §4.5) — so a `~~~` inside a ``` block,
-		// or a ```-with-trailing-text line, stays literal content instead of ending
-		// the block early and letting the rest be misread as Markdown.
-		if marker, runLen, onlyWSAfter, ok := fenceRun(line); ok {
-			if fenceMarker == 0 {
-				fenceMarker, fenceLen = marker, runLen // open (info string allowed)
-				continue
-			}
-			if marker == fenceMarker && runLen >= fenceLen && onlyWSAfter {
-				fenceMarker, fenceLen = 0, 0 // close
-				continue
-			}
+		// Markdown, so it passes through untouched.
+		delimiter, code := fence.next(line)
+		if delimiter {
+			continue
 		}
-		if fenceMarker != 0 {
+		if code {
 			out = append(out, line)
 			continue
 		}
@@ -105,6 +94,33 @@ func VisibleLen(s string) int { return utf8.RuneCountInString(FlattenSocialText(
 // maskChar is the NUL sentinel that wraps a masked escape while inline rules run;
 // NUL never appears in real post copy, so it can't collide with authored text.
 const maskChar = "\x00"
+
+// codeFence follows fenced code blocks through a body read line by line. A
+// block opened with one marker closes only on a line of the SAME marker, at
+// least as long, with nothing but whitespace after it (CommonMark §4.5), so a
+// `~~~` inside a ``` block, or a ```-with-trailing-text line, stays literal
+// content instead of ending the block early and letting the rest be misread as
+// Markdown. An unclosed block runs to the end of the body.
+type codeFence struct {
+	marker byte // 0 when not inside a fenced code block
+	runLen int
+}
+
+// next reads the next line: delimiter reports that it opens or closes a block,
+// code that it is content inside one.
+func (f *codeFence) next(line string) (delimiter, code bool) {
+	if marker, runLen, onlyWSAfter, ok := fenceRun(line); ok {
+		if f.marker == 0 {
+			f.marker, f.runLen = marker, runLen // open (info string allowed)
+			return true, false
+		}
+		if marker == f.marker && runLen >= f.runLen && onlyWSAfter {
+			f.marker, f.runLen = 0, 0 // close
+			return true, false
+		}
+	}
+	return false, f.marker != 0
+}
 
 // fenceRun inspects a line as a possible code-fence delimiter: it reports the
 // marker byte ('`' or '~'), the length of the leading marker run, and whether

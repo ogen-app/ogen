@@ -24749,7 +24749,8 @@ const docTemplate = `{
                 },
                 "max_segments": {
                     "description": "MaxSegments caps how many messages a segmented type may carry\n(GlobalLimits().MaxThreadSegments, set in Harbor). nil when the type is\nnot segmented.",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "min_attachments": {
                     "type": "integer"

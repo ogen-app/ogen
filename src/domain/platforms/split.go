@@ -101,12 +101,21 @@ func SplitThreadSpans(content string, perSegmentLimit int) []SegmentSpan {
 // HasThreadBreaks reports whether content has a delimiter line, so
 // SplitThread splits it at the author's breaks rather than by length.
 func HasThreadBreaks(content string) bool {
+	var fence codeFence
 	for line := range strings.SplitSeq(content, "\n") {
-		if isRuleLine(strings.TrimSpace(line)) {
+		if isBreakLine(&fence, strings.TrimSuffix(line, "\r")) {
 			return true
 		}
 	}
 	return false
+}
+
+// isBreakLine reports whether the next line of a body is a delimiter. A rule
+// inside fenced code is code (a YAML "---", say), which FlattenSocialText
+// publishes as written, so it never breaks a thread.
+func isBreakLine(fence *codeFence, line string) bool {
+	delimiter, code := fence.next(line)
+	return !delimiter && !code && isRuleLine(strings.TrimSpace(line))
 }
 
 // piece is a stretch of the body on its way to becoming a post: text is what it
@@ -224,13 +233,14 @@ func splitManual(body string) []piece {
 	}
 	whole := piece{text: body, end: len(body), raw: true}
 	var parts []piece
+	var fence codeFence
 	start := 0
 	for lineStart := 0; lineStart <= len(body); {
 		lineEnd := len(body)
 		if i := strings.IndexByte(body[lineStart:], '\n'); i >= 0 {
 			lineEnd = lineStart + i
 		}
-		if isRuleLine(strings.TrimSpace(body[lineStart:lineEnd])) {
+		if isBreakLine(&fence, body[lineStart:lineEnd]) {
 			parts = append(parts, whole.sub(start, max(start, lineStart-1)))
 			start = min(lineEnd+1, len(body))
 		}
