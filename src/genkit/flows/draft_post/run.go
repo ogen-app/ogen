@@ -17,7 +17,9 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/modelconfig"
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/flowkit"
+	"github.com/ogen-app/ogen/src/genkit/flows/internal/threadwriting"
 	"github.com/ogen-app/ogen/src/genkit/jsonstream"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/vendors/llm"
@@ -46,11 +48,14 @@ type contextTemplateData struct {
 	ToneGuidelines    string
 	// BrandBlock is the resolved brand voice/audience/guardrails block;
 	// supersedes TargetPersona/ToneGuidelines in the template.
-	BrandBlock     string
-	Language       string
-	PlatformName   string
-	PostType       string
-	Constraints    string
+	BrandBlock   string
+	Language     string
+	PlatformName string
+	PostType     string
+	Constraints  string
+	// ThreadRules teaches thread writing; empty unless the post type is a
+	// thread.
+	ThreadRules    string
 	Count          int
 	SourceMaterial string
 	Instruction    string
@@ -63,7 +68,11 @@ type resolvedPlatform struct {
 	Name        string
 	PostType    string // resolved slug to persist (may be "")
 	Constraints string // character limits, format notes
+	ThreadLimit int    // per-post limit of a thread; 0 when unknown or not a thread
 }
+
+// thread reports whether the drafts are threads.
+func (p resolvedPlatform) thread() bool { return p.PostType == models.PostTypeThread }
 
 // draftWindow is the validated publish-date window of a request; the zero
 // window leaves the drafts undated.
@@ -119,6 +128,21 @@ func runDraftPost(
 	maxTokens := cmp.Or(cfg.MaxOutputTokens, defaultMaxOutputTokens)
 	mc := modelconfig.Resolve(ctx, modelconfig.FlowDraftPost, modelconfig.SlotMain)
 	u := flowkit.Usage{Recorder: cfg.Recorder, Model: mc, Feature: "draft_post", Component: logComponent}
+	sink.repair = func(ctx context.Context, content string, r threadwriting.Report) (string, error) {
+		resp, err := genkit.Generate(ctx, g,
+			ai.WithModelName(mc.Ref),
+			ai.WithSystem(threadwriting.RepairSystem(platform.Name, platform.ThreadLimit)),
+			ai.WithPrompt(threadwriting.RepairPrompt(content, r)),
+			ai.WithMiddleware(cfg.Provider.CallMiddleware(modelconfig.FlowDraftPost, u.Record)),
+			cfg.Provider.CallConfig(mc.Model, maxTokens),
+		)
+		if err != nil {
+			return "", err
+		}
+		u.LogTokens(ctx, "tokens (thread repair)", resp)
+		u.Record(ctx, resp)
+		return threadwriting.RepairReply(resp.Text()), nil
+	}
 	if err := sink.generate(ctx, g, u,
 		ai.WithModelName(mc.Ref),
 		ai.WithSystem(systemPrompt),
@@ -128,6 +152,7 @@ func runDraftPost(
 	); err != nil {
 		return nil, err
 	}
+	sink.repairHeld(ctx)
 	emit(onEvent, SSEEventStep, StepEventPayload{Step: "generate", Status: "done"})
 
 	slog.InfoContext(ctx, "done", logging.AttrComponent, logComponent,
@@ -207,6 +232,12 @@ type draftSink struct {
 	repos          DraftPostRepos
 	onEvent        OnEventFunc
 
+	// repair rewrites a thread draft that failed threadwriting.Check; nil
+	// saves such a draft as it is.
+	repair func(ctx context.Context, content string, r threadwriting.Report) (string, error)
+	// held are thread drafts that failed the check, saved by repairHeld.
+	held []modelDraft
+
 	out      []DraftedPost
 	warnings []string
 }
@@ -266,6 +297,15 @@ func newDraftSink(ctx context.Context, req DraftPostRequest, campaign *models.Ca
 	}
 }
 
+// threadRules is the thread-writing block of the prompt, empty unless the
+// drafts are threads.
+func (s *draftSink) threadRules() string {
+	if !s.platform.thread() {
+		return ""
+	}
+	return threadwriting.Rules(s.platform.Name, s.platform.ThreadLimit)
+}
+
 func (s *draftSink) promptData(req DraftPostRequest) contextTemplateData {
 	typeLabel := ""
 	if s.campaign.CampaignType != nil {
@@ -284,6 +324,7 @@ func (s *draftSink) promptData(req DraftPostRequest) contextTemplateData {
 		PlatformName:      s.platform.Name,
 		PostType:          s.platform.PostType,
 		Constraints:       s.platform.Constraints,
+		ThreadRules:       s.threadRules(),
 		Count:             len(s.dates),
 		SourceMaterial:    s.source,
 		Instruction:       strings.TrimSpace(req.Instruction),
@@ -310,7 +351,7 @@ func (s *draftSink) generate(ctx context.Context, g *genkit.Genkit, u flowkit.Us
 	if errors.Is(streamErr, llm.ErrRefused) {
 		// The blocking retry would be refused (and billed) again. Drafts
 		// already saved are kept, so the caller still links and reports them.
-		if len(s.out) > 0 {
+		if s.kept() > 0 {
 			s.warn("the model stopped before writing every draft")
 			return nil
 		}
@@ -326,7 +367,7 @@ func (s *draftSink) fallback(ctx context.Context, g *genkit.Genkit, u flowkit.Us
 	slog.WarnContext(ctx, "stream error, falling back to blocking Generate", logging.AttrComponent, logComponent, "persisted", len(s.out), "parsed", seen, logging.AttrError, streamErr)
 	resp, err := genkit.Generate(ctx, g, opts...)
 	if err != nil {
-		if len(s.out) == 0 {
+		if s.kept() == 0 {
 			return &AIError{Msg: fmt.Sprintf("model call failed (stream+fallback): %v", err)}
 		}
 		s.warnings = append(s.warnings, fmt.Sprintf("generation was cut short: %v", err))
@@ -337,7 +378,7 @@ func (s *draftSink) fallback(ctx context.Context, g *genkit.Genkit, u flowkit.Us
 
 	var drafts []modelDraft
 	if err := json.Unmarshal([]byte(jsonstream.StripFences(resp.Text())), &drafts); err != nil {
-		if len(s.out) == 0 {
+		if s.kept() == 0 {
 			return &AIError{Msg: fmt.Sprintf("model response not valid JSON: %v", err)}
 		}
 		return nil
@@ -348,18 +389,55 @@ func (s *draftSink) fallback(ctx context.Context, g *genkit.Genkit, u flowkit.Us
 	return nil
 }
 
+// kept counts the drafts saved or held for repair.
+func (s *draftSink) kept() int { return len(s.out) + len(s.held) }
+
 // add persists one finished draft and emits its post event; a draft with
-// empty content or a failed write becomes a warning.
+// empty content or a failed write becomes a warning. A thread draft that
+// fails the thread check is held for repairHeld instead.
 func (s *draftSink) add(ctx context.Context, d modelDraft) {
-	if len(s.out) >= len(s.dates) {
+	if s.kept() >= len(s.dates) {
 		return
 	}
-	title := strings.TrimSpace(d.Title)
-	content := strings.TrimSpace(d.Content)
-	if content == "" {
+	d.Title = strings.TrimSpace(d.Title)
+	d.Content = strings.TrimSpace(d.Content)
+	if d.Content == "" {
 		s.warn("dropped a draft with empty content")
 		return
 	}
+	if s.platform.thread() && s.repair != nil && !threadwriting.Check(d.Content, s.platform.ThreadLimit).OK() {
+		s.held = append(s.held, d)
+		return
+	}
+	s.save(ctx, d.Title, d.Content)
+}
+
+// repairHeld rewrites each held thread draft once and saves the better of
+// the two: the rewrite when it has fewer problems, else the draft. One that
+// still fails the check is saved with a warning, never dropped.
+func (s *draftSink) repairHeld(ctx context.Context) {
+	held := s.held
+	s.held = nil
+	for _, d := range held {
+		r := threadwriting.Check(d.Content, s.platform.ThreadLimit)
+		fixed, err := s.repair(ctx, d.Content, r)
+		if err != nil {
+			slog.WarnContext(ctx, "thread repair failed", logging.AttrComponent, logComponent, "title", d.Title, logging.AttrError, err)
+		} else if fixed = strings.TrimSpace(fixed); fixed != "" {
+			if fr := threadwriting.Check(fixed, s.platform.ThreadLimit); len(fr.Problems()) < len(r.Problems()) {
+				d.Content, r = fixed, fr
+			}
+		}
+		if !r.OK() {
+			s.warn(fmt.Sprintf("thread %q is saved with problems: %s", d.Title, strings.Join(r.Problems(), "; ")))
+		}
+		s.save(ctx, d.Title, d.Content)
+	}
+}
+
+// save persists one draft and emits its post event; a failed write becomes
+// a warning.
+func (s *draftSink) save(ctx context.Context, title, content string) {
 	dp, err := s.persist(ctx, s.dates[len(s.out)], title, content)
 	if err != nil {
 		slog.ErrorContext(ctx, "persist draft failed", logging.AttrComponent, logComponent, "title", title, logging.AttrError, err)
@@ -420,6 +498,9 @@ func (s *draftSink) persist(ctx context.Context, publishDate, title, content str
 		SeriesID:            s.series,
 		ContentFormat:       s.format,
 		CreatedBy:           s.author,
+	}
+	if s.platform.thread() {
+		row.ThreadSegments = platforms.SplitThread(content, s.platform.ThreadLimit)
 	}
 	if err := s.repos.Posts.Create(ctx, row); err != nil {
 		return DraftedPost{}, err
@@ -525,7 +606,11 @@ func resolvePlatform(ctx context.Context, campaign *models.Campaign, platformID,
 			resolvedType = slugs[0]
 		}
 	}
-	return resolvedPlatform{ID: p.ID, Name: p.Name, PostType: resolvedType, Constraints: p.Constraints}, nil
+	rp := resolvedPlatform{ID: p.ID, Name: p.Name, PostType: resolvedType, Constraints: p.Constraints}
+	if rp.thread() {
+		rp.ThreadLimit = p.TextConstraints.ContentLimitFor(models.PostTypeThread)
+	}
+	return rp, nil
 }
 
 // phaseNameByID returns the campaign phase's name for the prompt, or "" when the

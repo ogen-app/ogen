@@ -7,12 +7,16 @@ Produce exactly {{.Count}} distinct {{.PlatformName}} post{{if gt .Count 1}}s{{e
 - Write in the campaign's output language: {{if .Language}}{{.Language}}{{else}}English{{end}}. Do not translate the JSON field names.
 - Ground every post in the RESEARCH shown in the context. Do not invent facts, figures, statistics, or claims the research and brief do not support.
 - Match the campaign's tone guidelines and speak to its target persona.
-- Write native {{.PlatformName}} copy — respect the platform's conventions and stay within its character limit.{{if .Constraints}} Platform guidance: {{.Constraints}}{{end}}
+- Write native {{.PlatformName}} copy — respect the platform's conventions and stay within its character limit{{if .ThreadRules}} in every post of the thread{{end}}.{{if .Constraints}} Platform guidance: {{.Constraints}}{{end}}
 {{- if gt .Count 1}}
 - Make the {{.Count}} posts genuinely distinct: different angles, hooks, or facets of the research — never restatements of one another.
 {{- end}}
 {{- if .Instruction}}
 - Additional steering from the user: {{.Instruction}}
+{{- end}}
+{{- if .ThreadRules}}
+
+{{.ThreadRules}}
 {{- end}}
 
 ## Response format
@@ -23,7 +27,8 @@ Respond with a raw JSON array only — no markdown fences, no prose before or af
     "content": "the finished, ready-to-publish post copy"
   }
 ]
-The array must contain exactly {{.Count}} object{{if gt .Count 1}}s{{end}}.{{end}}
+The array must contain exactly {{.Count}} object{{if gt .Count 1}}s{{end}}.
+{{- if .ThreadRules}} Each "content" is a whole thread, with its *** lines kept in the string (newlines escaped as \n).{{end}}{{end}}
 
 {{define "context"}}## Campaign
 Name: {{.CampaignName}}

@@ -105,6 +105,12 @@ func splitManual(content string) []string {
 	return append(parts, strings.Join(cur, "\n"))
 }
 
+// HasThreadBreaks reports whether content has a delimiter line, so
+// SplitThread splits it at the author's breaks rather than by length.
+func HasThreadBreaks(content string) bool {
+	return anyRuleLine(strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n"))
+}
+
 func anyRuleLine(lines []string) bool {
 	for _, ln := range lines {
 		if isRuleLine(strings.TrimSpace(ln)) {
