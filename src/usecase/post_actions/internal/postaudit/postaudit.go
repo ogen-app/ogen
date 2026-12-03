@@ -1,5 +1,5 @@
 // Package postaudit holds the audit and eventing plumbing shared by the
-// post actions (clone, restore) that the REST handlers and the Post
+// post actions (clone, restore, thread split) that the REST handlers and the Post
 // Assistant tools both call.
 package postaudit
 
@@ -8,6 +8,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
@@ -82,4 +84,47 @@ func Publish(hub eventhub.Hub, postID, eventType, actor string, payload map[stri
 		UserID:  actor,
 		Payload: payload,
 	})
+}
+
+// ClearSegmentIndexes takes a post's attachments off any thread message, so
+// they all publish with its first. A single-message post has no messages to
+// pin media to, and a body just split into a thread starts with every
+// attachment on its first post.
+func ClearSegmentIndexes(ctx context.Context, tx bun.Tx, postID string) error {
+	_, err := tx.NewUpdate().Model((*models.PostAttachment)(nil)).
+		Set("segment_index = NULL").
+		Where("post_id = ? AND segment_index IS NOT NULL", postID).
+		Exec(ctx)
+	return err
+}
+
+// LatestVersion returns a post's newest version, or nil when it has none.
+// Callers hold the post's row lock, so the next version number they derive
+// from it is still free when they insert.
+func LatestVersion(ctx context.Context, tx bun.Tx, postID string) (*models.PostVersion, error) {
+	latest := new(models.PostVersion)
+	err := tx.NewSelect().
+		Model(latest).
+		Where("pv.post_id = ?", postID).
+		OrderExpr("pv.version_number DESC").
+		Limit(1).
+		Scan(ctx)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	return latest, nil
+}
+
+// InsertVersion inserts v with a fresh id.
+func InsertVersion(ctx context.Context, tx bun.Tx, v *models.PostVersion) error {
+	id, err := models.NewID()
+	if err != nil {
+		return err
+	}
+	v.ID = id
+	_, err = tx.NewInsert().Model(v).Exec(ctx)
+	return err
 }

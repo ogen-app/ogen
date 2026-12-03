@@ -61,6 +61,11 @@ const (
 	// trigger (assistant|api).
 	PostLogEventPostRestored PostLogEventType = "post_restored"
 
+	// Split into a thread: recorded when a post's body is broken into a
+	// thread's posts. Payload carries the post count, the versions before
+	// and after, and the trigger (assistant|api).
+	PostLogEventThreadSplit PostLogEventType = "thread_split"
+
 	// Quality assessment: recorded when the Post quality agent
 	// finalises an evaluation; payload carries the overall percentage, the
 	// per-dimension scores, and the model used.

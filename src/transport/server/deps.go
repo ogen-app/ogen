@@ -48,6 +48,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/withdraw"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 	"github.com/ogen-app/ogen/src/usecase/savedviews"
@@ -100,6 +101,7 @@ type services struct {
 	activityReport    *activityreport.Service
 	clone             *clone.Service
 	restore           *restore.Service
+	threadSplit       *threadsplit.Service
 	schedule          *schedule.Service
 	notes             *notes.Service
 	series            *series.Service
@@ -267,8 +269,11 @@ func (d *deps) initServices(context.Context) error {
 		// have independent blob lifecycles.
 		clone:   clone.New(d.db, r.postRepo, r.postVersionRepo, r.postAttachmentRepo, r.platformRepo, r.postLogRepo, d.store, d.hub),
 		restore: restore.New(d.db, r.postRepo, r.postVersionRepo, r.postLogRepo, d.hub),
-		notes:   notes.New(r.postNoteRepo),
-		series:  series.New(r.seriesRepo),
+		// Breaks a long post into a thread; the post as it was is kept as a
+		// version with its type, so a restore undoes it.
+		threadSplit: threadsplit.New(d.db, r.postRepo, r.platformRepo, r.postAttachmentRepo, r.postLogRepo, d.hub),
+		notes:       notes.New(r.postNoteRepo),
+		series:      series.New(r.seriesRepo),
 	}
 
 	d.svc.schedule = schedule.New(d.db, r.postRepo, r.platformRepo, r.postAttachmentRepo, r.autoPublishAllowlistRepo, r.postLogRepo, d.enqueuer, d.hub)
@@ -280,6 +285,9 @@ func (d *deps) initServices(context.Context) error {
 	// Every scheduled post gets its final quality assessment.
 	d.svc.schedule.SetQualityAuto(d.qualityAuto)
 	d.svc.restore.SetQualityAuto(d.qualityAuto)
+	// A restore brings back the post type a version was saved with.
+	d.svc.restore.SetPlatforms(r.platformRepo)
+	d.svc.threadSplit.SetQualityAuto(d.qualityAuto)
 
 	// Deleting a post or campaign withdraws its Zernio copies in the same
 	// transaction.

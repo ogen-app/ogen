@@ -5,31 +5,36 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 )
 
 // PostActionsHandler owns the post derivation actions — clone (duplicate
-// a post as a new draft) and restore (roll a post back to an earlier
-// version). Split out of the PostsHandler god-object: a focused handler
-// over the two action services, each nil-disabling its endpoint with a 503.
+// a post as a new draft), restore (roll a post back to an earlier
+// version) and thread split (break a long post into a thread). Split out
+// of the PostsHandler god-object: a focused handler over the action
+// services, each nil-disabling its endpoint with a 503.
 type PostActionsHandler struct {
 	repo       repository.PostRepository
 	cloneSvc   *clone.Service
 	restoreSvc *restore.Service
+	splitSvc   *threadsplit.Service
 	activity   *activity.Recorder
 	auth       fiber.Handler
 }
 
-// NewPostActionsHandler wires the clone + restore endpoints. cloneSvc /
-// restoreSvc are optional — a nil one leaves its endpoint at 503. activity nil
-// is a no-op.
+// NewPostActionsHandler wires the clone, restore and thread split
+// endpoints. cloneSvc / restoreSvc / splitSvc are optional — a nil one
+// leaves its endpoint at 503. activity nil is a no-op.
 func NewPostActionsHandler(
 	repo repository.PostRepository,
 	cloneSvc *clone.Service,
 	restoreSvc *restore.Service,
+	splitSvc *threadsplit.Service,
 	activityRec *activity.Recorder,
 	auth fiber.Handler,
 ) *PostActionsHandler {
@@ -37,6 +42,7 @@ func NewPostActionsHandler(
 		repo:       repo,
 		cloneSvc:   cloneSvc,
 		restoreSvc: restoreSvc,
+		splitSvc:   splitSvc,
 		activity:   activityRec,
 		auth:       auth,
 	}
@@ -45,6 +51,7 @@ func NewPostActionsHandler(
 func (h *PostActionsHandler) Register(app *fiber.App) {
 	app.Post("/api/posts/:id/clone", h.auth, h.Clone)
 	app.Post("/api/posts/:id/restore", h.auth, h.Restore)
+	app.Post("/api/posts/:id/thread/split", h.auth, h.SplitThread)
 }
 
 // recordActivity emits a CON-125 post-category activity event with the API
@@ -67,6 +74,9 @@ type cloneRequest struct {
 // @Description  Attachments are deep-copied in object storage so the clone is independent
 // @Description  of its source. Pass target_platform_id/target_post_type to retarget the
 // @Description  clone (verbatim content — the assistant path adapts content for you).
+// @Description  A post that isn't a thread, cloned with target_post_type "thread", is split
+// @Description  into one: a divider line goes wherever a post ends, and its media goes on
+// @Description  the first post.
 // @Tags         posts
 // @Accept       json
 // @Produce      json
@@ -77,6 +87,7 @@ type cloneRequest struct {
 // @Failure      400   {object}  map[string]string
 // @Failure      401   {object}  map[string]string
 // @Failure      404   {object}  map[string]string
+// @Failure      422   {object}  map[string]interface{}  "thread_too_long: the copy would split into more posts than a thread holds"
 // @Failure      503   {object}  map[string]string
 // @Router       /api/posts/{id}/clone [post]
 func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
@@ -109,6 +120,9 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "post not found")
 		case errors.Is(err, clone.ErrInvalidPlatform):
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		}
+		if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
+			return rejectThreadTooLong(c, e)
 		}
 		return err
 	}
@@ -197,4 +211,120 @@ func (h *PostActionsHandler) Restore(c *fiber.Ctx) error {
 		"auto_snapshot_created": res.AutoSnapshotCreated,
 		"no_op":                 res.NoOp,
 	})
+}
+
+// Codes for a thread split that can't be made, so the client can tell them
+// apart: thread_too_long is where it offers to rewrite the post as a thread.
+const (
+	codePostLocked        = "post_locked"
+	codeAlreadyThread     = "already_thread"
+	codePostChanged       = "post_changed"
+	codeNoBody            = "no_body"
+	codeThreadUnsupported = "thread_unsupported"
+	codeFitsOnePost       = "fits_one_post"
+	codeThreadTooLong     = "thread_too_long"
+)
+
+func rejectThreadTooLong(c *fiber.Ctx, e *threadsplit.TooLongError) error {
+	return rejectCoded(c, fiber.StatusUnprocessableEntity, codeThreadTooLong, e.Error(),
+		fiber.Map{"posts": e.Posts, "max_posts": e.Max})
+}
+
+// splitThreadResponse is the thread a split made, and the version that
+// undoes it.
+type splitThreadResponse struct {
+	Post *models.Post `json:"post"`
+	// Posts is how many posts the thread holds.
+	Posts int `json:"posts"`
+	// PreviousVersionNumber is the version holding the post as it was;
+	// POST /api/posts/:id/restore with it undoes the split.
+	PreviousVersionNumber int `json:"previous_version_number"`
+	// VersionNumber is the version holding the thread.
+	VersionNumber int `json:"version_number"`
+	// MediaOnFirstPost is how many attachments went on the first post: all
+	// of them.
+	MediaOnFirstPost int `json:"media_on_first_post"`
+}
+
+// SplitThread godoc
+// @Summary      Split a post into a thread
+// @Description  Breaks a long post into a thread, keeping every word: a divider line
+// @Description  ("***") goes wherever a post ends — between paragraphs, then sentences,
+// @Description  then words — and the post becomes a thread. Divider lines already in the
+// @Description  body stay; only a post still over the platform's limit is split further.
+// @Description  Media goes on the first post. The post as it was is kept as a version
+// @Description  with its type, so restoring previous_version_number undoes the split.
+// @Tags         posts
+// @Produce      json
+// @Security     CookieAuth
+// @Param        id   path      string  true  "Post Sqid"
+// @Success      200  {object}  splitThreadResponse
+// @Failure      401  {object}  map[string]string
+// @Failure      404  {object}  map[string]string
+// @Failure      409  {object}  map[string]string       "post_locked, already_thread or post_changed"
+// @Failure      422  {object}  map[string]interface{}  "no_body, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts"
+// @Failure      503  {object}  map[string]string
+// @Router       /api/posts/{id}/thread/split [post]
+func (h *PostActionsHandler) SplitThread(c *fiber.Ctx) error {
+	if h.splitSvc == nil {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "thread split is not available")
+	}
+	session, err := sessionFrom(c)
+	if err != nil {
+		return err
+	}
+	res, err := h.splitSvc.Split(reqCtx(c), c.Params("id"), threadsplit.Options{
+		Actor:   session.UserID,
+		Trigger: threadsplit.TriggerAPI,
+	})
+	if err != nil {
+		return rejectSplit(c, err)
+	}
+
+	// Re-fetch so the response carries a fully hydrated post, as restore does.
+	updated, err := h.repo.GetByID(reqCtx(c), c.Params("id"))
+	if err != nil {
+		return err
+	}
+	h.recordActivity(c, "post_split_into_thread",
+		activity.WithEntity("post", updated.ID),
+		activity.WithPayload(map[string]any{
+			"posts":                   res.Posts,
+			"previous_version_number": res.PreviousVersionNumber,
+			"version_number":          res.VersionNumber,
+		}),
+	)
+	return c.JSON(splitThreadResponse{
+		Post:                  updated,
+		Posts:                 res.Posts,
+		PreviousVersionNumber: res.PreviousVersionNumber,
+		VersionNumber:         res.VersionNumber,
+		MediaOnFirstPost:      res.MediaOnFirstPost,
+	})
+}
+
+func rejectSplit(c *fiber.Ctx, err error) error {
+	if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
+		return rejectThreadTooLong(c, e)
+	}
+	for _, r := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{threadsplit.ErrNotEditable, fiber.StatusConflict, codePostLocked},
+		{threadsplit.ErrAlreadyThread, fiber.StatusConflict, codeAlreadyThread},
+		{threadsplit.ErrPostChanged, fiber.StatusConflict, codePostChanged},
+		{threadsplit.ErrNoBody, fiber.StatusUnprocessableEntity, codeNoBody},
+		{threadsplit.ErrThreadsUnsupported, fiber.StatusUnprocessableEntity, codeThreadUnsupported},
+		{threadsplit.ErrFitsOnePost, fiber.StatusUnprocessableEntity, codeFitsOnePost},
+	} {
+		if errors.Is(err, r.err) {
+			return rejectCoded(c, r.status, r.code, err.Error(), nil)
+		}
+	}
+	if errors.Is(err, threadsplit.ErrPostNotFound) {
+		return fiber.NewError(fiber.StatusNotFound, "post not found")
+	}
+	return err
 }

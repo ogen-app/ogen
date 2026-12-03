@@ -27,6 +27,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -565,6 +566,11 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 	emit(st.onEvent, SSEEventCloneStarted, CloneStartedEventPayload{TargetPlatform: in.TargetPlatform})
 
 	res, err := st.cloneSvc.Clone(ctx, st.postID, opts)
+	if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
+		// A refusal, not an error, so the turn goes on and the copy can be
+		// shortened.
+		return nil, assistantkit.Refused(e.Error() + "; shorten the content to clone it as a thread")
+	}
 	if err != nil {
 		return nil, err
 	}
