@@ -123,6 +123,7 @@ func begin(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig, r
 		repos:           repos,
 		embedder:        cfg.Embedder,
 		cloneSvc:        cfg.CloneService,
+		threadSplit:     cfg.ThreadSplit,
 		restoreSvc:      cfg.RestoreService,
 		scheduleSvc:     cfg.ScheduleService,
 		noteSvc:         cfg.NoteService,
@@ -232,6 +233,9 @@ func (st *requestState) result() *PostAssistantResponse {
 	if e := st.editResult; e != nil {
 		r.Action, r.UpdatedContent, r.SaveVersion, r.VersionNote = actionEdited, st.content, e.SaveVersion, e.Note
 		r.Explanation = "Updated the post."
+		if len(e.Problems) > 0 {
+			r.Explanation = "Updated the post, but it still needs a hand: " + strings.Join(e.Problems, "; ") + "."
+		}
 		r.Lines = textdiff.Lines(st.original, st.content)
 	}
 	if n := len(st.noteResults); n > 0 {

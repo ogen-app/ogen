@@ -286,6 +286,36 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(out.Posts).To(Equal(3))
 	})
 
+	It("saves a thread written in place of the post's words, with its note, and one restore undoes it", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		written := "The hook.\n\n***\n\nThe first idea.\n\n***\n\nThe second idea."
+		svc := threadsplit.New(db, repository.NewPostRepository(db), repository.NewPlatformRepository(db),
+			repository.NewPostAttachmentRepository(db), repository.NewPostLogRepository(db), nil)
+
+		res, err := svc.Split(tenantCtx(), p.ID, threadsplit.Options{
+			Actor: userID, Trigger: threadsplit.TriggerAssistant, Body: written, Note: "Rewritten as a thread",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Post.Content).To(Equal(written))
+		Expect(res.Post.PlatformPostType).To(Equal(models.PostTypeThread))
+		Expect(res.Post.ThreadSegments).To(HaveLen(3))
+
+		versions, err := repository.NewPostVersionRepository(db).ListByPostID(tenantCtx(), p.ID)
+		Expect(err).NotTo(HaveOccurred())
+		last := versions[len(versions)-1]
+		Expect(last.Note).To(Equal("Rewritten as a thread"))
+		Expect(last.Creator).To(Equal(models.PostVersionCreatorAssistant))
+
+		resp := call("POST", "/api/posts/"+p.ID+"/restore", fiber.Map{"version_number": res.PreviousVersionNumber})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var restored struct {
+			Post models.Post `json:"post"`
+		}
+		Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
+		Expect(restored.Post.Content).To(Equal(longBody))
+		Expect(restored.Post.PlatformPostType).To(Equal("text-post"))
+	})
+
 	It("returns 401 without a session", func() {
 		p := createPost(splitThreadsPlatform, "text-post", longBody)
 		req := httptest.NewRequest("POST", "/api/posts/"+p.ID+"/thread/split", nil)

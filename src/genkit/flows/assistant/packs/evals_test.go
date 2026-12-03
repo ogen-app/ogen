@@ -202,6 +202,8 @@ var evalCases = []evalCase{
 	{pack: "post", screen: "post", scope: evalPost, say: "Shorten the intro.", want: []string{"editPost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Write the post from its theses.", want: []string{"editPost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Clone this for Threads.", want: []string{"clonePost"}},
+	{pack: "post", screen: "post", scope: evalPost, say: "Adapt this for X.", want: []string{"clonePost"}, not: []string{"editPost"}},
+	{pack: "post", screen: "post", scope: evalPost, say: "Turn this into a thread.", want: []string{"editPost"}, not: []string{"clonePost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Undo the last change.", want: []string{"restoreVersion"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Write a Nano Banana image prompt for this post.", want: []string{"createNote"}, not: []string{"editPost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Schedule it for next Monday at 9am.", want: []string{"schedulePost"}, not: []string{"editPost"}},

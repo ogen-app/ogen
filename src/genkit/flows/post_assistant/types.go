@@ -126,6 +126,9 @@ type PostAssistantFlowConfig struct {
 	RestoreService  *restore.Service
 	ScheduleService *schedule.Service
 	NoteService     *notes.Service
+	// ThreadSplit saves a post editPost rewrote as a thread (mode thread);
+	// nil makes that mode refuse.
+	ThreadSplit ThreadSplitter
 	// QualityAuto queues an automatic quality assessment when an edit is
 	// saved as a version. nil queues none.
 	QualityAuto *qualityauto.Service

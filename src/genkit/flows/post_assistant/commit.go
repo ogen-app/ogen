@@ -14,6 +14,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
 
 // isPostRemovedFKViolation reports whether err is a Postgres foreign-key
@@ -90,6 +91,9 @@ func commitEdit(ctx context.Context, st *requestState, content string, saveVersi
 	prev := post.Status
 	post.Content = content
 	post.Status = prev.WithBody(content)
+	// A thread's posts are derived from its body, as every write derives
+	// them; left alone they would still hold the text before the edit.
+	update.ApplyThreadSegments(post, update.ThreadLimitOf(st.platformByID(post.PlatformID)))
 	post.UpdatedAt = time.Now().UTC()
 	if err := st.repos.Posts.Update(ctx, post); err != nil {
 		return false, writeErr(err, "update post")

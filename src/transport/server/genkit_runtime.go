@@ -43,6 +43,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -95,6 +96,7 @@ type genkitRuntime struct {
 	draftPostRepos      draft_post.DraftPostRepos
 	campaignOverviewSvc *overview.Service
 	cloneSvc            *clone.Service
+	threadSplitSvc      *threadsplit.Service
 	restoreSvc          *restore.Service
 	scheduleSvc         *schedule.Service
 	noteSvc             *notes.Service
@@ -121,6 +123,7 @@ type genkitDeps struct {
 	draftPostRepos      draft_post.DraftPostRepos
 	campaignOverviewSvc *overview.Service
 	cloneSvc            *clone.Service
+	threadSplitSvc      *threadsplit.Service
 	restoreSvc          *restore.Service
 	scheduleSvc         *schedule.Service
 	noteSvc             *notes.Service
@@ -152,6 +155,7 @@ func newGenkitRuntime(ctx context.Context, deps genkitDeps, store secrets.Store)
 		draftPostRepos:      deps.draftPostRepos,
 		campaignOverviewSvc: deps.campaignOverviewSvc,
 		cloneSvc:            deps.cloneSvc,
+		threadSplitSvc:      deps.threadSplitSvc,
 		restoreSvc:          deps.restoreSvc,
 		scheduleSvc:         deps.scheduleSvc,
 		noteSvc:             deps.noteSvc,
@@ -475,6 +479,7 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 		Embedder:        r.embedder,
 		Hub:             r.hub,
 		CloneService:    r.cloneSvc,
+		ThreadSplit:     r.threadSplitSvc,
 		RestoreService:  r.restoreSvc,
 		ScheduleService: r.scheduleSvc,
 		NoteService:     r.noteSvc,
