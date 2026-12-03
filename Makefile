@@ -1,6 +1,15 @@
-.PHONY: build run lint test test-remote test-integration evals coverage _ginkgo _air _pg-test-up tidy docker docker-genkit clean openapi genkit proto
+.PHONY: build run lint test test-remote test-affected test-integration evals coverage _ginkgo _air _pg-test-up tidy docker docker-genkit clean openapi genkit proto
 
-GINKGO_FLAGS = --github-output -r -randomize-all -randomize-suites -race -trace -procs=4 -poll-progress-after=10s -poll-progress-interval=10s
+GINKGO_FLAGS = --github-output -randomize-all -randomize-suites -race -trace -procs=4 -poll-progress-after=10s -poll-progress-interval=10s
+
+# Packages `make test` runs. The full run (CI's) recurses and reports coverage;
+# a narrower list (`make test-remote PKGS=…`, `make test-affected`) runs just
+# those packages, without coverage, which instruments every package and is the
+# slow part.
+PKGS ?= ./...
+ifeq ($(strip $(PKGS)),./...)
+TEST_SCOPE_FLAGS = -r --cover --coverpkg=./... --coverprofile=coverage.out --covermode=atomic --output-dir=.
+endif
 
 # Postgres for the unit suite (CON-87 WS5). A throwaway pgvector container on
 # host port 5433 — avoids clashing with a dev `docker compose` on 5432 — with
@@ -24,8 +33,10 @@ _air:
 _ginkgo:
 	go install github.com/onsi/ginkgo/v2/ginkgo
 
+# Containers are removed with -v: their anonymous pgdata volumes otherwise
+# outlive them and pile up until the Docker disk fills.
 _pg-test-up:
-	@docker rm -f $(PG_TEST_CONTAINER) >/dev/null 2>&1 || true
+	@docker rm -fv $(PG_TEST_CONTAINER) >/dev/null 2>&1 || true
 	@docker run -d --name $(PG_TEST_CONTAINER) \
 		-e POSTGRES_USER=ogen -e POSTGRES_PASSWORD=ogen -e POSTGRES_DB=postgres \
 		-p $(PG_TEST_PORT):5432 pgvector/pgvector:pg17 -c max_connections=500 >/dev/null
@@ -33,20 +44,30 @@ _pg-test-up:
 	tries=30; \
 	until docker exec $(PG_TEST_CONTAINER) pg_isready -U ogen >/dev/null 2>&1; do \
 		tries=$$((tries - 1)); \
-		[ $$tries -le 0 ] && { echo " timed out"; docker rm -f $(PG_TEST_CONTAINER) >/dev/null 2>&1; exit 1; }; \
+		[ $$tries -le 0 ] && { echo " timed out"; docker rm -fv $(PG_TEST_CONTAINER) >/dev/null 2>&1; exit 1; }; \
 		printf '.'; sleep 1; \
 	done; echo " ready"
 
 test: _ginkgo _pg-test-up
-	@TEST_DATABASE_DSN="$(PG_TEST_DSN)" ginkgo $(GINKGO_FLAGS) --skip-package=integration --cover --coverpkg=./... --coverprofile=coverage.out --covermode=atomic --output-dir=. ./...; \
+	@TEST_DATABASE_DSN="$(PG_TEST_DSN)" ginkgo $(GINKGO_FLAGS) --skip-package=integration $(TEST_SCOPE_FLAGS) $(PKGS); \
 	EXIT=$$?; \
-	docker rm -f $(PG_TEST_CONTAINER) >/dev/null 2>&1; \
-	[ $$EXIT -eq 0 ] && go tool cover -func=coverage.out; \
+	docker rm -fv $(PG_TEST_CONTAINER) >/dev/null 2>&1; \
+	$(if $(TEST_SCOPE_FLAGS),[ $$EXIT -eq 0 ] && go tool cover -func=coverage.out;) \
 	exit $$EXIT
 
-# Runs `make test` on another machine over SSH (REMOTE_HOST, default mac2).
+# Runs `make test` on another machine over SSH (REMOTE_HOST, default mac2),
+# passing PKGS through.
 test-remote:
-	@scripts/test-remote.sh
+	@PKGS="$(PKGS)" scripts/test-remote.sh
+
+# Runs `make test-remote` on just the packages this branch changes and the
+# packages whose tests import them (scripts/affected-packages.sh); CI still
+# runs everything. BASE sets the branch point (default origin/main).
+test-affected:
+	@pkgs=$$(scripts/affected-packages.sh | tr '\n' ' ') || exit 1; \
+	if [ -z "$$pkgs" ]; then echo "No Go package changed since $${BASE:-origin/main}; nothing to test."; exit 0; fi; \
+	echo "Testing: $$pkgs"; \
+	PKGS="$$pkgs" scripts/test-remote.sh
 
 test-integration:
 	docker compose -f docker-compose.integration.yml up -d
