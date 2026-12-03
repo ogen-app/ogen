@@ -29,6 +29,8 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/internal/postaudit"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
 
 // ErrSourceNotFound is returned when the post being cloned does not exist.
@@ -169,16 +171,25 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		content = *opts.ContentOverride
 	}
 	adapted := content != src.Content
-	// An adapted body would diverge from the stored segments, and a
-	// retarget to a single-message type demotes the clone.
-	keepThread := tgt.postType == models.PostTypeThread && !adapted
+	// A thread copied word for word keeps its breaks and its media's
+	// posts. A single post, or an adapted body, copied into a thread is
+	// split here, with its media on the first post; a retarget to a
+	// single-message type demotes the clone.
+	limit := update.ThreadLimitOf(tgt.platform)
+	toThread := tgt.postType == models.PostTypeThread
+	keepThread := toThread && src.IsThread() && !adapted
+	if toThread && !keepThread {
+		if content, _, err = threadsplit.Body(content, limit); err != nil {
+			return nil, err
+		}
+	}
 
 	newID, err := models.NewID()
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
-	clone := buildClone(src, tgt, opts, newID, content, keepThread, now)
+	clone := buildClone(src, tgt, opts, newID, content, limit, now)
 
 	var copiedKeys []string
 	committed := false
@@ -203,9 +214,12 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		PostID:        newID,
 		VersionNumber: 1,
 		Content:       content,
-		Note:          fmt.Sprintf("Cloned from #%s", src.ID),
-		Creator:       postaudit.CreatorFor(opts.Trigger),
-		CreatedBy:     opts.Actor,
+		// Restoring the first version brings back the type the copy was
+		// made as.
+		PlatformPostType: tgt.postType,
+		Note:             fmt.Sprintf("Cloned from #%s", src.ID),
+		Creator:          postaudit.CreatorFor(opts.Trigger),
+		CreatedBy:        opts.Actor,
 	}
 	logEntry, err := postaudit.NewLog(newID, models.PostLogEventPostCloned, opts.Actor, "post cloned from #"+src.ID, map[string]any{
 		"source_post_id":  src.ID,
@@ -270,8 +284,9 @@ func (s *Service) resolveTarget(ctx context.Context, src *models.Post, opts Opti
 	return tgt, nil
 }
 
-// buildClone assembles the new draft row from src per opts.
-func buildClone(src *models.Post, tgt target, opts Options, newID, content string, keepThread bool, now time.Time) *models.Post {
+// buildClone assembles the new draft row from src per opts; a thread's
+// posts are split out of content with the target's limit.
+func buildClone(src *models.Post, tgt target, opts Options, newID, content string, limit int, now time.Time) *models.Post {
 	title := src.Title
 	switch {
 	case opts.TitleOverride != nil:
@@ -307,9 +322,7 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 	if src.GroundingMode != nil {
 		clone.GroundingMode = new(*src.GroundingMode)
 	}
-	if keepThread {
-		clone.ThreadSegments = append(models.ThreadSegments{}, src.ThreadSegments...)
-	}
+	update.ApplyThreadSegments(clone, limit)
 	// A first comment is written for its platform; one carried to another
 	// platform could be unsupported there and would block publishing.
 	if tgt.platformID == src.PlatformID {

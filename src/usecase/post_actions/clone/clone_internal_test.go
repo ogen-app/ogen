@@ -84,14 +84,14 @@ func TestBuildClone_KeepsGrounding(t *testing.T) {
 		"adapted":  {other, "adapted body"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			c := buildClone(src, tc.tgt, DefaultOptions("u", TriggerAPI), "new", tc.content, false, time.Time{})
+			c := buildClone(src, tc.tgt, DefaultOptions("u", TriggerAPI), "new", tc.content, 0, time.Time{})
 			if c.GroundingMode == nil || *c.GroundingMode != grounded || c.GroundingMode == src.GroundingMode {
 				t.Fatalf("grounding = %v, want its own copy of %s", c.GroundingMode, grounded)
 			}
 		})
 	}
 	src.GroundingMode = nil
-	if c := buildClone(src, target{platformID: "pl1"}, DefaultOptions("u", TriggerAPI), "new", "body", false, time.Time{}); c.GroundingMode != nil {
+	if c := buildClone(src, target{platformID: "pl1"}, DefaultOptions("u", TriggerAPI), "new", "body", 0, time.Time{}); c.GroundingMode != nil {
 		t.Fatalf("grounding = %v, want nil", *c.GroundingMode)
 	}
 }

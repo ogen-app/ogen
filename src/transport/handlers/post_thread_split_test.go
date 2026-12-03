@@ -1,0 +1,338 @@
+package handlers_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+
+	"github.com/gofiber/fiber/v2"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/uptrace/bun"
+
+	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
+	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/transport/handlers"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
+)
+
+const (
+	splitThreadsPlatform  = "pQ4yxT3SuE57" // Threads: 500 characters a post
+	splitXPlatform        = "81mUCmc2xsKd" // X: 280 characters a post
+	splitFacebookPlatform = "zBU1zqVICGfk" // no thread post type
+)
+
+type splitResp struct {
+	Post                  models.Post `json:"post"`
+	Posts                 int         `json:"posts"`
+	PreviousVersionNumber int         `json:"previous_version_number"`
+	VersionNumber         int         `json:"version_number"`
+	MediaOnFirstPost      int         `json:"media_on_first_post"`
+}
+
+// splitWords is a body's words without its divider lines, so a split can be
+// checked to keep every word.
+func splitWords(body string) []string {
+	var words []string
+	for line := range strings.Lines(body) {
+		if t := strings.TrimSpace(line); t != "***" {
+			words = append(words, strings.Fields(t)...)
+		}
+	}
+	return words
+}
+
+var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
+	var (
+		app        *fiber.App
+		db         *bun.DB
+		authCookie *http.Cookie
+		userID     string
+		campaignID string
+	)
+
+	BeforeAll(func() {
+		db = mustOpenTestDBWithMigrations()
+	})
+
+	BeforeEach(func() {
+		app = fiber.New(fiber.Config{
+			ErrorHandler: func(c *fiber.Ctx, err error) error {
+				code := fiber.StatusInternalServerError
+				if e, ok := err.(*fiber.Error); ok {
+					code = e.Code
+				}
+				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
+			},
+		})
+		userRepo := repository.NewUserRepository(db)
+		sessionRepo := repository.NewSessionRepository(db)
+		tagRepo := repository.NewTagRepository(db)
+		platformRepo := repository.NewPlatformRepository(db)
+		campaignTypeRepo := repository.NewCampaignTypeRepository(db)
+		campaignRepo := repository.NewCampaignRepository(db, tagRepo, platformRepo, campaignTypeRepo)
+		postRepo := repository.NewPostRepository(db)
+		versionRepo := repository.NewPostVersionRepository(db)
+		attRepo := repository.NewPostAttachmentRepository(db)
+		logRepo := repository.NewPostLogRepository(db)
+		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
+
+		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
+		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{}).Register(app)
+		handlers.NewPostsHandler(postRepo, versionRepo, platformRepo, attRepo, auth, handlers.PostsOptions{PostLogs: logRepo}).Register(app)
+		restoreSvc := restore.New(db, postRepo, versionRepo, logRepo, nil)
+		restoreSvc.SetPlatforms(platformRepo)
+		handlers.NewPostActionsHandler(postRepo,
+			clone.New(db, postRepo, versionRepo, attRepo, platformRepo, logRepo, &stubStorage{}, nil),
+			restoreSvc,
+			threadsplit.New(db, postRepo, platformRepo, attRepo, logRepo, nil),
+			nil, auth).Register(app)
+
+		userID = seedTenantUser(db, "Splitter", "split@example.com", "split-password").ID
+		authCookie = loginCookie(app, "split@example.com", "split-password")
+
+		cBody, _ := json.Marshal(fiber.Map{"name": "Split Campaign", "campaign_type_id": "Uk"})
+		cReq := httptest.NewRequest("POST", "/api/campaigns", bytes.NewReader(cBody))
+		cReq.Header.Set("Content-Type", "application/json")
+		cReq.AddCookie(authCookie)
+		cResp, err := app.Test(cReq, -1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cResp.StatusCode).To(Equal(fiber.StatusCreated))
+		var c models.Campaign
+		Expect(json.NewDecoder(cResp.Body).Decode(&c)).To(Succeed())
+		campaignID = c.ID
+	})
+
+	AfterEach(func() {
+		for _, t := range []string{"post_attachments", "post_logs", "post_versions", "posts", "campaigns", "sessions", "users", "accounts"} {
+			_, err := db.NewDelete().TableExpr(t).Where("1 = 1").Exec(tenantCtx())
+			Expect(err).NotTo(HaveOccurred())
+		}
+	})
+
+	call := func(method, path string, payload any) *http.Response {
+		GinkgoHelper()
+		var body io.Reader
+		if payload != nil {
+			raw, _ := json.Marshal(payload)
+			body = bytes.NewReader(raw)
+		}
+		req := httptest.NewRequest(method, path, body)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(authCookie)
+		resp, err := app.Test(req, -1)
+		Expect(err).NotTo(HaveOccurred())
+		return resp
+	}
+
+	createPost := func(platformID, postType, content string) models.Post {
+		GinkgoHelper()
+		resp := call("POST", "/api/posts", fiber.Map{
+			"campaign_id": campaignID, "platform_id": platformID, "platform_post_type": postType,
+			"title": "Long post", "content": content, "cta_type": "none",
+		})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+		var p models.Post
+		Expect(json.NewDecoder(resp.Body).Decode(&p)).To(Succeed())
+		return p
+	}
+
+	split := func(id string) (*http.Response, splitResp) {
+		GinkgoHelper()
+		resp := call("POST", "/api/posts/"+id+"/thread/split", nil)
+		var out splitResp
+		if resp.StatusCode == fiber.StatusOK {
+			Expect(json.NewDecoder(resp.Body).Decode(&out)).To(Succeed())
+		}
+		return resp, out
+	}
+
+	errorCode := func(resp *http.Response) map[string]any {
+		GinkgoHelper()
+		var body map[string]any
+		Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+		return body
+	}
+
+	// A 906-character body: three paragraphs of short sentences, each too
+	// long to share a Threads post with the next.
+	para := strings.TrimSpace(strings.Repeat("Every sentence in this post is short. ", 8))
+	last := para[:len(para)-len(" short.")]
+	longBody := para + "\n\n" + para + "\n\n" + last
+
+	It("splits a long Threads post into a thread, keeping every word", func() {
+		Expect([]rune(longBody)).To(HaveLen(906))
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+
+		resp, out := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(out.Post.PlatformPostType).To(Equal(models.PostTypeThread))
+		Expect(out.Posts).To(Equal(3))
+		Expect(out.Post.ThreadSegments).To(HaveLen(3))
+		for _, s := range out.Post.ThreadSegments {
+			Expect(platforms.VisibleLen(s.Content)).To(BeNumerically("<=", 500))
+		}
+		Expect(out.Post.Content).To(Equal(para + "\n\n***\n\n" + para + "\n\n***\n\n" + last))
+		Expect(splitWords(out.Post.Content)).To(Equal(strings.Fields(longBody)))
+		Expect(out.VersionNumber).To(Equal(out.PreviousVersionNumber + 1))
+	})
+
+	It("is undone by restoring previous_version_number", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		_, out := split(p.ID)
+
+		resp := call("POST", "/api/posts/"+p.ID+"/restore", fiber.Map{"version_number": out.PreviousVersionNumber})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var restored struct {
+			Post models.Post `json:"post"`
+		}
+		Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
+		Expect(restored.Post.Content).To(Equal(longBody))
+		Expect(restored.Post.PlatformPostType).To(Equal("text-post"))
+		Expect(restored.Post.ThreadSegments).To(BeEmpty())
+
+		// Restoring the split's own version makes it a thread again.
+		resp = call("POST", "/api/posts/"+p.ID+"/restore", fiber.Map{"version_number": out.VersionNumber})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
+		Expect(restored.Post.PlatformPostType).To(Equal(models.PostTypeThread))
+		Expect(restored.Post.ThreadSegments).To(HaveLen(3))
+	})
+
+	It("puts every attachment on the first post", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		stale := 2
+		for i, idx := range []*int{nil, &stale} {
+			id, err := models.NewID()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = db.NewInsert().Model(&models.PostAttachment{
+				ID: id, PostID: p.ID, Position: i, SegmentIndex: idx, MimeType: "image/png",
+				SizeBytes: 1, Width: 1, Height: 1, ChecksumSHA256: "x", S3Key: "k/" + id, CreatedBy: userID,
+			}).Exec(tenantCtx())
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		resp, out := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(out.MediaOnFirstPost).To(Equal(2))
+		atts, err := repository.NewPostAttachmentRepository(db).ListByPostID(tenantCtx(), p.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(atts).To(HaveLen(2))
+		for _, a := range atts {
+			Expect(a.SegmentIndex).To(BeNil())
+		}
+	})
+
+	It("keeps the author's dividers and splits only a post still too long", func() {
+		long := strings.TrimSpace(strings.Repeat("This part runs long. ", 20))
+		p := createPost(splitXPlatform, "text-post", "Opening post.\n\n***\n\n"+long)
+
+		resp, out := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(out.Post.Content).To(HavePrefix("Opening post.\n\n***\n\n"))
+		Expect(out.Posts).To(Equal(3))
+	})
+
+	It("returns 409 post_locked for a scheduled post", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		_, err := db.NewUpdate().Table("posts").Set("status = ?", models.PostStatusScheduled).
+			Where("id = ?", p.ID).Exec(tenantCtx())
+		Expect(err).NotTo(HaveOccurred())
+
+		resp, _ := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+		Expect(errorCode(resp)).To(HaveKeyWithValue("code", "post_locked"))
+	})
+
+	It("returns 409 already_thread for a thread", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		split(p.ID)
+		resp, _ := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+		Expect(errorCode(resp)).To(HaveKeyWithValue("code", "already_thread"))
+	})
+
+	It("returns 422 thread_unsupported on a platform without threads", func() {
+		p := createPost(splitFacebookPlatform, "text-post", longBody)
+		resp, _ := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+		Expect(errorCode(resp)).To(HaveKeyWithValue("code", "thread_unsupported"))
+	})
+
+	It("returns 422 fits_one_post for a short post", func() {
+		p := createPost(splitXPlatform, "text-post", "Short and sweet.")
+		resp, _ := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+		Expect(errorCode(resp)).To(HaveKeyWithValue("code", "fits_one_post"))
+	})
+
+	It("returns 422 thread_too_long with the count past the post cap", func() {
+		body := strings.TrimSpace(strings.Repeat(strings.Repeat("word ", 50)+"\n\n", 30))
+		p := createPost(splitXPlatform, "text-post", body)
+
+		resp, _ := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+		got := errorCode(resp)
+		Expect(got).To(HaveKeyWithValue("code", "thread_too_long"))
+		Expect(got).To(HaveKeyWithValue("posts", BeNumerically(">", 25)))
+		Expect(got).To(HaveKeyWithValue("max_posts", BeNumerically("==", 25)))
+
+		// Nothing was written.
+		var stored models.Post
+		Expect(db.NewSelect().Model(&stored).Where("id = ?", p.ID).Scan(tenantCtx())).To(Succeed())
+		Expect(stored.Content).To(Equal(body))
+		Expect(stored.PlatformPostType).To(Equal("text-post"))
+	})
+
+	Describe("duplicating into a thread", func() {
+		It("splits a long Facebook post cloned to X, and the copy passes the ready gate", func() {
+			src := createPost(splitFacebookPlatform, "text-post", longBody)
+
+			resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{
+				"target_platform_id": splitXPlatform, "target_post_type": models.PostTypeThread,
+			})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			var cp models.Post
+			Expect(json.NewDecoder(resp.Body).Decode(&cp)).To(Succeed())
+			Expect(cp.PlatformPostType).To(Equal(models.PostTypeThread))
+			Expect(len(cp.ThreadSegments)).To(BeNumerically(">=", 4))
+			Expect(splitWords(cp.Content)).To(Equal(strings.Fields(longBody)))
+			Expect(strings.Count(cp.Content, "\n***\n")).To(Equal(len(cp.ThreadSegments) - 1))
+
+			resp = call("PUT", "/api/posts/"+cp.ID, fiber.Map{
+				"campaign_id": campaignID, "platform_id": cp.PlatformID, "platform_post_type": cp.PlatformPostType,
+				"title": cp.Title, "content": cp.Content, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+			})
+			body, _ := io.ReadAll(resp.Body)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+		})
+
+		It("fails with 422 thread_too_long past the post cap", func() {
+			body := strings.TrimSpace(strings.Repeat(strings.Repeat("word ", 50)+"\n\n", 30))
+			src := createPost(splitFacebookPlatform, "text-post", body)
+
+			resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{
+				"target_platform_id": splitXPlatform, "target_post_type": models.PostTypeThread,
+			})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(errorCode(resp)).To(HaveKeyWithValue("code", "thread_too_long"))
+		})
+
+		It("keeps a thread's own breaks when cloning it as a thread", func() {
+			src := createPost(splitXPlatform, models.PostTypeThread, "First.\n\n***\n\nSecond.")
+
+			resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			var cp models.Post
+			Expect(json.NewDecoder(resp.Body).Decode(&cp)).To(Succeed())
+			Expect(cp.Content).To(Equal(src.Content))
+			Expect(cp.ThreadSegments).To(Equal(models.ThreadSegments{{Content: "First."}, {Content: "Second."}}))
+		})
+	})
+})

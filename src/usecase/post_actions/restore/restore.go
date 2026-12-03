@@ -14,7 +14,6 @@ package restore
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -25,6 +24,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/internal/postaudit"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -83,8 +83,8 @@ type Result struct {
 	// AutoSnapshotCreated is true when a "dirty HEAD" safety snapshot of
 	// the pre-restore content was appended before the restore version.
 	AutoSnapshotCreated bool
-	// NoOp is true when the target version's content already equals the
-	// live content — nothing was changed and no version was appended.
+	// NoOp is true when the target version's content and post type already
+	// equal the live ones — nothing was changed and no version was appended.
 	NoOp bool
 }
 
@@ -96,6 +96,10 @@ type Service struct {
 	logs     repository.PostLogRepository
 	hub      eventhub.Hub
 	quality  *qualityauto.Service
+	// platforms resolves the thread limit a restored thread is split with,
+	// and whether the platform still offers a version's post type. nil
+	// leaves the limit unknown and restores no post type.
+	platforms repository.PlatformRepository
 }
 
 // New wires a restore Service. logs and hub may be nil (audit / eventing
@@ -116,6 +120,12 @@ func (s *Service) SetQualityAuto(q *qualityauto.Service) {
 	s.quality = q
 }
 
+// SetPlatforms lets a restore bring back the post type a version was saved
+// with and split a restored thread with its platform's limit.
+func (s *Service) SetPlatforms(p repository.PlatformRepository) {
+	s.platforms = p
+}
+
 // Restore rolls the post identified by postID back to the content of
 // version opts.VersionNumber, appending new version rows rather than
 // mutating existing ones. The optional dirty-HEAD safety snapshot, the
@@ -126,9 +136,11 @@ func (s *Service) Restore(ctx context.Context, postID string, opts Options) (*Re
 	if err != nil {
 		return nil, err
 	}
-	// Appending a version identical to the live content would only
-	// clutter the history.
-	if target.Content == post.Content {
+	platform := s.platformOf(ctx, post)
+	postType := restoredPostType(post, target, platform)
+	// Appending a version identical to the live post would only clutter
+	// the history.
+	if target.Content == post.Content && postType == post.PlatformPostType {
 		return &Result{
 			Post:                post,
 			RestoredFromVersion: opts.VersionNumber,
@@ -136,11 +148,13 @@ func (s *Service) Restore(ctx context.Context, postID string, opts Options) (*Re
 		}, nil
 	}
 
-	preRestoreContent := post.Content
+	pre := models.PostVersion{Content: post.Content, PlatformPostType: post.PlatformPostType}
 	post.Content = target.Content
+	post.PlatformPostType = postType
+	update.ApplyThreadSegments(post, update.ThreadLimitOf(platform))
 	post.UpdatedAt = time.Now().UTC()
 
-	appended, err := s.appendVersions(ctx, post, preRestoreContent, opts)
+	appended, err := s.appendVersions(ctx, post, pre, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +173,32 @@ func (s *Service) Restore(ctx context.Context, postID string, opts Options) (*Re
 		NewVersionNumber:    appended.versionNumber,
 		AutoSnapshotCreated: appended.autoSnapshot,
 	}, nil
+}
+
+// platformOf is the post's platform, or nil when it has none or can't be
+// loaded.
+func (s *Service) platformOf(ctx context.Context, post *models.Post) *models.Platform {
+	if post.Platform != nil || post.PlatformID == "" || s.platforms == nil {
+		return post.Platform
+	}
+	p, err := s.platforms.GetByID(ctx, post.PlatformID)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
+// restoredPostType is the post type after restoring target: the one the
+// version was saved with, while the post's platform still offers it, and
+// the post's own otherwise.
+func restoredPostType(post *models.Post, target *models.PostVersion, platform *models.Platform) string {
+	if target.PlatformPostType == "" || platform == nil {
+		return post.PlatformPostType
+	}
+	if _, ok := platform.PostTypes[target.PlatformPostType]; !ok {
+		return post.PlatformPostType
+	}
+	return target.PlatformPostType
 }
 
 // load fetches the post and the version to restore, rejecting posts in
@@ -190,8 +230,11 @@ type appendResult struct {
 }
 
 // appendVersions appends the restore version (preceded by a dirty-HEAD
-// snapshot of preRestoreContent when the latest version doesn't hold
-// it), saves post and writes the audit entries in one transaction.
+// snapshot of pre, the live post's body and type, when the latest version
+// doesn't hold its body), saves post and writes the audit entries in one
+// transaction. A post restored to a single-message type has its
+// attachments taken off any thread message.
+//
 // The post's status is read under the row lock: restoring a body onto a
 // planned post makes it a draft, logged as a transition.
 //
@@ -199,7 +242,7 @@ type appendResult struct {
 // so a concurrent restore of the same post blocks until this one
 // finishes and then numbers its versions after ours, avoiding a
 // duplicate version_number.
-func (s *Service) appendVersions(ctx context.Context, post *models.Post, preRestoreContent string, opts Options) (appendResult, error) {
+func (s *Service) appendVersions(ctx context.Context, post *models.Post, pre models.PostVersion, opts Options) (appendResult, error) {
 	var res appendResult
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		prevStatus, latest, err := lockAndReadLatest(ctx, tx, post)
@@ -217,15 +260,21 @@ func (s *Service) appendVersions(ctx context.Context, post *models.Post, preRest
 		}
 		// Dirty HEAD: live edits not captured by any version (e.g. an
 		// assistant edit with saveVersion=false) are snapshotted first.
-		if latest != nil && latest.Content != preRestoreContent {
-			if err := insertVersion(ctx, tx, post.ID, nextNum, preRestoreContent, "Auto-saved before restore", postaudit.CreatorUser, opts.Actor); err != nil {
+		if latest != nil && latest.Content != pre.Content {
+			if err := postaudit.InsertVersion(ctx, tx, &models.PostVersion{
+				PostID: post.ID, VersionNumber: nextNum, Content: pre.Content, PlatformPostType: pre.PlatformPostType,
+				Note: "Auto-saved before restore", Creator: postaudit.CreatorUser, CreatedBy: opts.Actor,
+			}); err != nil {
 				return err
 			}
 			res.autoSnapshot = true
 			nextNum++
 		}
 		note := fmt.Sprintf("Restored from v%d", opts.VersionNumber)
-		if err := insertVersion(ctx, tx, post.ID, nextNum, post.Content, note, postaudit.CreatorFor(opts.Trigger), opts.Actor); err != nil {
+		if err := postaudit.InsertVersion(ctx, tx, &models.PostVersion{
+			PostID: post.ID, VersionNumber: nextNum, Content: post.Content, PlatformPostType: post.PlatformPostType,
+			Note: note, Creator: postaudit.CreatorFor(opts.Trigger), CreatedBy: opts.Actor,
+		}); err != nil {
 			return err
 		}
 		res.versionNumber = nextNum
@@ -233,6 +282,11 @@ func (s *Service) appendVersions(ctx context.Context, post *models.Post, preRest
 		post.MarkEdited(ctx)
 		if _, err := tx.NewUpdate().Model(post).WherePK().Exec(ctx); err != nil {
 			return err
+		}
+		if !post.IsThread() {
+			if err := postaudit.ClearSegmentIndexes(ctx, tx, post.ID); err != nil {
+				return err
+			}
 		}
 		return s.appendLogTx(ctx, tx, post, prevStatus, opts, res)
 	})
@@ -246,37 +300,11 @@ func lockAndReadLatest(ctx context.Context, tx bun.Tx, post *models.Post) (model
 	if err := tx.NewRaw(`SELECT status FROM posts WHERE id = ? AND tenant_id = ? FOR UPDATE`, post.ID, post.TenantID).Scan(ctx, &status); err != nil {
 		return "", nil, postaudit.NotFound(err, ErrPostNotFound)
 	}
-	latest := new(models.PostVersion)
-	err := tx.NewSelect().
-		Model(latest).
-		Where("pv.post_id = ?", post.ID).
-		OrderExpr("pv.version_number DESC").
-		Limit(1).
-		Scan(ctx)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return status, nil, nil
-	case err != nil:
+	latest, err := postaudit.LatestVersion(ctx, tx, post.ID)
+	if err != nil {
 		return "", nil, err
 	}
 	return status, latest, nil
-}
-
-func insertVersion(ctx context.Context, tx bun.Tx, postID string, number int, content, note, creator, by string) error {
-	id, err := models.NewID()
-	if err != nil {
-		return err
-	}
-	_, err = tx.NewInsert().Model(&models.PostVersion{
-		ID:            id,
-		PostID:        postID,
-		VersionNumber: number,
-		Content:       content,
-		Note:          note,
-		Creator:       creator,
-		CreatedBy:     by,
-	}).Exec(ctx)
-	return err
 }
 
 // appendLogTx writes the post_restored entry and, when the restore moved

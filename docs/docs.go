@@ -12088,7 +12088,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Duplicates a post as a new draft in the same campaign and phase, copying\ntitle, content, media/attachments, used assets, CTA, and audience notes.\nAttachments are deep-copied in object storage so the clone is independent\nof its source. Pass target_platform_id/target_post_type to retarget the\nclone (verbatim content — the assistant path adapts content for you).",
+                "description": "Duplicates a post as a new draft in the same campaign and phase, copying\ntitle, content, media/attachments, used assets, CTA, and audience notes.\nAttachments are deep-copied in object storage so the clone is independent\nof its source. Pass target_platform_id/target_post_type to retarget the\nclone (verbatim content — the assistant path adapts content for you).\nA post that isn't a thread, cloned with target_post_type \"thread\", is split\ninto one: a divider line goes wherever a post ends, and its media goes on\nthe first post.",
                 "consumes": [
                     "application/json"
                 ],
@@ -12148,6 +12148,13 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    },
+                    "422": {
+                        "description": "thread_too_long: the copy would split into more posts than a thread holds",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     },
                     "503": {
@@ -12363,6 +12370,83 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{id}/thread/split": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Breaks a long post into a thread, keeping every word: a divider line\n(\"***\") goes wherever a post ends — between paragraphs, then sentences,\nthen words — and the post becomes a thread. Divider lines already in the\nbody stay; only a post still over the platform's limit is split further.\nMedia goes on the first post. The post as it was is kept as a version\nwith its type, so restoring previous_version_number undoes the split.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Split a post into a thread",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.splitThreadResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "post_locked, already_thread or post_changed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "no_body, thread_unsupported, fits_one_post, or thread_too_long with posts and max_posts",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -20032,6 +20116,30 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.splitThreadResponse": {
+            "type": "object",
+            "properties": {
+                "media_on_first_post": {
+                    "description": "MediaOnFirstPost is how many attachments went on the first post: all\nof them.",
+                    "type": "integer"
+                },
+                "post": {
+                    "$ref": "#/definitions/models.Post"
+                },
+                "posts": {
+                    "description": "Posts is how many posts the thread holds.",
+                    "type": "integer"
+                },
+                "previous_version_number": {
+                    "description": "PreviousVersionNumber is the version holding the post as it was;\nPOST /api/posts/:id/restore with it undoes the split.",
+                    "type": "integer"
+                },
+                "version_number": {
+                    "description": "VersionNumber is the version holding the thread.",
+                    "type": "integer"
+                }
+            }
+        },
         "handlers.startPairingRequest": {
             "type": "object",
             "properties": {
@@ -23468,6 +23576,7 @@ const docTemplate = `{
                 "post_cloned",
                 "post_compiled",
                 "post_restored",
+                "thread_split",
                 "quality_assessed"
             ],
             "x-enum-varnames": [
@@ -23494,6 +23603,7 @@ const docTemplate = `{
                 "PostLogEventPostCloned",
                 "PostLogEventPostCompiled",
                 "PostLogEventPostRestored",
+                "PostLogEventThreadSplit",
                 "PostLogEventQualityAssessed"
             ]
         },
@@ -23607,6 +23717,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "note": {
+                    "type": "string"
+                },
+                "platform_post_type": {
+                    "description": "PlatformPostType is the post type the version was saved with, kept by\nthe saves that change it (a split into a thread, a clone, a restore) so\nthat restoring the version brings it back. Empty when the save kept the\ntype, and for versions saved before it was kept.",
                     "type": "string"
                 },
                 "post_id": {

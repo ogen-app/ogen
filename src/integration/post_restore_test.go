@@ -74,7 +74,7 @@ var _ = Describe("Post restore — CON-68", Ordered, func() {
 		postsHandler := handlers.NewPostsHandler(postRepo, versionRepo, platformRepo, postAttRepo, auth, handlers.PostsOptions{PostLogs: logRepo})
 		postsHandler.Register(app)
 		// The restore action now lives on the actions handler.
-		handlers.NewPostActionsHandler(postRepo, nil, restore.New(db, postRepo, versionRepo, logRepo, nil), nil, auth).Register(app)
+		handlers.NewPostActionsHandler(postRepo, nil, restore.New(db, postRepo, versionRepo, logRepo, nil), nil, nil, auth).Register(app)
 
 		// Seed user + session + campaign.
 		seedTenantUser(db, "Admin", "restore@example.com", "restore-password")

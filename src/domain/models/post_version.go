@@ -20,8 +20,13 @@ type PostVersion struct {
 	// the one the assistant worked for, or the one who submitted it for a
 	// system snapshot. Empty for versions saved before it was kept, and for
 	// background work no one started.
-	CreatedBy string    `bun:"created_by,nullzero"                          json:"created_by,omitempty"`
-	CreatedAt time.Time `bun:"created_at,notnull,default:current_timestamp" json:"created_at"`
+	CreatedBy string `bun:"created_by,nullzero"                          json:"created_by,omitempty"`
+	// PlatformPostType is the post type the version was saved with, kept by
+	// the saves that change it (a split into a thread, a clone, a restore) so
+	// that restoring the version brings it back. Empty when the save kept the
+	// type, and for versions saved before it was kept.
+	PlatformPostType string    `bun:"platform_post_type,nullzero"                  json:"platform_post_type,omitempty"`
+	CreatedAt        time.Time `bun:"created_at,notnull,default:current_timestamp" json:"created_at"`
 }
 
 // Creator values for a PostVersion (matched by the post_versions_creator_check

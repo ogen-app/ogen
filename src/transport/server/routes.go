@@ -242,7 +242,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 	handlers.NewPlatformsHandler(r.platformRepo, d.publishers(), r.autoPublishAllowlistRepo, r.postRepo, d.auth).Register(app)
 	handlers.NewTagsHandler(r.tagRepo, d.auth).Register(app)
 
-	handlers.NewPostActionsHandler(r.postRepo, d.svc.clone, d.svc.restore, rec, d.auth).Register(app)
+	handlers.NewPostActionsHandler(r.postRepo, d.svc.clone, d.svc.restore, d.svc.threadSplit, rec, d.auth).Register(app)
 	handlers.NewPostInsightsHandler(r.postRepo, gk.AssessPostQuality, r.postEvaluationRepo, r.postAnalyticsRepo, gk.IsAnthropicAvailable, rec, d.auth).
 		WithQualityStatus(gk.PostQualityStatus).
 		Register(app)
