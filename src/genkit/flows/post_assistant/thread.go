@@ -185,10 +185,16 @@ func adaptsAsThread(src *models.Post, p *models.Platform) bool {
 	return limit > 0 && platforms.VisibleLen(src.Content) > limit
 }
 
-// splitsIntoPosts reports whether body makes a thread of two posts or more
-// with posts of at most limit characters, as the server splits it.
-func splitsIntoPosts(body string, limit int) bool {
-	return len(platforms.SplitThread(body, limit)) >= 2
+// singlePost reports whether body, split as the server splits a thread with
+// posts of at most limit characters, holds only one post, and returns that
+// post. A divider line around it would fail a single post's publish check,
+// so the post comes without any.
+func singlePost(body string, limit int) (string, bool) {
+	segs := platforms.SplitThread(body, limit)
+	if len(segs) != 1 {
+		return body, false
+	}
+	return segs[0].Content, true
 }
 
 // adaptInstruction asks the writer to adapt the post for platform, as a

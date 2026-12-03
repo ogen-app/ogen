@@ -300,19 +300,33 @@ func TestAdaptsAsThread(t *testing.T) {
 
 // An adapted copy that fits one post is no thread: a thread of one post
 // can't publish.
-func TestSplitsIntoPosts(t *testing.T) {
+func TestSinglePost(t *testing.T) {
+	fenced := "Our config:\n```yaml\n---\nkey: v\n```"
 	cases := map[string]struct {
-		body string
-		want bool
+		body, post string
+		single     bool
 	}{
-		"one short post":                 {"Short and done.", false},
-		"two posts":                      {thread("One.", "Two."), true},
-		"one long post, split by length": {strings.Repeat("Too long for one X post. ", 20), true},
-		"a divider with nothing after":   {"Only one.\n\n***\n\n", false},
+		"one short post":                 {"Short and done.", "Short and done.", true},
+		"a divider with nothing after":   {"Only one.\n\n***\n\n", "Only one.", true},
+		"a divider before it":            {"***\n\nOnly one.", "Only one.", true},
+		"a --- in a code block stays":    {fenced, fenced, true},
+		"two posts":                      {thread("One.", "Two."), "", false},
+		"one long post, split by length": {strings.Repeat("Too long for one X post. ", 20), "", false},
 	}
 	for name, tc := range cases {
-		if got := splitsIntoPosts(tc.body, 280); got != tc.want {
-			t.Errorf("%s: splitsIntoPosts = %v, want %v", name, got, tc.want)
+		post, single := singlePost(tc.body, 280)
+		if single != tc.single || single && post != tc.post {
+			t.Errorf("%s: singlePost = %q, %v; want %q, %v", name, post, single, tc.post, tc.single)
+			continue
+		}
+		// A single post passes the ready check: no divider lines left.
+		if single {
+			p := &models.Post{PlatformPostType: "text-post", Content: post}
+			for _, e := range platforms.ValidatePostType(p, &platformX, nil) {
+				if e.Rule == platforms.RuleThreadBreaksInSinglePost {
+					t.Errorf("%s: single post %q still fails %s", name, post, e.Rule)
+				}
+			}
 		}
 	}
 }
