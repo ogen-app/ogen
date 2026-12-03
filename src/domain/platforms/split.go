@@ -98,8 +98,8 @@ func SplitThreadSpans(content string, perSegmentLimit int) []SegmentSpan {
 	return spans
 }
 
-// HasThreadBreaks reports whether content has a line SplitThread would split a
-// thread on.
+// HasThreadBreaks reports whether content has a delimiter line, so
+// SplitThread splits it at the author's breaks rather than by length.
 func HasThreadBreaks(content string) bool {
 	for line := range strings.SplitSeq(content, "\n") {
 		if isRuleLine(strings.TrimSpace(line)) {

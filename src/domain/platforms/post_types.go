@@ -120,7 +120,7 @@ var postTypeChecks = []postTypeCheck{
 // post publishes flattened, which drops them, so the breaks would vanish. It
 // matches the lines SplitThread splits on, so the two never disagree.
 func checkThreadBreaks(post *models.Post, p *models.Platform) []ValidationError {
-	if _, ok := p.PostTypes[models.PostTypeThread]; !ok || !HasDividerLine(post.Content) {
+	if _, ok := p.PostTypes[models.PostTypeThread]; !ok || !HasThreadBreaks(post.Content) {
 		return nil
 	}
 	return []ValidationError{{
