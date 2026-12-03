@@ -259,8 +259,12 @@ func (s *Service) appendVersions(ctx context.Context, post *models.Post, pre mod
 			nextNum = latest.VersionNumber + 1
 		}
 		// Dirty HEAD: live edits not captured by any version (e.g. an
-		// assistant edit with saveVersion=false) are snapshotted first.
-		if latest != nil && latest.Content != pre.Content {
+		// assistant edit with saveVersion=false) are snapshotted first. So
+		// is a type the restore changes that the latest version doesn't
+		// hold (a type changed by a plain edit), so restoring that snapshot
+		// brings it back.
+		typeLost := post.PlatformPostType != pre.PlatformPostType && latest != nil && latest.PlatformPostType != pre.PlatformPostType
+		if latest != nil && (latest.Content != pre.Content || typeLost) {
 			if err := postaudit.InsertVersion(ctx, tx, &models.PostVersion{
 				PostID: post.ID, VersionNumber: nextNum, Content: pre.Content, PlatformPostType: pre.PlatformPostType,
 				Note: "Auto-saved before restore", Creator: postaudit.CreatorUser, CreatedBy: opts.Actor,

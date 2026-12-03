@@ -36,6 +36,9 @@ var (
 	ErrNoBody = errors.New("post has no body to split")
 	// ErrAlreadyThread is returned for a post that is already a thread.
 	ErrAlreadyThread = errors.New("post is already a thread")
+	// ErrNoPostType is returned for a post with no post type yet: restoring
+	// the version before the split could not make it single-message again.
+	ErrNoPostType = errors.New("post has no post type")
 	// ErrThreadsUnsupported is returned when the post's platform has no
 	// thread post type, or the post has no platform.
 	ErrThreadsUnsupported = errors.New("the post's platform does not publish threads")
@@ -143,7 +146,7 @@ func (s *Service) SetQualityAuto(q *qualityauto.Service) {
 
 // Split makes the post identified by postID a thread. The versions, the
 // post, its attachments and the audit entry are written in one
-// transaction. Errors are ErrPostNotFound, ErrNotEditable, ErrNoBody,
+// transaction. Errors are ErrPostNotFound, ErrNotEditable, ErrNoBody, ErrNoPostType,
 // ErrAlreadyThread, ErrThreadsUnsupported, ErrFitsOnePost, *TooLongError,
 // ErrPostChanged, or a repository failure.
 func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Result, error) {
@@ -196,6 +199,8 @@ func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 		return 0, ErrNoBody
 	case post.IsThread():
 		return 0, ErrAlreadyThread
+	case post.PlatformPostType == "":
+		return 0, ErrNoPostType
 	}
 	platform := post.Platform
 	if platform == nil && post.PlatformID != "" {
@@ -218,23 +223,31 @@ func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 	return limit, nil
 }
 
+// splitColumns are the post columns a split writes. The rest of the row
+// (title, sources, schedule, ...) may have been edited since the post was
+// read, so it is left as it is in the table.
+var splitColumns = []string{"content", "platform_post_type", "thread_segments", "updated_at", "updated_by"}
+
 // save writes the split under the post's row lock: the post as it was, as a
 // version with its type unless the latest version already holds both; the
-// thread as the next version; the post; its attachments, all on the first
-// post; and the audit entry. A post edited since it was read is
+// thread as the next version; the split's columns of the post; its
+// attachments, all on the first post; and the audit entry. A post whose
+// status, body, platform or type changed since it was read is
 // ErrPostChanged.
 func (s *Service) save(ctx context.Context, post *models.Post, before models.PostVersion, opts Options, res *Result) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var live struct {
 			Status           models.PostStatus `bun:"status"`
 			Content          string            `bun:"content"`
+			PlatformID       string            `bun:"platform_id"`
 			PlatformPostType string            `bun:"platform_post_type"`
 		}
-		if err := tx.NewRaw(`SELECT status, content, platform_post_type FROM posts WHERE id = ? AND tenant_id = ? FOR UPDATE`,
+		if err := tx.NewRaw(`SELECT status, content, COALESCE(platform_id, '') AS platform_id, COALESCE(platform_post_type, '') AS platform_post_type FROM posts WHERE id = ? AND tenant_id = ? FOR UPDATE`,
 			post.ID, post.TenantID).Scan(ctx, &live); err != nil {
 			return postaudit.NotFound(err, ErrPostNotFound)
 		}
-		if live.Status != post.Status || live.Content != before.Content || live.PlatformPostType != before.PlatformPostType {
+		if live.Status != post.Status || live.Content != before.Content ||
+			live.PlatformID != post.PlatformID || live.PlatformPostType != before.PlatformPostType {
 			return ErrPostChanged
 		}
 		latest, err := postaudit.LatestVersion(ctx, tx, post.ID)
@@ -266,7 +279,7 @@ func (s *Service) save(ctx context.Context, post *models.Post, before models.Pos
 		res.VersionNumber = next
 
 		post.MarkEdited(ctx)
-		if _, err := tx.NewUpdate().Model(post).WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(post).Column(splitColumns...).WherePK().Exec(ctx); err != nil {
 			return err
 		}
 		if err := postaudit.ClearSegmentIndexes(ctx, tx, post.ID); err != nil {

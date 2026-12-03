@@ -171,10 +171,10 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		content = *opts.ContentOverride
 	}
 	adapted := content != src.Content
-	// A thread copied word for word keeps its breaks and its media's
-	// posts. A single post, or an adapted body, copied into a thread is
-	// split here, with its media on the first post; a retarget to a
-	// single-message type demotes the clone.
+	// A thread copied word for word keeps its breaks. A single post, or an
+	// adapted body, copied into a thread is split here, with its media on
+	// the first post; a retarget to a single-message type demotes the
+	// clone.
 	limit := update.ThreadLimitOf(tgt.platform)
 	toThread := tgt.postType == models.PostTypeThread
 	keepThread := toThread && src.IsThread() && !adapted
@@ -190,6 +190,10 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 	}
 	now := time.Now().UTC()
 	clone := buildClone(src, tgt, opts, newID, content, limit, now)
+	// Media stays on its posts only while they are the same posts: the
+	// target's limit can split a thread without dividers differently, and a
+	// post index would then point at other text, or at none.
+	keepMediaPosts := keepThread && slices.Equal(clone.ThreadSegments, src.ThreadSegments)
 
 	var copiedKeys []string
 	committed := false
@@ -201,7 +205,7 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 
 	// Blobs are copied before the transaction so the rows reference keys
 	// that already exist.
-	newAtts, copiedKeys, err := s.copyAttachments(ctx, src.ID, newID, opts, now, keepThread)
+	newAtts, copiedKeys, err := s.copyAttachments(ctx, src.ID, newID, opts, now, keepMediaPosts)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +418,7 @@ func (s *Service) copyAttachments(
 	newPostID string,
 	opts Options,
 	now time.Time,
-	keepThread bool,
+	keepMediaPosts bool,
 ) ([]*models.PostAttachment, []string, error) {
 	if !opts.CopyMedia {
 		return nil, nil, nil
@@ -448,9 +452,9 @@ func (s *Service) copyAttachments(
 			}
 		}
 
-		// Segment membership only survives when the clone stays a thread.
+		// Media keeps its post only when the clone has the same posts.
 		var segIdx *int
-		if keepThread {
+		if keepMediaPosts {
 			segIdx = a.SegmentIndex
 		}
 		newAtts = append(newAtts, &models.PostAttachment{
