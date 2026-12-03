@@ -1,6 +1,7 @@
 package platforms
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -247,6 +248,136 @@ func TestSplitThread_AutoNeverExceedsLimit(t *testing.T) {
 	for _, s := range SplitThread(body, limit) {
 		if n := utf8.RuneCountInString(s.Content); n > limit {
 			t.Errorf("segment exceeds limit %d: %d runes: %q", limit, n, s.Content)
+		}
+	}
+}
+
+// spanSources returns the runes of content each span covers.
+func spanSources(content string, spans []SegmentSpan) []string {
+	runes := []rune(content)
+	out := make([]string, len(spans))
+	for i, s := range spans {
+		out[i] = string(runes[s.Start:s.End])
+	}
+	return out
+}
+
+func spanBreaks(spans []SegmentSpan) []ThreadBreak {
+	out := make([]ThreadBreak, len(spans))
+	for i, s := range spans {
+		out[i] = s.Break
+	}
+	return out
+}
+
+func TestSplitThreadSpans(t *testing.T) {
+	cases := map[string]struct {
+		in      string
+		limit   int
+		sources []string
+		breaks  []ThreadBreak
+	}{
+		"dividers": {
+			in: "Root msg\n\n***\n\nReply one\n---\nReply two", limit: 280,
+			sources: []string{"Root msg", "Reply one", "Reply two"},
+			breaks:  []ThreadBreak{BreakDivider, BreakDivider, BreakEnd},
+		},
+		"leading, doubled and trailing dividers": {
+			in: "***\nA\n***\n***\nB\n***\n", limit: 280,
+			sources: []string{"A", "B"},
+			breaks:  []ThreadBreak{BreakDivider, BreakEnd},
+		},
+		"divider body with an over-limit post stays one post": {
+			in: strings.Repeat("a", 12) + "\n***\nshort", limit: 5,
+			sources: []string{strings.Repeat("a", 12), "short"},
+			breaks:  []ThreadBreak{BreakDivider, BreakEnd},
+		},
+		"auto paragraphs": {
+			in: "aaaa\n\nbbbb\n\ncccc", limit: 10,
+			sources: []string{"aaaa\n\nbbbb", "cccc"},
+			breaks:  []ThreadBreak{BreakAuto, BreakEnd},
+		},
+		"auto sentences": {
+			in: "This is one.  This is two. This is three.", limit: 20,
+			sources: []string{"This is one.", "This is two.", "This is three."},
+			breaks:  []ThreadBreak{BreakAuto, BreakAuto, BreakEnd},
+		},
+		"auto words keep the source whitespace": {
+			in: "aa  bb cc\tdd", limit: 5,
+			sources: []string{"aa  bb", "cc\tdd"},
+			breaks:  []ThreadBreak{BreakAuto, BreakEnd},
+		},
+		"auto hard cut": {
+			in: "  abcdefghij", limit: 4,
+			sources: []string{"abcd", "efgh", "ij"},
+			breaks:  []ThreadBreak{BreakAuto, BreakAuto, BreakEnd},
+		},
+		"single post": {
+			in: "  just a short post\n", limit: 280,
+			sources: []string{"just a short post"},
+			breaks:  []ThreadBreak{BreakEnd},
+		},
+		"offsets count runes, not bytes": {
+			in: "😀 héllo\n***\nçà va 🎉", limit: 280,
+			sources: []string{"😀 héllo", "çà va 🎉"},
+			breaks:  []ThreadBreak{BreakDivider, BreakEnd},
+		},
+		"offsets point into the CRLF body as sent": {
+			in: "A\r\nB\r\n***\r\nC", limit: 280,
+			sources: []string{"A\r\nB", "C"},
+			breaks:  []ThreadBreak{BreakDivider, BreakEnd},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			spans := SplitThreadSpans(tc.in, tc.limit)
+			if got := spanSources(tc.in, spans); !equalStrings(got, tc.sources) {
+				t.Errorf("sources: want %q, got %q", tc.sources, got)
+			}
+			if got := spanBreaks(spans); !slices.Equal(got, tc.breaks) {
+				t.Errorf("breaks: want %v, got %v", tc.breaks, got)
+			}
+			want := segContents(SplitThread(tc.in, tc.limit))
+			if len(want) != len(spans) {
+				t.Fatalf("SplitThreadSpans gave %d posts, SplitThread %d", len(spans), len(want))
+			}
+			for i, s := range spans {
+				if s.Content != want[i] {
+					t.Errorf("post %d: SplitThreadSpans content %q, SplitThread %q", i, s.Content, want[i])
+				}
+				if i > 0 && s.Start < spans[i-1].End {
+					t.Errorf("post %d starts at %d, before post %d ends at %d", i, s.Start, i-1, spans[i-1].End)
+				}
+			}
+		})
+	}
+}
+
+func TestSplitThreadSpans_HardCutThroughMarkupSharesOutTheWord(t *testing.T) {
+	// A flattened word's pieces don't match its raw text, so their spans share
+	// out the raw word instead: contiguous, in order, and covering all of it.
+	in := "lead **" + strings.Repeat("a", 10) + "**"
+	spans := SplitThreadSpans(in, 5)
+	if len(spans) != 3 {
+		t.Fatalf("want 3 posts, got %+v", spans)
+	}
+	word := spans[1:]
+	if word[0].Start != len("lead ") || word[0].End != word[1].Start || word[1].End != utf8.RuneCountInString(in) {
+		t.Errorf("spans don't share out the word: %+v", word)
+	}
+}
+
+func TestHasThreadBreaks(t *testing.T) {
+	for in, want := range map[string]bool{
+		"A\n***\nB":        true,
+		"A\r\n---\r\nB":    true,
+		"A\n_ _ _":         true,
+		"**bold** line":    false,
+		"A\n-*-\nB":        false,
+		"one line, no ---": false,
+	} {
+		if got := HasThreadBreaks(in); got != want {
+			t.Errorf("HasThreadBreaks(%q) = %v, want %v", in, got, want)
 		}
 	}
 }
