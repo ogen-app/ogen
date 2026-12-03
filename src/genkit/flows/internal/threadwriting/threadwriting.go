@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 )
 
@@ -50,6 +51,9 @@ type Report struct {
 	Limit int
 	// MaxPosts is the most posts the platform takes in one thread.
 	MaxPosts int
+	// Publishable is set when the posts the server saves, split by length
+	// where the body has no dividers, pass the thread checks.
+	Publishable bool
 }
 
 // Check splits body the way the server does and reports what would make it
@@ -70,7 +74,32 @@ func Check(body string, limit int) Report {
 			}
 		}
 	}
+	r.Publishable = publishable(platforms.SplitThread(body, limit), limit, r.MaxPosts)
 	return r
+}
+
+// Better reports whether a body with report r should replace one with
+// report than: a publishable body beats one that isn't, and between two
+// alike the one with fewer problems wins.
+func (r Report) Better(than Report) bool {
+	if r.Publishable != than.Publishable {
+		return r.Publishable
+	}
+	return len(r.Problems()) < len(than.Problems())
+}
+
+// publishable reports whether the saved posts pass the thread checks: two
+// up to maxPosts of them, each within limit.
+func publishable(segs models.ThreadSegments, limit, maxPosts int) bool {
+	if len(segs) < 2 || maxPosts > 0 && len(segs) > maxPosts {
+		return false
+	}
+	for _, s := range segs {
+		if limit > 0 && platforms.VisibleLen(s.Content) > limit {
+			return false
+		}
+	}
+	return true
 }
 
 // OK reports whether the body reads as a thread that needs no length split.

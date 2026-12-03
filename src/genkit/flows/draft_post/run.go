@@ -413,8 +413,9 @@ func (s *draftSink) add(ctx context.Context, d modelDraft) {
 }
 
 // repairHeld rewrites each held thread draft once and saves the better of
-// the two: the rewrite when it has fewer problems, else the draft. One that
-// still fails the check is saved with a warning, never dropped.
+// the two (Report.Better): a rewrite that can't publish never replaces a
+// draft that can. One that still fails the check is saved with a warning,
+// never dropped.
 func (s *draftSink) repairHeld(ctx context.Context) {
 	held := s.held
 	s.held = nil
@@ -424,7 +425,7 @@ func (s *draftSink) repairHeld(ctx context.Context) {
 		if err != nil {
 			slog.WarnContext(ctx, "thread repair failed", logging.AttrComponent, logComponent, "title", d.Title, logging.AttrError, err)
 		} else if fixed = strings.TrimSpace(fixed); fixed != "" {
-			if fr := threadwriting.Check(fixed, s.platform.ThreadLimit); len(fr.Problems()) < len(r.Problems()) {
+			if fr := threadwriting.Check(fixed, s.platform.ThreadLimit); fr.Better(r) {
 				d.Content, r = fixed, fr
 			}
 		}
