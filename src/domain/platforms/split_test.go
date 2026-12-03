@@ -367,6 +367,17 @@ func TestSplitThreadSpans_HardCutThroughMarkupSharesOutTheWord(t *testing.T) {
 	}
 }
 
+func TestSplitThread_DividerInFencedCodeIsContent(t *testing.T) {
+	// A YAML "---" inside a fence publishes as written, so only the divider
+	// outside the fence breaks the thread.
+	in := "Config:\n```yaml\n---\nkey: v\n```\n***\nReply"
+	got := segContents(SplitThread(in, 280))
+	want := []string{"Config:\n```yaml\n---\nkey: v\n```", "Reply"}
+	if !equalStrings(got, want) {
+		t.Errorf("want %q, got %q", want, got)
+	}
+}
+
 func TestHasThreadBreaks(t *testing.T) {
 	for in, want := range map[string]bool{
 		"A\n***\nB":        true,
@@ -375,6 +386,12 @@ func TestHasThreadBreaks(t *testing.T) {
 		"**bold** line":    false,
 		"A\n-*-\nB":        false,
 		"one line, no ---": false,
+
+		"```yaml\n---\nkey: v\n```":          false,
+		"```yaml\r\n---\r\n```\r\nafter":     false,
+		"~~~\n***\n~~~\nA\n***\nB":           true,
+		"````\n```\n---\n````":               false,
+		"```\nunclosed fence\n---\nstill in": false,
 	} {
 		if got := HasThreadBreaks(in); got != want {
 			t.Errorf("HasThreadBreaks(%q) = %v, want %v", in, got, want)

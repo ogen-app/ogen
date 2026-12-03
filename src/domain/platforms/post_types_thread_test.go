@@ -265,6 +265,11 @@ func TestValidatePostType_DividersInSinglePost(t *testing.T) {
 		t.Errorf("text post without a divider: want no %s, got %+v", RuleThreadBreaksInSinglePost, errs)
 	}
 
+	fenced := &models.Post{PlatformPostType: "text-post", Content: "Our config:\n```yaml\n---\nkey: v\n```"}
+	if errs := ValidatePostType(fenced, x, nil); hasRule(errs, RuleThreadBreaksInSinglePost) {
+		t.Errorf("text post with a YAML --- in a code fence: want no %s, got %+v", RuleThreadBreaksInSinglePost, errs)
+	}
+
 	x.PostTypes["live-video"] = "Live video"
 	whitelisted := &models.Post{PlatformPostType: "live-video", Content: body}
 	if errs := ValidatePostType(whitelisted, x, nil); !hasRule(errs, RuleThreadBreaksInSinglePost) {

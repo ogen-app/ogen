@@ -490,7 +490,7 @@ type ResolvedPostTypeRule struct {
 	// MaxSegments caps how many messages a segmented type may carry
 	// (GlobalLimits().MaxThreadSegments, set in Harbor). nil when the type is
 	// not segmented.
-	MaxSegments *int `json:"max_segments"`
+	MaxSegments *int `json:"max_segments" extensions:"x-nullable"`
 }
 
 // PostTypeRuleView is one entry in the platform-scoped rules response.
