@@ -146,7 +146,7 @@ func TestPostStats(t *testing.T) {
 				{Platform: "linkedin", PlatformPostURL: "https://li.example/1", AccountUsername: "acme"},
 			},
 		},
-	}}
+	}, life: settled("s", 8)}
 	posts := readPosts{posts: []models.Post{
 		{ID: "live", PublisherPostID: "z1", Title: "Draft title", MediaURLs: models.StringSlice{"a", "b"}},
 		{ID: "fresh", PublisherPostID: "z2", Title: "Fresh", Status: models.PostStatusPublished, Platform: &models.Platform{Name: "Instagram"},
@@ -186,6 +186,10 @@ func TestPostStats(t *testing.T) {
 	resp, _, err = s.PostStats(ctx, "fresh")
 	if err != nil || resp.Post.Platform != "Instagram" || resp.Post.OpenURL != "https://ig.example/2" || resp.Overview.State != "awaiting_platform" {
 		t.Fatalf("fresh = %+v, %v", resp, err)
+	}
+	// The workspace's lifespan is known before the post's first figure.
+	if l := resp.Lifespan; l.TypicalHalfLifeHours == nil || l.SettledPosts == nil || *l.SettledPosts != 8 || l.HalfLifeHours != nil {
+		t.Fatalf("fresh lifespan = %+v; want the workspace's, no half-life of its own", l)
 	}
 
 	if resp, reason, err := (&Service{}).PostStats(ctx, "live"); resp != nil || reason != ReasonNotConfigured || err != nil {
