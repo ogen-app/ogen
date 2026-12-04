@@ -343,12 +343,21 @@ Accept: application/json
 # lifespan (t50 half-life + t95 "still counting"). No window params: the series
 # spans [published_at, now]. Distinct from GET /api/posts/:id/analytics (CON-93).
 #
+# The usual range is also returned as numbers (CON-563): cards[].typical is the
+# p25/p50/p75 at the post's age, typical_series is the same range at the end of
+# each age-day up to the post's age (last point = cards[].typical; flow metrics
+# anchored at 0, engagement_rate not), and lifespan carries this post's reach
+# half-life so far next to the workspace's half-life and settling time.
+#
 # States:
 #   - ready              → data.overview.state = "ready", six cards + series
 #   - platform silent    → data.overview.state = "awaiting_platform" (header only,
-#                          empty cards/series) — the post is out but the refresh
-#                          hasn't recorded a row yet ("nothing back yet")
-#   - thin baseline      → per-card baseline:"insufficient_history" (value only)
+#                          empty cards/series/typical_series) — the post is out
+#                          but the refresh hasn't recorded a row yet ("nothing
+#                          back yet"); lifespan carries the workspace fields only
+#   - thin baseline      → per-card baseline:"insufficient_history" (value only,
+#                          no typical; the metric is absent from typical_series)
+#   - thin lifespan      → lifespan.typical_* and settled_posts are null
 #   - analytics disabled → 200 { available:false, reason:"not_configured" }
 #
 # Set {{postId}} to a Zernio-published post id.
@@ -362,9 +371,12 @@ Accept: application/json
 #                published_at, age_hours, campaign{ id, name }, open_url },
 #     overview:{ state:"ready", window_label:"first 4 hours",
 #                cards:[ { metric, value, against_typical, delta_pct, band,
-#                          baseline } ],
+#                          baseline, typical{ p25, p50, p75 } } ],
 #                narrative:[ { id, severity, text } ] },
-#     series:  { reach:[ { age_hours, value } ], impressions:[...], ... } } }
+#     series:  { reach:[ { age_hours, value } ], impressions:[...], ... },
+#     typical_series: { reach:[ { age_hours, p25, p50, p75 } ], ... },
+#     lifespan: { half_life_hours, typical_half_life_hours,
+#                 typical_settled_hours, settled_posts } } }
 GET {{baseUrl}}/api/analytics/posts/{{postId}}
 Accept: application/json
 

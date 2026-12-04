@@ -1,8 +1,9 @@
 // Package poststat assembles the CON-250 per-post statistics drill-down: the
 // post header, six metric cards scored against the account's typical post at the
 // same age (a per-metric p25/p50/p75 "usual range" band plus an against-typical
-// multiplier), the per-metric running-total series since publishing, and a
-// deterministic narrative wired to the CON-239 lifespan. Build is a pure function
+// multiplier), the per-metric running-total series since publishing with the
+// usual range at each age behind it, the post's and the workspace's half-life,
+// and a deterministic narrative wired to the CON-239 lifespan. Build is a pure function
 // over already-fetched data (the post's current metrics + its snapshot
 // trajectory + the per-platform baseline samples + the shared lifespan) so it is
 // fully unit-testable without a database.
@@ -33,6 +34,9 @@ const (
 	stateAwaitingPlatform = "awaiting_platform"
 	baselineInsufficient  = "insufficient_history"
 	maxSeriesPoints       = 60
+	// maxTypicalDays caps the usual-range series at the snapshot retention: the
+	// baseline has no sample older than this.
+	maxTypicalDays = 90
 )
 
 // Account is the display block for the post's owning social account.
@@ -64,15 +68,42 @@ type PostHeader struct {
 }
 
 // Card is one metric tile: the current value, the against-typical multiplier +
-// its percentage form, and the usual-range band. AgainstTypical/DeltaPct are nil
-// (and Baseline = "insufficient_history") when the platform baseline is too thin.
+// its percentage form, the usual-range band and the usual range itself.
+// AgainstTypical/DeltaPct/Typical are nil (and Baseline = "insufficient_history")
+// when the platform baseline is too thin.
 type Card struct {
-	Metric         string   `json:"metric"`
-	Value          float64  `json:"value"`
-	AgainstTypical *float64 `json:"against_typical"`
-	DeltaPct       *float64 `json:"delta_pct"`
-	Band           string   `json:"band,omitempty"`
-	Baseline       string   `json:"baseline,omitempty"`
+	Metric         string     `json:"metric"`
+	Value          float64    `json:"value"`
+	AgainstTypical *float64   `json:"against_typical"`
+	DeltaPct       *float64   `json:"delta_pct"`
+	Band           string     `json:"band,omitempty"`
+	Baseline       string     `json:"baseline,omitempty"`
+	Typical        *Quartiles `json:"typical,omitempty"`
+}
+
+// Quartiles is the usual range (p25/p50/p75) of the platform's posts at one age,
+// in the card's unit (engagement rate as a fraction).
+type Quartiles struct {
+	P25 float64 `json:"p25"`
+	P50 float64 `json:"p50"`
+	P75 float64 `json:"p75"`
+}
+
+// TypicalPoint is the usual range at one age on a metric's typical series.
+type TypicalPoint struct {
+	AgeHours int     `json:"age_hours"`
+	P25      float64 `json:"p25"`
+	P50      float64 `json:"p50"`
+	P75      float64 `json:"p75"`
+}
+
+// LifespanOut is the pace read-out: this post's reach half-life so far and the
+// workspace's half-life / settling time. Each field is nil when unknown.
+type LifespanOut struct {
+	HalfLifeHours        *int `json:"half_life_hours"`
+	TypicalHalfLifeHours *int `json:"typical_half_life_hours"`
+	TypicalSettledHours  *int `json:"typical_settled_hours"`
+	SettledPosts         *int `json:"settled_posts"`
 }
 
 // SeriesPoint is one point on a metric's running-total-since-publish line.
@@ -96,6 +127,10 @@ type Response struct {
 	Post          PostHeader               `json:"post"`
 	Overview      Overview                 `json:"overview"`
 	Series        map[string][]SeriesPoint `json:"series"`
+	// TypicalSeries is the usual range at each age per metric, drawn behind the
+	// post's line. Day resolution: the baseline samples are per age-day.
+	TypicalSeries map[string][]TypicalPoint `json:"typical_series"`
+	Lifespan      LifespanOut               `json:"lifespan"`
 }
 
 // Metrics is a post's metric values at a point in time.
@@ -143,9 +178,11 @@ func Build(in Inputs) Response {
 	header.AgeHours = ageHours
 
 	resp := Response{
-		UpdatedAt: in.UpdatedAt,
-		Post:      header,
-		Series:    map[string][]SeriesPoint{},
+		UpdatedAt:     in.UpdatedAt,
+		Post:          header,
+		Series:        map[string][]SeriesPoint{},
+		TypicalSeries: map[string][]TypicalPoint{},
+		Lifespan:      workspaceLifespan(in.Lifespan),
 	}
 
 	label := windowLabel(in.Age)
@@ -176,12 +213,11 @@ func Build(in Inputs) Response {
 	for _, m := range metricOrder {
 		val := metricValue(*in.Current, m)
 		card := Card{Metric: m, Value: displayValue(m, val)}
-		if mult, band, ok := curve.evaluate(in.Platform, ageDay, m, val); ok {
-			mm := round2(mult)
-			dp := round1((mult - 1) * 100)
-			card.AgainstTypical = &mm
-			card.DeltaPct = &dp
+		if mult, band, q, ok := curve.evaluate(in.Platform, ageDay, m, val); ok {
+			card.AgainstTypical = new(round2(mult))
+			card.DeltaPct = new(round1((mult - 1) * 100))
 			card.Band = band
+			card.Typical = new(displayQuartiles(m, q))
 			if m == MetricReach {
 				reachBand, reachBandKnown = band, true
 			}
@@ -198,7 +234,87 @@ func Build(in Inputs) Response {
 		Narrative:   buildNarrative(reachBand, reachBandKnown, label, in.Lifespan),
 	}
 	resp.Series = buildSeries(in.Snapshots)
+	resp.TypicalSeries = buildTypicalSeries(curve, in.Platform, ageHours)
+	resp.Lifespan.HalfLifeHours = postHalfLife(in.Snapshots, *in.Current)
 	return resp
+}
+
+// buildTypicalSeries builds the usual range per metric from publish to the
+// post's current age. A day's samples are the max seen within that age-day, so
+// day d describes the end of the day (age (d+1)×24); the last point sits at the
+// post's age and uses the same day as the cards, so it equals cards[].typical.
+// Days without a usual range are skipped, not filled in; a metric with none is
+// omitted. Flow metrics are anchored at (0, 0); engagement rate, a ratio, is not.
+func buildTypicalSeries(curve bandCurve, platform string, ageHours int) map[string][]TypicalPoint {
+	out := map[string][]TypicalPoint{}
+	ageDay := ageHours / 24
+	for _, m := range metricOrder {
+		var pts []TypicalPoint
+		for d := range min(ageDay, maxTypicalDays) {
+			end := (d + 1) * 24
+			if end >= ageHours {
+				break
+			}
+			if q, ok := curve.typicalAt(platform, d, m); ok {
+				pts = append(pts, typicalPoint(m, end, q))
+			}
+		}
+		if ageHours > 0 {
+			if q, ok := curve.typicalAt(platform, ageDay, m); ok {
+				pts = append(pts, typicalPoint(m, ageHours, q))
+			}
+		}
+		if len(pts) == 0 {
+			continue
+		}
+		if m != MetricEngagementRate {
+			pts = append([]TypicalPoint{{}}, pts...)
+		}
+		out[m] = pts
+	}
+	return out
+}
+
+func typicalPoint(metric string, ageHours int, q Quartiles) TypicalPoint {
+	q = displayQuartiles(metric, q)
+	return TypicalPoint{AgeHours: ageHours, P25: q.P25, P50: q.P50, P75: q.P75}
+}
+
+func displayQuartiles(metric string, q Quartiles) Quartiles {
+	return Quartiles{
+		P25: displayValue(metric, q.P25),
+		P50: displayValue(metric, q.P50),
+		P75: displayValue(metric, q.P75),
+	}
+}
+
+// workspaceLifespan copies the workspace's half-life and settling time; all nil
+// when the workspace has no lifespan yet. The post's own half-life is set by
+// Build once the post has metrics.
+func workspaceLifespan(life *Lifespan) LifespanOut {
+	if life == nil {
+		return LifespanOut{}
+	}
+	return LifespanOut{
+		TypicalHalfLifeHours: new(life.T50Hours),
+		TypicalSettledHours:  new(life.T95Hours),
+		SettledPosts:         new(life.SettledPosts),
+	}
+}
+
+// postHalfLife is the age of the first snapshot that holds at least half of the
+// post's current reach, so a later downward revision doesn't move it. nil with
+// no reach or fewer than two snapshots: one point has no shape to read.
+func postHalfLife(snaps []Snapshot, current Metrics) *int {
+	if current.Reach <= 0 || len(snaps) < 2 {
+		return nil
+	}
+	for _, s := range snaps {
+		if s.Reach*2 >= current.Reach {
+			return new(max(s.AgeHours, 0))
+		}
+	}
+	return nil
 }
 
 // buildSeries builds a running-total-since-publish line per metric, anchored at

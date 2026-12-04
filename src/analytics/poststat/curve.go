@@ -77,35 +77,54 @@ func buildBandCurve(samples []AgeSample) bandCurve {
 	return c
 }
 
-// evaluate returns candidate ÷ p50-at-age and the band label (above/typical/below
-// from p25/p75-at-age) for one metric on one platform. ok=false when the platform
-// baseline is too thin, no post spans the age, or the median is zero — the card
-// then degrades to insufficient_history.
-func (c bandCurve) evaluate(platform string, ageTarget int, metric string, candidate float64) (mult float64, band string, ok bool) {
+// quartiles returns the p25/p50/p75 a platform's posts had for one metric at
+// ageTarget. ok=false when the platform baseline is too thin or no post spans the
+// age (after the clamp to the plateau).
+func (c bandCurve) quartiles(platform string, ageTarget int, metric string) (q Quartiles, ok bool) {
 	posts := c.byPlatform[platform]
 	if len(posts) < baselineMinPosts {
-		return 0, "", false
+		return Quartiles{}, false
 	}
 	vals, ok := c.valuesAtAge(posts, ageTarget, metric)
 	if !ok || len(vals) < baselineMinPosts {
-		return 0, "", false
+		return Quartiles{}, false
 	}
 	slices.Sort(vals) // vals is this call's own slice; sort once for all three
-	p25 := percentileSorted(vals, 0.25)
-	p50 := percentileSorted(vals, 0.50)
-	p75 := percentileSorted(vals, 0.75)
-	if p50 <= 0 {
-		return 0, "", false
+	return Quartiles{
+		P25: percentileSorted(vals, 0.25),
+		P50: percentileSorted(vals, 0.50),
+		P75: percentileSorted(vals, 0.75),
+	}, true
+}
+
+// typicalAt is the usual range a card is scored against: the quartiles, or
+// ok=false when they are missing or the median is zero (no multiplier to read).
+func (c bandCurve) typicalAt(platform string, ageTarget int, metric string) (Quartiles, bool) {
+	q, ok := c.quartiles(platform, ageTarget, metric)
+	if !ok || q.P50 <= 0 {
+		return Quartiles{}, false
+	}
+	return q, true
+}
+
+// evaluate returns candidate ÷ p50-at-age, the band label (above/typical/below
+// from p25/p75-at-age) and the quartiles for one metric on one platform. ok=false
+// when typicalAt has no usual range; the card then degrades to
+// insufficient_history.
+func (c bandCurve) evaluate(platform string, ageTarget int, metric string, candidate float64) (mult float64, band string, q Quartiles, ok bool) {
+	q, ok = c.typicalAt(platform, ageTarget, metric)
+	if !ok {
+		return 0, "", Quartiles{}, false
 	}
 	switch {
-	case candidate > p75:
+	case candidate > q.P75:
 		band = "above"
-	case candidate < p25:
+	case candidate < q.P25:
 		band = "below"
 	default:
 		band = "typical"
 	}
-	return candidate / p50, band, true
+	return candidate / q.P50, band, q, true
 }
 
 // valuesAtAge collects each platform post's carried-forward metric value at
