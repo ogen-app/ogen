@@ -1,10 +1,13 @@
 package queues
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"time"
 
@@ -20,7 +23,9 @@ import (
 // RefreshZernioAnalyticsQueue is the recurring analytics-refresh queue.
 // Each tick batch-pages Zernio's analytics list
 // (source=late), matches returned items back to local posts by
-// publisher_post_id, and upserts a snapshot per matched post. It mirrors
+// publisher_post_id, and upserts a snapshot per matched post. Posts still due
+// after that pass, chiefly ones published outside Ogen and confirmed with
+// verify-external, are then looked up one by one by their own id. It mirrors
 // ReconcileScheduledPostsQueue: a marker payload, self-rescheduling at a
 // fixed cadence, seeded once at boot.
 const RefreshZernioAnalyticsQueue = "refresh_zernio_analytics"
@@ -33,6 +38,9 @@ const (
 	// back-catalog can't make one tick unbounded; the uncovered tail is
 	// picked up on subsequent ticks.
 	maxAnalyticsPages = 20
+	// maxAnalyticsLookups caps the single-post lookups per tick, oldest check
+	// first; the rest wait for the next tick.
+	maxAnalyticsLookups = 25
 
 	// Decay-schedule defaults. A post is "due" this tick when it has
 	// gone longer than its age bucket's interval since the last check.
@@ -146,13 +154,16 @@ func (p *RefreshZernioAnalyticsProcessor) step(ctx context.Context, _ StepInput)
 	return done("fanned_out", children...)
 }
 
-// analyticsTenantState pages through one tenant's analytics.
+// analyticsTenantState pages through one tenant's analytics, then looks up the
+// posts the pages missed. Lookups holds the post ids still to look up, the
+// head being the one in flight.
 type analyticsTenantState struct {
 	ProfileID string    `json:"profile_id"`
 	From      string    `json:"from"`
 	Page      int       `json:"page"`
 	Now       time.Time `json:"now"`
 	Upserts   int       `json:"upserts,omitzero"`
+	Lookups   []string  `json:"lookups,omitempty"`
 }
 
 // tenantStep fetches and upserts one tenant's analytics, a page per step,
@@ -188,7 +199,9 @@ func (p *RefreshZernioAnalyticsProcessor) tenantStep(ctx context.Context, in Ste
 		return p.tenantDone(ctx, &st, fmt.Errorf("load current analytics: %w", err))
 	}
 	if in.Result == nil {
-		st.Now = time.Now().UTC()
+		// At the stored precision, so a post checked in this sweep reads back
+		// as checked at exactly st.Now (see startLookups).
+		st.Now = time.Now().UTC().Truncate(time.Microsecond)
 		if p.Deps.ProfileID != nil {
 			if st.ProfileID, err = p.Deps.ProfileID(ctx); err != nil {
 				return p.tenantDone(ctx, &st, fmt.Errorf("resolve profile id: %w", err))
@@ -205,6 +218,10 @@ func (p *RefreshZernioAnalyticsProcessor) tenantStep(ctx context.Context, in Ste
 		return p.nextAnalyticsPage(ctx, &st)
 	}
 
+	sweep := newAnalyticsSweep(posts, current, p.platformNames(tenantctx.WithSystem(ctx)), st.Now)
+	if len(st.Lookups) > 0 {
+		return p.lookupResult(ctx, &st, sweep, in.Result)
+	}
 	var items []zernio.AnalyticsItem
 	var pagination zernio.AnalyticsPagination
 	err = zernio.Decode(zernioResult(in.Result), func(c *zernio.Client) error {
@@ -215,17 +232,132 @@ func (p *RefreshZernioAnalyticsProcessor) tenantStep(ctx context.Context, in Ste
 	if err != nil {
 		return p.tenantDone(ctx, &st, err)
 	}
-	sweep := newAnalyticsSweep(posts, current, p.platformNames(tenantctx.WithSystem(ctx)), st.Now)
 	for i := range items {
 		if p.applyItem(ctx, sweep, &items[i]) {
 			st.Upserts++
 		}
 	}
 	if st.Page >= maxAnalyticsPages || shouldStopPaging(st.Page, len(items), p.pageLimit(), pagination) {
-		return p.tenantDone(ctx, &st, nil)
+		return p.startLookups(ctx, &st, sweep)
 	}
 	st.Page++
 	return p.nextAnalyticsPage(ctx, &st)
+}
+
+// startLookups queues the posts the pages left due, least recently checked
+// first, and asks for the first. The pages only hold posts Zernio published,
+// so these are mostly posts published outside Ogen and confirmed with
+// verify-external, plus any the page cap cut off. A post the pages matched
+// was stamped with st.Now and isn't queued again. Only posts with figures
+// already are looked up: verify-external records the first reading, and a post
+// that failed on every platform never gets one, so it isn't asked about every
+// tick.
+func (p *RefreshZernioAnalyticsProcessor) startLookups(ctx context.Context, st *analyticsTenantState, s *analyticsSweep) (StepOutput, error) {
+	var due []string
+	for id, post := range s.postByID {
+		prev := s.current[id]
+		if prev == nil || !prev.LastCheckedAt.Before(st.Now) {
+			continue
+		}
+		if p.due(post, prev, st.Now) {
+			due = append(due, id)
+		}
+	}
+	slices.SortFunc(due, func(a, b string) int {
+		return cmp.Or(s.current[a].LastCheckedAt.Compare(s.current[b].LastCheckedAt), cmp.Compare(a, b))
+	})
+	if len(due) > maxAnalyticsLookups {
+		due = due[:maxAnalyticsLookups]
+	}
+	st.Lookups = due
+	return p.nextLookup(ctx, st, s)
+}
+
+// nextLookup asks for the analytics of the head of st.Lookups by the post's
+// publisher_post_id, which Zernio resolves whether it is a Zernio post id or
+// the platform's own. Posts deleted since they were queued are dropped.
+func (p *RefreshZernioAnalyticsProcessor) nextLookup(ctx context.Context, st *analyticsTenantState, s *analyticsSweep) (StepOutput, error) {
+	for len(st.Lookups) > 0 {
+		post, ok := s.postByID[st.Lookups[0]]
+		if !ok {
+			st.Lookups = st.Lookups[1:]
+			continue
+		}
+		profileID, postID := st.ProfileID, post.PublisherPostID
+		call, err := zernio.Plan(func(c *zernio.Client) error { _, err := c.GetPostAnalytics(ctx, profileID, postID); return err })
+		if err != nil {
+			return StepOutput{}, err
+		}
+		return nextZernio(st, call)
+	}
+	return p.tenantDone(ctx, st, nil)
+}
+
+// lookupResult applies the answer for the head of st.Lookups and moves on. A
+// post Zernio is still syncing is retried next tick; one Zernio has no figures
+// for (unknown, or failed on every platform) is marked checked so it waits for
+// its decay interval. Rate limits, auth and server errors end the tenant's
+// sweep like a failed page.
+func (p *RefreshZernioAnalyticsProcessor) lookupResult(ctx context.Context, st *analyticsTenantState, s *analyticsSweep, res *StepResult) (StepOutput, error) {
+	postID := st.Lookups[0]
+	st.Lookups = st.Lookups[1:]
+	post, ok := s.postByID[postID]
+	if !ok {
+		return p.nextLookup(ctx, st, s)
+	}
+	var item *zernio.AnalyticsItem
+	err := zernio.Decode(zernioResult(res), func(c *zernio.Client) error {
+		var err error
+		item, err = c.GetPostAnalytics(ctx, st.ProfileID, post.PublisherPostID)
+		return err
+	})
+	switch {
+	case err == nil:
+		if p.applyMatched(ctx, s, post, post.PublisherPostID, item) {
+			st.Upserts++
+		}
+	case errors.Is(err, zernio.ErrAnalyticsPending):
+		jobs.ZernioAnalyticsPostsPending.Add(1)
+	case lookupHasNoFigures(err):
+		jobs.ZernioAnalyticsPostsNoFigures.Add(1)
+		slog.InfoContext(ctx, "analytics refresh: no figures for post", logging.AttrComponent, "jobs.refresh_analytics",
+			"post_id", postID, logging.AttrError, err)
+		p.touchChecked(ctx, s, postID)
+	default:
+		return p.tenantDone(ctx, st, err)
+	}
+	return p.nextLookup(ctx, st, s)
+}
+
+// lookupHasNoFigures reports a single-post lookup that failed for that post
+// alone (404 unknown, 424 every platform failed, other client errors), as
+// opposed to a failure that would hit every lookup (rate limit, auth, paywall,
+// server or network errors).
+func lookupHasNoFigures(err error) bool {
+	apiErr, ok := errors.AsType[*zernio.APIError](err)
+	if !ok || apiErr.Status < 400 || apiErr.Status >= 500 {
+		return false
+	}
+	switch apiErr.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+		return false
+	}
+	return true
+}
+
+// touchChecked moves a post's last check to this sweep without new figures.
+func (p *RefreshZernioAnalyticsProcessor) touchChecked(ctx context.Context, s *analyticsSweep, postID string) {
+	prev := s.current[postID]
+	if prev == nil {
+		return
+	}
+	if err := p.Deps.AnalyticsRepo.TouchChecked(ctx, postID, s.now); err != nil {
+		slog.ErrorContext(ctx, "analytics touch failed", logging.AttrComponent, "jobs.refresh_analytics", "post_id", postID, logging.AttrError, err)
+		return
+	}
+	touched := *prev
+	touched.LastCheckedAt = s.now
+	s.current[postID] = &touched
 }
 
 // tenantPosts is the tenant's Zernio-published posts. The query runs under
@@ -343,7 +475,12 @@ func (p *RefreshZernioAnalyticsProcessor) applyItem(ctx context.Context, s *anal
 	if postID == "" {
 		return false
 	}
-	post := s.postByID[postID]
+	return p.applyMatched(ctx, s, s.postByID[postID], publisherPostID, item)
+}
+
+// applyMatched is applyItem for an item already resolved to post.
+func (p *RefreshZernioAnalyticsProcessor) applyMatched(ctx context.Context, s *analyticsSweep, post models.Post, publisherPostID string, item *zernio.AnalyticsItem) bool {
+	postID := post.ID
 	prev := s.current[postID]
 	if !p.due(post, prev, s.now) {
 		jobs.ZernioAnalyticsPostsDueSkipped.Add(1)

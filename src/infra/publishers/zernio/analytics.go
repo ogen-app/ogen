@@ -25,10 +25,10 @@ import (
 // See IsAddonRequired for the shared status check.
 var ErrAnalyticsUnavailable = errors.New("zernio: analytics unavailable (add-on required)")
 
-// Analytics source filters. Ogen only ever requests `late` —
-// posts Zernio itself published, which is the entire CON-93 scope. The
-// `external`/`all` values are listed for completeness; analytics for
-// externally-synced/legacy posts is a separate, future issue.
+// Analytics source filters. The refresh queue pages with `late`, the posts
+// Zernio itself published. `external` holds every post synced from the
+// connected accounts, most of them never made in Ogen, so a post published
+// outside Ogen is looked up by its own id (GetPostAnalytics) instead.
 const (
 	AnalyticsSourceLate     = "late"
 	AnalyticsSourceExternal = "external"
@@ -256,6 +256,40 @@ func (c *Client) ListAnalytics(ctx context.Context, q AnalyticsQuery) ([]Analyti
 		return nil, AnalyticsPagination{}, err
 	}
 	return decodeAnalyticsList(raw)
+}
+
+// ErrAnalyticsPending is a single-post lookup Zernio answered with 202: the
+// post's analytics are still syncing, so its figures aren't there yet.
+var ErrAnalyticsPending = errors.New("zernio: post analytics still syncing")
+
+// GetPostAnalytics fetches one post's analytics from GET /analytics?postId=.
+// postID may be a Zernio post id, an external post id or the platform's own
+// post id; Zernio resolves each. A 202 is ErrAnalyticsPending, the paywall is
+// ErrAnalyticsUnavailable, and any other non-2xx (404 unknown post, 424 every
+// platform failed) is the usual *APIError.
+func (c *Client) GetPostAnalytics(ctx context.Context, profileID, postID string) (*AnalyticsItem, error) {
+	if c == nil {
+		return nil, errors.New("zernio: client is disabled")
+	}
+	q := AnalyticsQuery{ProfileID: profileID, PostID: postID}
+	var raw json.RawMessage
+	status, err := c.doStatus(ctx, http.MethodGet, "/analytics", q.values(), nil, nil, &raw)
+	switch {
+	case IsAddonRequired(err):
+		return nil, ErrAnalyticsUnavailable
+	case err != nil:
+		return nil, err
+	case status == http.StatusAccepted:
+		return nil, ErrAnalyticsPending
+	}
+	items, _, err := decodeAnalyticsList(raw)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, fmt.Errorf("zernio: no analytics for post %q", postID)
+	}
+	return &items[0], nil
 }
 
 // decodeAnalyticsList tolerates every top-level shape GET /analytics has been
