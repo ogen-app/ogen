@@ -81,6 +81,10 @@ var (
 	ZernioAnalyticsPostsUpserted   = expvar.NewInt("ogen_jobs_zernio_analytics_posts_upserted")
 	ZernioAnalyticsPostsUnchanged  = expvar.NewInt("ogen_jobs_zernio_analytics_posts_unchanged")
 	ZernioAnalyticsPostsDueSkipped = expvar.NewInt("ogen_jobs_zernio_analytics_posts_due_skipped")
+	// Single-post lookups (posts the paged pass missed) that Zernio answered
+	// with "still syncing" or with no figures for that post.
+	ZernioAnalyticsPostsPending   = expvar.NewInt("ogen_jobs_zernio_analytics_posts_pending")
+	ZernioAnalyticsPostsNoFigures = expvar.NewInt("ogen_jobs_zernio_analytics_posts_no_figures")
 
 	// Follower refresh lifecycle.
 	ZernioFollowerRefreshSucceeded = expvar.NewInt("ogen_jobs_zernio_follower_refresh_succeeded")

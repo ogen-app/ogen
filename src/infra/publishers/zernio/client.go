@@ -197,6 +197,14 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 // which authenticates the list/finalize calls with a short-lived
 // X-Connect-Token header in addition to the bearer key.
 func (c *Client) doHeaders(ctx context.Context, method, path string, query url.Values, headers map[string]string, body, out any) error {
+	_, err := c.doStatus(ctx, method, path, query, headers, body, out)
+	return err
+}
+
+// doStatus is doHeaders that also returns the response status, for the
+// endpoints whose 2xx codes differ in meaning (202 = still syncing). The
+// status is 0 when no response arrived.
+func (c *Client) doStatus(ctx context.Context, method, path string, query url.Values, headers map[string]string, body, out any) (int, error) {
 	u := c.baseURL + path
 	if len(query) > 0 {
 		u += "?" + query.Encode()
@@ -206,22 +214,22 @@ func (c *Client) doHeaders(ctx context.Context, method, path string, query url.V
 	if body != nil {
 		buf, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("zernio: marshal request: %w", err)
+			return 0, fmt.Errorf("zernio: marshal request: %w", err)
 		}
 		bodyReader = bytes.NewReader(buf)
 	}
 
 	apiKey, err := c.keyResolver(ctx)
 	if err != nil {
-		return fmt.Errorf("zernio: resolve api key: %w", err)
+		return 0, fmt.Errorf("zernio: resolve api key: %w", err)
 	}
 	if apiKey == "" {
-		return errors.New("zernio: api key not configured")
+		return 0, errors.New("zernio: api key not configured")
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -236,20 +244,20 @@ func (c *Client) doHeaders(ctx context.Context, method, path string, query url.V
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
-		return &APIError{Status: resp.StatusCode, Message: shortErrorMessage(raw), RequiresAddon: errorRequiresAddon(raw)}
+		return resp.StatusCode, &APIError{Status: resp.StatusCode, Message: shortErrorMessage(raw), RequiresAddon: errorRequiresAddon(raw)}
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			return fmt.Errorf("zernio: decode response: %w", err)
+			return resp.StatusCode, fmt.Errorf("zernio: decode response: %w", err)
 		}
 	}
-	return nil
+	return resp.StatusCode, nil
 }
 
 // shortErrorMessage extracts a brief message from a Zernio error body.

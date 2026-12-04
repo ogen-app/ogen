@@ -268,6 +268,70 @@ func TestListAnalyticsPropagatesStatusErrors(t *testing.T) {
 	}
 }
 
+// sampleExternalAnalyticsItem is a post published outside Zernio: postId is
+// Zernio's external post id, not the platform's own id the lookup asked with.
+const sampleExternalAnalyticsItem = `{
+  "postId": "123456789",
+  "latePostId": null,
+  "isExternal": true,
+  "syncStatus": "synced",
+  "analytics": { "impressions": 500, "likes": 9 },
+  "platformAnalytics": [
+    { "platform": "instagram", "platformPostId": "17999123456789012",
+      "analytics": { "impressions": 500, "likes": 9 } }
+  ]
+}`
+
+func TestGetPostAnalyticsByPlatformID(t *testing.T) {
+	s := newStub()
+	defer s.Close()
+	s.handle("GET", "/analytics", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("postId") != "17999123456789012" || q.Get("profileId") != "prof-1" {
+			t.Errorf("query: got %v", q)
+		}
+		if q.Has("source") || q.Has("page") {
+			t.Errorf("single-post lookup should send only postId and profileId, got %v", q)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(sampleExternalAnalyticsItem))
+	})
+
+	item, err := newClient(s).GetPostAnalytics(t.Context(), "prof-1", "17999123456789012")
+	if err != nil {
+		t.Fatalf("GetPostAnalytics: %v", err)
+	}
+	if !item.IsExternal || item.Analytics.Impressions != 500 || item.Analytics.Likes != 9 {
+		t.Errorf("item: %+v", item)
+	}
+}
+
+func TestGetPostAnalyticsStatuses(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		check  func(error) bool
+	}{
+		{"202 still syncing", http.StatusAccepted, func(err error) bool { return errors.Is(err, ErrAnalyticsPending) }},
+		{"424 failed on every platform", http.StatusFailedDependency, func(err error) bool { return IsStatus(err, http.StatusFailedDependency) }},
+		{"404 unknown post", http.StatusNotFound, func(err error) bool { return IsStatus(err, http.StatusNotFound) }},
+		{"402 paywall", http.StatusPaymentRequired, func(err error) bool { return errors.Is(err, ErrAnalyticsUnavailable) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newStub()
+			defer s.Close()
+			s.handle("GET", "/analytics", func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, tc.status, map[string]any{"postId": "p", "syncStatus": "pending", "analytics": map[string]any{}})
+			})
+			item, err := newClient(s).GetPostAnalytics(t.Context(), "prof-1", "p")
+			if item != nil || !tc.check(err) {
+				t.Fatalf("got item %+v, err %v", item, err)
+			}
+		})
+	}
+}
+
 func TestListAnalyticsNilClientDisabled(t *testing.T) {
 	var c *Client
 	_, _, err := c.ListAnalytics(t.Context(), AnalyticsQuery{})
