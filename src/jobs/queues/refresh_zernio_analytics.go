@@ -294,9 +294,10 @@ func (p *RefreshZernioAnalyticsProcessor) nextLookup(ctx context.Context, st *an
 }
 
 // lookupResult applies the answer for the head of st.Lookups and moves on. A
-// post Zernio is still syncing is retried next tick; one Zernio has no figures
-// for (unknown, or failed on every platform) is marked checked so it waits for
-// its decay interval. Rate limits, auth and server errors end the tenant's
+// post Zernio is still syncing, or has no figures for (unknown, or failed on
+// every platform), keeps its figures and is marked checked, so it waits for its
+// decay interval instead of holding a lookup slot every tick ahead of posts
+// checked more recently. Rate limits, auth and server errors end the tenant's
 // sweep like a failed page.
 func (p *RefreshZernioAnalyticsProcessor) lookupResult(ctx context.Context, st *analyticsTenantState, s *analyticsSweep, res *StepResult) (StepOutput, error) {
 	postID := st.Lookups[0]
@@ -318,6 +319,7 @@ func (p *RefreshZernioAnalyticsProcessor) lookupResult(ctx context.Context, st *
 		}
 	case errors.Is(err, zernio.ErrAnalyticsPending):
 		jobs.ZernioAnalyticsPostsPending.Add(1)
+		p.touchChecked(ctx, s, postID)
 	case lookupHasNoFigures(err):
 		jobs.ZernioAnalyticsPostsNoFigures.Add(1)
 		slog.InfoContext(ctx, "analytics refresh: no figures for post", logging.AttrComponent, "jobs.refresh_analytics",
