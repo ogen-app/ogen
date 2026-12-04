@@ -145,8 +145,8 @@ func TestRefreshLookupOnlyForDuePostsWithFigures(t *testing.T) {
 	}
 }
 
-// A lookup still syncing is left due for the next tick; one Zernio has no
-// figures for is marked checked; neither fails the tenant or stops the others.
+// A lookup still syncing, and one Zernio has no figures for, keep their figures
+// and are marked checked; neither fails the tenant or stops the others.
 func TestRefreshLookupPendingAndNoFigures(t *testing.T) {
 	stub := newStubZernio()
 	defer stub.Close()
@@ -178,8 +178,8 @@ func TestRefreshLookupPendingAndNoFigures(t *testing.T) {
 	if got := ls.seen(); !slices.Equal(got, []string{"pending", "failed", "ok"}) {
 		t.Fatalf("lookups: got %v want [pending failed ok]", got)
 	}
-	if got := analyticsRepo.upserted["post-pending"]; !got.LastCheckedAt.Equal(pendingChecked) || got.Impressions != 1 {
-		t.Errorf("pending post should be untouched: %+v", got)
+	if got := analyticsRepo.upserted["post-pending"]; !got.LastCheckedAt.After(pendingChecked) || got.Impressions != 1 {
+		t.Errorf("pending post should be marked checked with its figures kept: %+v", got)
 	}
 	if got := analyticsRepo.upserted["post-failed"]; !got.LastCheckedAt.After(failedChecked) || got.Impressions != 1 {
 		t.Errorf("failed post should be marked checked with its figures kept: %+v", got)
@@ -215,6 +215,34 @@ func TestRefreshLookupRateLimitEndsSweep(t *testing.T) {
 	}
 	if v, _, _ := settings.Get(tctx("t1"), zernio.SettingAnalyticsLastRefreshStatus); v == zernio.SyncStatusOK || v == "" {
 		t.Errorf("status should record the error, got %q", v)
+	}
+}
+
+// Posts that keep answering "still syncing" don't take every lookup slot: the
+// next tick reaches the post the cap left out.
+func TestRefreshLookupPendingDoesNotStarveOthers(t *testing.T) {
+	stub := newStubZernio()
+	defer stub.Close()
+	ls := &lookupStub{}
+	stub.handle("GET", "/analytics", ls.handler(t, nil, func(w http.ResponseWriter, postID string) {
+		writeJSON(w, http.StatusAccepted, map[string]any{"postId": postID, "syncStatus": "pending", "analytics": map[string]any{}})
+	}))
+
+	postRepo, analyticsRepo, settings := newLookupFixture()
+	const n = 26
+	for i := range n {
+		seedVerifiedPost(postRepo, analyticsRepo, fmt.Sprintf("post-%02d", i), fmt.Sprintf("p%02d", i), time.Duration(2*n-i)*time.Hour)
+	}
+
+	proc := newRefreshProcessor(stub, postRepo, analyticsRepo, settings)
+	for i := range 2 {
+		if err := proc.Process(t.Context(), queues.RefreshZernioAnalyticsTask{}); err != nil {
+			t.Fatalf("process tick %d: %v", i, err)
+		}
+	}
+	got := ls.seen()
+	if len(got) != n || got[n-1] != "p25" {
+		t.Fatalf("lookups over two ticks: got %v, want p00..p24 then p25", got)
 	}
 }
 
