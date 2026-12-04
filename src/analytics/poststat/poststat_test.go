@@ -347,7 +347,25 @@ func TestBuild_TypicalSeries(t *testing.T) {
 	}
 }
 
-// TestBuild_TypicalSeriesZeroMedianDays: a day whose median is zero has no usual
+// TestBuild_TypicalSeriesThinAtAge: when too few baseline posts reach the post's
+// age the card has no usual range, so the series doesn't show one either, even
+// though earlier days had enough posts.
+func TestBuild_TypicalSeriesThinAtAge(t *testing.T) {
+	var s []AgeSample
+	s = append(s, daySamples("linkedin", "a", 400, 600)...)
+	s = append(s, daySamples("linkedin", "b", 500, 800)...)
+	s = append(s, daySamples("linkedin", "c", 600)...) // only two posts reach day 1
+	resp := buildAt(30*time.Hour, s, nil, nil)
+	reach, _ := cardByMetric(resp.Overview.Cards, MetricReach)
+	if reach.Typical != nil {
+		t.Fatalf("reach card should have no usual range at day 1, got %+v", *reach.Typical)
+	}
+	if pts, ok := resp.TypicalSeries[MetricReach]; ok {
+		t.Errorf("reach series should be omitted when the card has no usual range, got %+v", pts)
+	}
+}
+
+// TestBuild_TypicalSeriesZeroMedianDays:a day whose median is zero has no usual
 // range on the card, so the series skips it too.
 func TestBuild_TypicalSeriesZeroMedianDays(t *testing.T) {
 	var s []AgeSample
@@ -427,6 +445,12 @@ func TestBuild_AwaitingPlatformNewFields(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("response missing %s: %s", want, body)
 		}
+	}
+
+	// Past the workspace's settling time, a post with no figure yet still counts.
+	old := Build(Inputs{Age: 200 * time.Hour, Platform: "linkedin", Lifespan: &Lifespan{T50Hours: 18, T95Hours: 96, SettledPosts: 42}})
+	if !old.StillCounting {
+		t.Errorf("an awaiting post should be still counting whatever its age")
 	}
 
 	none := Build(Inputs{Header: PostHeader{PostID: "fresh"}, Age: time.Hour, Platform: "linkedin"})

@@ -62,9 +62,15 @@ func (s *Service) PostStats(ctx context.Context, postID string) (*poststat.Respo
 		Age:      max(now.Sub(header.PublishedAt), 0),
 		Platform: header.Platform,
 	}
-	// No current row yet: the background refresh hasn't covered this post.
+	// No current row yet: the background refresh hasn't covered this post. The
+	// workspace's lifespan is known all the same.
 	if cur == nil {
 		in.UpdatedAt = now
+		life, err := s.lifespanSamples(ctx, time.Time{})
+		if err != nil {
+			return nil, "", err
+		}
+		in.Lifespan = lifespanInfo(life)
 		resp := poststat.Build(in)
 		return &resp, "", nil
 	}

@@ -195,7 +195,10 @@ func Build(in Inputs) Response {
 	}
 
 	// Awaiting-platform: the post is out but the refresh hasn't recorded a row.
+	// With no figure yet there is nothing settled, whatever the post's age; the
+	// workspace's lifespan is still reported.
 	if in.Current == nil {
+		resp.StillCounting = true
 		resp.Overview = Overview{
 			State:       stateAwaitingPlatform,
 			WindowLabel: label,
@@ -243,13 +246,25 @@ func Build(in Inputs) Response {
 // post's current age. A day's samples are the max seen within that age-day, so
 // day d describes the end of the day (age (d+1)×24); the last point sits at the
 // post's age and uses the same day as the cards, so it equals cards[].typical.
-// Days without a usual range are skipped, not filled in; a metric with none is
-// omitted. Flow metrics are anchored at (0, 0); engagement rate, a ratio, is not.
+// A metric whose card has no usual range is omitted, so the chart never shows a
+// range the card calls insufficient; earlier days without one are skipped, not
+// filled in. Flow metrics are anchored at (0, 0); engagement rate, a ratio, is
+// not.
 func buildTypicalSeries(curve bandCurve, platform string, ageHours int) map[string][]TypicalPoint {
 	out := map[string][]TypicalPoint{}
+	if ageHours <= 0 {
+		return out
+	}
 	ageDay := ageHours / 24
 	for _, m := range metricOrder {
+		last, ok := curve.typicalAt(platform, ageDay, m)
+		if !ok {
+			continue
+		}
 		var pts []TypicalPoint
+		if m != MetricEngagementRate {
+			pts = append(pts, TypicalPoint{})
+		}
 		for d := range min(ageDay, maxTypicalDays) {
 			end := (d + 1) * 24
 			if end >= ageHours {
@@ -259,18 +274,7 @@ func buildTypicalSeries(curve bandCurve, platform string, ageHours int) map[stri
 				pts = append(pts, typicalPoint(m, end, q))
 			}
 		}
-		if ageHours > 0 {
-			if q, ok := curve.typicalAt(platform, ageDay, m); ok {
-				pts = append(pts, typicalPoint(m, ageHours, q))
-			}
-		}
-		if len(pts) == 0 {
-			continue
-		}
-		if m != MetricEngagementRate {
-			pts = append([]TypicalPoint{{}}, pts...)
-		}
-		out[m] = pts
+		out[m] = append(pts, typicalPoint(m, ageHours, last))
 	}
 	return out
 }
