@@ -69,8 +69,10 @@ const (
 const VersionNote = "Split into a thread"
 
 // editableStatuses are the statuses whose content a split may rewrite,
-// matching what restore allows; a planned post has no body yet.
+// matching what restore allows. A planned post with a body is split like any
+// other, and becomes a draft as every write of a body makes it (WithBody).
 var editableStatuses = map[models.PostStatus]bool{
+	models.PostStatusPlanned:         true,
 	models.PostStatusDraft:           true,
 	models.PostStatusReadyForPublish: true,
 	models.PostStatusFailed:          true,
@@ -194,13 +196,15 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 	}
 
 	before := models.PostVersion{Content: post.Content, PlatformPostType: post.PlatformPostType}
+	status := post.Status
 	post.Content = body
+	post.Status = status.WithBody(body)
 	post.PlatformPostType = models.PostTypeThread
 	update.ApplyThreadSegments(post, limit)
 	post.UpdatedAt = time.Now().UTC()
 
 	res := &Result{Post: post, Posts: n, MediaOnFirstPost: len(atts)}
-	if err := s.save(ctx, post, before, opts, res); err != nil {
+	if err := s.save(ctx, post, status, before, opts, res); err != nil {
 		return nil, err
 	}
 	s.quality.Schedule(ctx, post, models.QualityTriggerVersion)
@@ -216,7 +220,7 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 // can't be split.
 func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 	switch {
-	case !editableStatuses[post.Status] && post.Status != models.PostStatusPlanned:
+	case !editableStatuses[post.Status]:
 		return 0, fmt.Errorf("%w: %s", ErrNotEditable, post.Status)
 	case strings.TrimSpace(post.Content) == "":
 		return 0, ErrNoBody
@@ -249,15 +253,16 @@ func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 // splitColumns are the post columns a split writes. The rest of the row
 // (title, sources, schedule, ...) may have been edited since the post was
 // read, so it is left as it is in the table.
-var splitColumns = []string{"content", "platform_post_type", "thread_segments", "updated_at", "updated_by"}
+var splitColumns = []string{"content", "platform_post_type", "thread_segments", "status", "updated_at", "updated_by"}
 
 // save writes the split under the post's row lock: the post as it was, as a
 // version with its type unless the latest version already holds both; the
 // thread as the next version; the split's columns of the post; its
 // attachments, all on the first post; and the audit entry. A post whose
 // status, body, platform or type changed since it was read is
-// ErrPostChanged.
-func (s *Service) save(ctx context.Context, post *models.Post, before models.PostVersion, opts Options, res *Result) error {
+// ErrPostChanged. status is the post's status as it was read, before the
+// split made a planned post a draft.
+func (s *Service) save(ctx context.Context, post *models.Post, status models.PostStatus, before models.PostVersion, opts Options, res *Result) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var live struct {
 			Status           models.PostStatus `bun:"status"`
@@ -269,7 +274,7 @@ func (s *Service) save(ctx context.Context, post *models.Post, before models.Pos
 			post.ID, post.TenantID).Scan(ctx, &live); err != nil {
 			return postaudit.NotFound(err, ErrPostNotFound)
 		}
-		if live.Status != post.Status || live.Content != before.Content ||
+		if live.Status != status || live.Content != before.Content ||
 			live.PlatformID != post.PlatformID || live.PlatformPostType != before.PlatformPostType {
 			return ErrPostChanged
 		}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
+	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
@@ -55,6 +56,7 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		authCookie *http.Cookie
 		userID     string
 		campaignID string
+		hub        eventhub.Hub
 	)
 
 	BeforeAll(func() {
@@ -86,12 +88,13 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
 		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{}).Register(app)
 		handlers.NewPostsHandler(postRepo, versionRepo, platformRepo, attRepo, auth, handlers.PostsOptions{PostLogs: logRepo}).Register(app)
+		hub = eventhub.New(eventhub.Config{})
 		restoreSvc := restore.New(db, postRepo, versionRepo, logRepo, nil)
 		restoreSvc.SetPlatforms(platformRepo)
 		handlers.NewPostActionsHandler(postRepo,
 			clone.New(db, postRepo, versionRepo, attRepo, platformRepo, logRepo, &stubStorage{}, nil),
 			restoreSvc,
-			threadsplit.New(db, postRepo, platformRepo, attRepo, logRepo, nil),
+			threadsplit.New(db, postRepo, platformRepo, attRepo, logRepo, hub),
 			nil, auth).Register(app)
 
 		userID = seedTenantUser(db, "Splitter", "split@example.com", "split-password").ID
@@ -215,6 +218,25 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(out.Post.Content).To(Equal(para + "\n\n***\n\n" + para + "\n\n***\n\n" + last))
 		Expect(splitWords(out.Post.Content)).To(Equal(strings.Fields(longBody)))
 		Expect(out.VersionNumber).To(Equal(out.PreviousVersionNumber + 1))
+	})
+
+	It("tells the post's subscribers it was split, with the versions to undo it by", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		events, unsubscribe, err := hub.Subscribe(tenantCtx(), eventhub.SubscribeOpts{
+			UserID: userID, Topics: []string{"entity:post:" + p.ID},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		defer unsubscribe()
+
+		_, out := split(p.ID)
+		var ev eventhub.Event
+		Eventually(events).Should(Receive(&ev))
+		Expect(ev.Type).To(Equal("post.thread_split"))
+		Expect(ev.Payload).To(Equal(map[string]any{
+			"posts":                 3,
+			"previousVersionNumber": out.PreviousVersionNumber,
+			"versionNumber":         out.VersionNumber,
+		}))
 	})
 
 	It("is undone by restoring previous_version_number", func() {
@@ -373,6 +395,53 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(errorCode(resp)).To(HaveKeyWithValue("code", "thread_unsupported"))
 	})
 
+	It("makes a planned post with a body a draft thread, as every write of a body does", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		_, err := db.NewUpdate().TableExpr("posts").Set("status = ?", models.PostStatusPlanned).
+			Where("id = ?", p.ID).Exec(tenantCtx())
+		Expect(err).NotTo(HaveOccurred())
+
+		resp, out := split(p.ID)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(out.Post.Status).To(Equal(models.PostStatusDraft))
+		var stored models.Post
+		Expect(db.NewSelect().Model(&stored).Where("id = ?", p.ID).Scan(tenantCtx())).To(Succeed())
+		Expect(stored.Status).To(Equal(models.PostStatusDraft))
+		Expect(stored.PlatformPostType).To(Equal(models.PostTypeThread))
+	})
+
+	It("refuses a single post with breaks in it at ready, as a thread_breaks_in_single_post", func() {
+		broken := "One.\n\n***\n\nTwo."
+		refused := func(resp *http.Response) {
+			GinkgoHelper()
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			var body map[string]any
+			Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+			Expect(body["platform_validation"]).To(HaveKey(splitXPlatform))
+			Expect(body["platform_validation"].(map[string]any)[splitXPlatform]).
+				To(ContainElement(HaveKeyWithValue("rule", "thread_breaks_in_single_post")))
+		}
+
+		// Marking a draft ready.
+		p := createPost(splitXPlatform, "text-post", broken)
+		refused(call("PUT", "/api/posts/"+p.ID, fiber.Map{
+			"campaign_id": campaignID, "platform_id": splitXPlatform, "platform_post_type": "text-post",
+			"title": p.Title, "content": broken, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+		}))
+		// Creating it ready.
+		refused(call("POST", "/api/posts", fiber.Map{
+			"campaign_id": campaignID, "platform_id": splitXPlatform, "platform_post_type": "text-post",
+			"title": "Broken", "content": broken, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+		}))
+		// The same body as a thread is fine.
+		resp := call("PUT", "/api/posts/"+p.ID, fiber.Map{
+			"campaign_id": campaignID, "platform_id": splitXPlatform, "platform_post_type": models.PostTypeThread,
+			"title": p.Title, "content": broken, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+		})
+		body, _ := io.ReadAll(resp.Body)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+	})
+
 	It("returns 422 fits_one_post for a short post", func() {
 		p := createPost(splitXPlatform, "text-post", "Short and sweet.")
 		resp, _ := split(p.ID)
@@ -412,6 +481,27 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 			Expect(len(cp.ThreadSegments)).To(BeNumerically(">=", 4))
 			Expect(splitWords(cp.Content)).To(Equal(strings.Fields(longBody)))
 			Expect(strings.Count(cp.Content, "\n***\n")).To(Equal(len(cp.ThreadSegments) - 1))
+
+			resp = call("PUT", "/api/posts/"+cp.ID, fiber.Map{
+				"campaign_id": campaignID, "platform_id": cp.PlatformID, "platform_post_type": cp.PlatformPostType,
+				"title": cp.Title, "content": cp.Content, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+			})
+			body, _ := io.ReadAll(resp.Body)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+		})
+
+		It("copies a post that fits one post as a single post, which passes the ready gate", func() {
+			src := createPost(splitFacebookPlatform, "text-post", "Short and sweet.")
+
+			resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{
+				"target_platform_id": splitXPlatform, "target_post_type": models.PostTypeThread,
+			})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			var cp models.Post
+			Expect(json.NewDecoder(resp.Body).Decode(&cp)).To(Succeed())
+			Expect(cp.PlatformPostType).To(Equal("text-post"))
+			Expect(cp.Content).To(Equal("Short and sweet."))
+			Expect(cp.ThreadSegments).To(BeEmpty())
 
 			resp = call("PUT", "/api/posts/"+cp.ID, fiber.Map{
 				"campaign_id": campaignID, "platform_id": cp.PlatformID, "platform_post_type": cp.PlatformPostType,
