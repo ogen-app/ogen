@@ -215,6 +215,7 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 		event:      models.PostLogEventThreadSplit,
 		summary:    fmt.Sprintf("post split into a thread of %d posts", n),
 		payload:    map[string]any{"posts": n},
+		transition: "status changed when a split wrote the body",
 	})
 	if err != nil {
 		return nil, err
@@ -284,13 +285,16 @@ var splitColumns = []string{"content", "platform_post_type", "thread_segments", 
 type versions struct{ previous, current int }
 
 // change is what a split or a join records: who made it and from where,
-// the notes of the versions before and after it, and its audit entry.
+// the notes of the versions before and after it, its audit entry, and the
+// summary of the status change it makes when it turns a planned post into
+// a draft.
 type change struct {
 	actor, trigger   string
 	note, beforeNote string
 	event            models.PostLogEventType
 	summary          string
 	payload          map[string]any
+	transition       string
 }
 
 // save writes a split or a join under the post's row lock: the post as it
@@ -352,21 +356,41 @@ func (s *Service) save(ctx context.Context, post *models.Post, status models.Pos
 		if err := postaudit.ClearSegmentIndexes(ctx, tx, post.ID); err != nil {
 			return err
 		}
-		if s.logs == nil {
-			return nil
-		}
-		payload := maps.Clone(c.payload)
-		if payload == nil {
-			payload = map[string]any{}
-		}
-		payload["previous_version_number"] = vs.previous
-		payload["version_number"] = vs.current
-		payload["trigger"] = c.trigger
-		entry, err := postaudit.NewLog(post.ID, c.event, c.actor, c.summary, payload)
-		if err != nil {
-			return err
-		}
-		return s.logs.AppendTx(ctx, tx, entry)
+		return s.audit(ctx, tx, post, status, vs, c)
 	})
 	return vs, err
+}
+
+// audit appends the split's or join's entry to the post's log and, when it
+// turned a planned post into a draft, the status change, from status to the
+// post's status now. Without a log repository it writes nothing.
+func (s *Service) audit(ctx context.Context, tx bun.Tx, post *models.Post, status models.PostStatus, vs versions, c change) error {
+	if s.logs == nil {
+		return nil
+	}
+	payload := maps.Clone(c.payload)
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["previous_version_number"] = vs.previous
+	payload["version_number"] = vs.current
+	payload["trigger"] = c.trigger
+	entry, err := postaudit.NewLog(post.ID, c.event, c.actor, c.summary, payload)
+	if err != nil {
+		return err
+	}
+	if err := s.logs.AppendTx(ctx, tx, entry); err != nil {
+		return err
+	}
+	if post.Status == status {
+		return nil
+	}
+	transition, err := postaudit.NewLog(post.ID, models.PostLogEventStateTransition, c.actor,
+		c.transition, map[string]any{"trigger": c.trigger})
+	if err != nil {
+		return err
+	}
+	to := post.Status
+	transition.FromStatus, transition.ToStatus = &status, &to
+	return s.logs.AppendTx(ctx, tx, transition)
 }

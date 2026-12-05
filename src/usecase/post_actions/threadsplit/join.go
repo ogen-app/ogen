@@ -101,6 +101,7 @@ func (s *Service) Join(ctx context.Context, postID string, opts JoinOptions) (*J
 		event:      models.PostLogEventThreadJoined,
 		summary:    "thread joined into one " + post.PlatformPostType,
 		payload:    map[string]any{"post_type": post.PlatformPostType},
+		transition: "status changed when a join wrote the body",
 	})
 	if err != nil {
 		return nil, err
