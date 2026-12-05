@@ -179,8 +179,16 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 	toThread := tgt.postType == models.PostTypeThread
 	keepThread := toThread && src.IsThread() && !adapted
 	if toThread && !keepThread {
-		if content, _, err = threadsplit.Body(content, limit); err != nil {
+		body, n, err := threadsplit.Body(content, limit)
+		if err != nil {
 			return nil, err
+		}
+		if n < 2 {
+			// A thread of one post can't publish, so a body that fits one
+			// post is copied as a single post, word for word.
+			tgt = singleTarget(src, tgt)
+		} else {
+			content = body
 		}
 	}
 
@@ -286,6 +294,21 @@ func (s *Service) resolveTarget(ctx context.Context, src *models.Post, opts Opti
 	tgt.fellBack = tgt.postType != "" && tgt.postType != def
 	tgt.postType = def
 	return tgt, nil
+}
+
+// singleTarget is tgt with a single-post type in place of a thread: the
+// source's own type when the platform takes it, else the platform's default.
+// It is reported as a fallback, so the caller can say the copy isn't a thread.
+func singleTarget(src *models.Post, tgt target) target {
+	tgt.fellBack = true
+	if _, ok := tgt.platform.PostTypes[src.PlatformPostType]; ok && src.PlatformPostType != models.PostTypeThread {
+		tgt.postType = src.PlatformPostType
+		return tgt
+	}
+	types := maps.Clone(tgt.platform.PostTypes)
+	delete(types, models.PostTypeThread)
+	tgt.postType = defaultPostType(types)
+	return tgt
 }
 
 // buildClone assembles the new draft row from src per opts; a thread's
