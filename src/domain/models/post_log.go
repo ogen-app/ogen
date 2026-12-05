@@ -66,6 +66,11 @@ const (
 	// and after, and the trigger (assistant|api).
 	PostLogEventThreadSplit PostLogEventType = "thread_split"
 
+	// Joined into one post: recorded when a thread is made a single post.
+	// Payload carries the post type it took, the versions before and after,
+	// and the trigger (assistant|api).
+	PostLogEventThreadJoined PostLogEventType = "thread_joined"
+
 	// Quality assessment: recorded when the Post quality agent
 	// finalises an evaluation; payload carries the overall percentage, the
 	// per-dimension scores, and the model used.

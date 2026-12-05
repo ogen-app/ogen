@@ -29,7 +29,6 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
-	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -65,7 +64,8 @@ type requestState struct {
 	// by the tool and read by the runner after generation to finalise
 	// the response.
 	cloneSvc *clone.Service
-	// threadSplit saves a post the writer rewrote as a thread.
+	// threadSplit saves a post the writer rewrote as a thread or joined
+	// into one post.
 	threadSplit ThreadSplitter
 	actor       string
 	// owner is the post's creator, whom the hub event and the notification
@@ -257,7 +257,7 @@ type ClonePostInput struct {
 // full updated post from it.
 type EditPostInput struct {
 	Instruction string `json:"instruction" jsonschema:"description=The user's change request, forwarded verbatim (e.g. 'shorten the intro' or 'write the post from the draft thesis'). Do not paraphrase or pre-write the content."`
-	Mode        string `json:"mode,omitempty" jsonschema:"description=edit for a change to existing content; draft to write the post body from a draft_thesis outline; thread to rewrite a single post as a thread on its platform (X or Threads).,enum=edit,enum=draft,enum=thread"`
+	Mode        string `json:"mode,omitempty" jsonschema:"description=edit for a change to existing content; draft to write the post body from a draft_thesis outline; thread to rewrite a single post as a thread on its platform (X or Threads); single to join a thread into one post (the user asked to merge its posts or drop the breaks).,enum=edit,enum=draft,enum=thread,enum=single"`
 	SaveVersion bool   `json:"saveVersion,omitempty" jsonschema:"description=True to save the result as a version: a structural change, new information, a tone shift or a rewrite. False for a small tweak."`
 	VersionNote string `json:"versionNote,omitempty" jsonschema:"description=A short note describing the version, when saveVersion is true."`
 }
@@ -555,35 +555,9 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 	// legacy path, so this branch is inert there.
 	content := in.Content
 	if content == "" && in.TargetPlatform != "" && st.writerSystem != "" {
-		// A post too long for one post on a platform that takes threads is
-		// adapted as a thread there, not squeezed into one post.
-		asThread, limit := false, 0
-		if in.TargetPostType == "" {
-			src, err := st.repos.Posts.GetByID(ctx, st.postID)
-			if err != nil {
-				return nil, writeErr(err, "load post")
-			}
-			if p := st.platformByID(opts.TargetPlatformID); adaptsAsThread(src, p) {
-				asThread, limit = true, update.ThreadLimitOf(p)
-				opts.TargetPostType = models.PostTypeThread
-			}
-		}
-		instr := adaptInstruction(in.TargetPlatform, strings.TrimSpace(in.Instruction), asThread, limit)
-		adapted, err := runWriter(ctx, st, instr, false)
+		adapted, err := adaptForClone(ctx, st, in, &opts)
 		if err != nil {
-			return nil, fmt.Errorf("adapt content for %s: %w", in.TargetPlatform, err)
-		}
-		if adapted == "" {
-			// The writer returned no content (not an error) — fail rather than
-			// silently clone the source verbatim onto the target platform.
-			return nil, fmt.Errorf("adapt content for %s: the writer produced no content", in.TargetPlatform)
-		}
-		// The adapted copy can turn out to fit one post after all; a thread
-		// of one post can't publish, so the clone is a single post then,
-		// without the divider lines a single post can't carry.
-		if post, ok := singlePost(adapted, limit); asThread && ok {
-			opts.TargetPostType = ""
-			adapted = post
+			return nil, err
 		}
 		content = adapted
 	}
@@ -614,6 +588,53 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 		Adapted:          res.Adapted,
 		PostTypeFellBack: res.PostTypeFellBack,
 	}, nil
+}
+
+// adaptForClone has the writer adapt the post for the clone's target
+// platform, written as what the clone will be there (see cloneShape). A
+// long single post written as a thread sets opts.TargetPostType to thread,
+// and clears it again when the copy fits one post after all.
+func adaptForClone(ctx context.Context, st *requestState, in ClonePostInput, opts *clone.Options) (string, error) {
+	src, err := st.repos.Posts.GetByID(ctx, st.postID)
+	if err != nil {
+		return "", writeErr(err, "load post")
+	}
+	p := st.platformByID(opts.TargetPlatformID)
+	shape, limit := cloneShape(src, p, in.TargetPostType)
+	// A post too long for one post on a platform that takes threads is
+	// adapted as a thread there, not squeezed into one post.
+	autoThread := shape == shapeThread && in.TargetPostType == "" && !src.IsThread()
+	if autoThread {
+		opts.TargetPostType = models.PostTypeThread
+	}
+	instr := adaptInstruction(in.TargetPlatform, strings.TrimSpace(in.Instruction), shape, limit)
+	adapted, err := runWriter(ctx, st, instr, false)
+	if err != nil {
+		return "", fmt.Errorf("adapt content for %s: %w", in.TargetPlatform, err)
+	}
+	if adapted == "" {
+		// The writer returned no content (not an error) — fail rather than
+		// silently clone the source verbatim onto the target platform.
+		return "", fmt.Errorf("adapt content for %s: the writer produced no content", in.TargetPlatform)
+	}
+	switch shape {
+	case shapeThread:
+		// A thread comes back with its breaks and every post within the
+		// limit, or is fixed once. The adapted copy can still turn out
+		// to fit one post; a thread of one post can't publish, so the
+		// clone is a single post then, without the divider lines a
+		// single post can't carry.
+		adapted, _ = fitThread(ctx, st, adapted, &threadTarget{platform: p.Name, limit: limit})
+		if post, ok := singlePost(adapted, limit); ok {
+			if autoThread {
+				opts.TargetPostType = ""
+			}
+			adapted = post
+		}
+	case shapeSingle:
+		adapted = threadsplit.JoinBody(adapted)
+	}
+	return adapted, nil
 }
 
 func toolRestoreVersion(ctx context.Context, in RestoreVersionInput) (*RestoreVersionOutput, error) {
@@ -748,8 +769,11 @@ func toolEditPost(ctx context.Context, in EditPostInput) (*EditPostOutput, error
 	if instruction == "" {
 		return nil, fmt.Errorf("instruction is required to edit the post")
 	}
-	if in.Mode == modeThread {
+	switch in.Mode {
+	case modeThread:
 		return rewriteAsThread(ctx, st, instruction, in.VersionNote)
+	case modeSingle:
+		return joinThread(ctx, st, instruction, in.VersionNote)
 	}
 	content, err := runWriter(ctx, st, instruction, true)
 	if err != nil {

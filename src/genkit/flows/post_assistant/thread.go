@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
@@ -16,15 +17,21 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
 
-// modeThread is editPost's mode that rewrites a single post as a thread.
-const modeThread = "thread"
+// editPost's modes that change what a post is: thread rewrites a single
+// post as a thread, single joins a thread into one post.
+const (
+	modeThread = "thread"
+	modeSingle = "single"
+)
 
 // rewriteNote is the version note of a post rewritten as a thread.
 const rewriteNote = "Rewritten as a thread"
 
-// ThreadSplitter makes a post a thread; *threadsplit.Service is one.
+// ThreadSplitter makes a post a thread and a thread one post;
+// *threadsplit.Service is one.
 type ThreadSplitter interface {
 	Split(ctx context.Context, postID string, opts threadsplit.Options) (*threadsplit.Result, error)
+	Join(ctx context.Context, postID string, opts threadsplit.JoinOptions) (*threadsplit.JoinResult, error)
 }
 
 // threadTarget is a thread the writer writes: its platform's name and the
@@ -143,6 +150,70 @@ func rewriteAsThread(ctx context.Context, st *requestState, instruction, note st
 	return &EditPostOutput{OK: true, Chars: len(res.Post.Content), Posts: res.Posts, Problems: problems}, nil
 }
 
+// singleInstruction asks the writer to rewrite a thread as one post on
+// platform (empty when unknown) of at most limit characters (0 when
+// unknown).
+func singleInstruction(instruction, platform string, limit int) string {
+	instr := instruction + "\n\nRewrite the thread as one " + strings.TrimSpace(platform+" post") +
+		", keeping what it says: no line holding only *** (or ---), and no numbering like 1/5."
+	if limit > 0 {
+		instr += fmt.Sprintf(" Keep it within %d characters.", limit)
+	}
+	return instr
+}
+
+// joinThread is editPost's single mode: the writer rewrites a thread as one
+// post, and the split service saves it as the platform's single post type,
+// with the thread kept as the version before it, so restoring that version
+// undoes the join.
+func joinThread(ctx context.Context, st *requestState, instruction, note string) (*EditPostOutput, error) {
+	if st.threadSplit == nil {
+		return nil, assistantkit.Refused("joining a thread into one post is not available")
+	}
+	post, err := st.repos.Posts.GetByID(ctx, st.postID)
+	if err != nil {
+		return nil, writeErr(err, "load post")
+	}
+	if !post.IsThread() {
+		return nil, assistantkit.Refused("this post is already a single post; call editPost in edit mode with the change")
+	}
+	p := st.platformByID(post.PlatformID)
+	name, limit := "", 0
+	if p != nil {
+		name, limit = p.Name, p.TextConstraints.ContentLimitFor("text-post")
+	}
+
+	content, err := runWriter(ctx, st, singleInstruction(instruction, name, limit), true)
+	if err != nil {
+		return nil, fmt.Errorf("write content: %w", err)
+	}
+	if content == "" {
+		return nil, fmt.Errorf("the writer produced no content")
+	}
+
+	note = cmp.Or(note, threadsplit.JoinNote)
+	res, err := st.threadSplit.Join(ctx, st.postID, threadsplit.JoinOptions{
+		Actor: st.actor, Trigger: threadsplit.TriggerAssistant, Body: content, Note: note,
+		Source: &threadsplit.Source{Content: post.Content, PlatformID: post.PlatformID},
+	})
+	if err != nil {
+		return nil, splitToolError(err)
+	}
+	st.content = res.Post.Content
+	st.postStatus = res.Post.Status
+	invalidateContextCache(st.postID)
+	assistantkit.Touch(ctx, "post", st.postID)
+
+	var problems []string
+	if p != nil {
+		if most, n := p.TextConstraints.ContentLimitFor(res.Post.PlatformPostType), platforms.VisibleLen(res.Post.Content); most > 0 && n > most {
+			problems = []string{fmt.Sprintf("the post is %d characters; one %s post holds at most %d", n, p.Name, most)}
+		}
+	}
+	st.editResult = &editResult{Content: res.Post.Content, SaveVersion: true, Note: note, Problems: problems}
+	return &EditPostOutput{OK: true, Chars: len(res.Post.Content), Problems: problems}, nil
+}
+
 // splitToolError turns the split service's rejections into refusals the model
 // relays; anything else aborts the turn.
 func splitToolError(err error) error {
@@ -160,6 +231,8 @@ func splitToolError(err error) error {
 		return assistantkit.Refused("this post has no post type yet; the user picks one in the editor first")
 	case errors.Is(err, threadsplit.ErrAlreadyThread):
 		return assistantkit.Refused("this post is already a thread")
+	case errors.Is(err, threadsplit.ErrNotThread):
+		return assistantkit.Refused("this post is already a single post")
 	case errors.Is(err, threadsplit.ErrThreadsUnsupported):
 		return assistantkit.Refused("this post's platform doesn't publish threads")
 	case errors.Is(err, threadsplit.ErrFitsOnePost):
@@ -197,15 +270,61 @@ func singlePost(body string, limit int) (string, bool) {
 	return segs[0].Content, true
 }
 
-// adaptInstruction asks the writer to adapt the post for platform, as a
-// thread of posts of at most limit characters when asThread is set.
-func adaptInstruction(platform, steer string, asThread bool, limit int) string {
+// adaptShape is what a clone's adapted copy is written as.
+type adaptShape int
+
+const (
+	// shapeAsIs leaves the shape to the writer: a single post adapted as
+	// one.
+	shapeAsIs adaptShape = iota
+	// shapeThread is a thread, with the thread rules.
+	shapeThread
+	// shapeSingle is one post written from a thread, without its breaks.
+	shapeSingle
+)
+
+// cloneShape is what a clone of src to p is written as, and the most
+// characters one of its posts may have (0 when unknown): a thread when the
+// clone is asked to be one, when src is a thread and p takes threads, or
+// when src is too long for one post on p; one post when src is a thread
+// going where it can't stay one.
+func cloneShape(src *models.Post, p *models.Platform, targetType string) (adaptShape, int) {
+	switch {
+	case targetType == models.PostTypeThread || targetType == "" && src.IsThread():
+		if takesThreads(p) {
+			return shapeThread, update.ThreadLimitOf(p)
+		}
+	case targetType == "" && adaptsAsThread(src, p):
+		return shapeThread, update.ThreadLimitOf(p)
+	}
+	if !src.IsThread() {
+		return shapeAsIs, 0
+	}
+	if p == nil {
+		return shapeSingle, 0
+	}
+	if targetType == models.PostTypeThread {
+		targetType = ""
+	}
+	return shapeSingle, p.TextConstraints.ContentLimitFor(cmp.Or(targetType, "text-post"))
+}
+
+// adaptInstruction asks the writer to adapt the post for platform in shape,
+// with posts of at most limit characters (0 when unknown).
+func adaptInstruction(platform, steer string, shape adaptShape, limit int) string {
 	instr := fmt.Sprintf("Adapt the current post for the %s platform, following its conventions (length, tone, formatting, links). Output the full adapted post.", platform)
 	if steer != "" {
 		instr += " " + steer
 	}
-	if asThread {
-		instr += "\n\nThe post is too long for one " + platform + " post, so write it as a thread.\n\n" + threadwriting.Rules(platform, limit)
+	switch shape {
+	case shapeThread:
+		instr += "\n\nWrite it as a thread on " + platform + ".\n\n" + threadwriting.Rules(platform, limit)
+	case shapeSingle:
+		instr += "\n\nThe post is a thread, but the copy is one " + platform +
+			" post: join its posts into one, with no line holding only *** (or ---) and no numbering like 1/5."
+		if limit > 0 {
+			instr += fmt.Sprintf(" Keep it within %d characters.", limit)
+		}
 	}
 	return instr
 }

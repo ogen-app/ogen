@@ -5,7 +5,9 @@
 // into a thread, and by the Post Assistant.
 //
 // A split is one version: the body before it is saved as a version with its
-// post type, so restoring that version undoes the split.
+// post type, so restoring that version undoes the split. Join is the way
+// back: it makes a thread one post of the platform's single type, saved the
+// same way.
 package threadsplit
 
 import (
@@ -13,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -81,7 +84,10 @@ var editableStatuses = map[models.PostStatus]bool{
 
 // Body is content as a thread body for posts of at most limit characters,
 // with a divider line wherever one post ends (see
-// platforms.InsertThreadBreaks), and the number of posts it holds. A body
+// platforms.InsertThreadBreaks), and the number of posts it holds. Every
+// word is kept, with one exception: a post that had to be cut inside its
+// Markdown (a single run of text longer than a post) is written as its
+// flattened text, so that formatting goes. A body
 // that would need more posts than a thread may have is a *TooLongError. A
 // limit <= 0 leaves content as it is.
 func Body(content string, limit int) (string, int, error) {
@@ -203,10 +209,17 @@ func (s *Service) Split(ctx context.Context, postID string, opts Options) (*Resu
 	update.ApplyThreadSegments(post, limit)
 	post.UpdatedAt = time.Now().UTC()
 
-	res := &Result{Post: post, Posts: n, MediaOnFirstPost: len(atts)}
-	if err := s.save(ctx, post, status, before, opts, res); err != nil {
+	vs, err := s.save(ctx, post, status, before, change{
+		actor: opts.Actor, trigger: opts.Trigger, note: cmp.Or(opts.Note, VersionNote),
+		beforeNote: "Auto-saved before split into a thread",
+		event:      models.PostLogEventThreadSplit,
+		summary:    fmt.Sprintf("post split into a thread of %d posts", n),
+		payload:    map[string]any{"posts": n},
+	})
+	if err != nil {
 		return nil, err
 	}
+	res := &Result{Post: post, Posts: n, PreviousVersionNumber: vs.previous, VersionNumber: vs.current, MediaOnFirstPost: len(atts)}
 	s.quality.Schedule(ctx, post, models.QualityTriggerVersion)
 	postaudit.Publish(s.hub, post.ID, "post.thread_split", opts.Actor, map[string]any{
 		"posts":                 n,
@@ -229,19 +242,9 @@ func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 	case post.PlatformPostType == "":
 		return 0, ErrNoPostType
 	}
-	platform := post.Platform
-	if platform == nil && post.PlatformID != "" {
-		p, err := s.platforms.GetByID(ctx, post.PlatformID)
-		if err != nil {
-			return 0, postaudit.NotFound(err, ErrThreadsUnsupported)
-		}
-		platform = p
-	}
-	if platform == nil {
-		return 0, ErrThreadsUnsupported
-	}
-	if _, ok := platform.PostTypes[models.PostTypeThread]; !ok {
-		return 0, ErrThreadsUnsupported
+	platform, err := s.platformOf(ctx, post)
+	if err != nil {
+		return 0, err
 	}
 	limit := update.ThreadLimitOf(platform)
 	if limit <= 0 {
@@ -250,20 +253,56 @@ func (s *Service) check(ctx context.Context, post *models.Post) (int, error) {
 	return limit, nil
 }
 
+// platformOf is the post's platform, or ErrThreadsUnsupported when the post
+// has none or its platform has no thread post type.
+func (s *Service) platformOf(ctx context.Context, post *models.Post) (*models.Platform, error) {
+	platform := post.Platform
+	if platform == nil && post.PlatformID != "" {
+		p, err := s.platforms.GetByID(ctx, post.PlatformID)
+		if err != nil {
+			return nil, postaudit.NotFound(err, ErrThreadsUnsupported)
+		}
+		platform = p
+	}
+	if platform == nil {
+		return nil, ErrThreadsUnsupported
+	}
+	if _, ok := platform.PostTypes[models.PostTypeThread]; !ok {
+		return nil, ErrThreadsUnsupported
+	}
+	return platform, nil
+}
+
 // splitColumns are the post columns a split writes. The rest of the row
 // (title, sources, schedule, ...) may have been edited since the post was
 // read, so it is left as it is in the table.
 var splitColumns = []string{"content", "platform_post_type", "thread_segments", "status", "updated_at", "updated_by"}
 
-// save writes the split under the post's row lock: the post as it was, as a
-// version with its type unless the latest version already holds both; the
-// thread as the next version; the split's columns of the post; its
-// attachments, all on the first post; and the audit entry. A post whose
-// status, body, platform or type changed since it was read is
-// ErrPostChanged. status is the post's status as it was read, before the
-// split made a planned post a draft.
-func (s *Service) save(ctx context.Context, post *models.Post, status models.PostStatus, before models.PostVersion, opts Options, res *Result) error {
-	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+// versions are the numbers of the versions a save left: the one holding the
+// post as it was, which restoring undoes the change, and the one holding it
+// as it is now.
+type versions struct{ previous, current int }
+
+// change is what a split or a join records: who made it and from where,
+// the notes of the versions before and after it, and its audit entry.
+type change struct {
+	actor, trigger   string
+	note, beforeNote string
+	event            models.PostLogEventType
+	summary          string
+	payload          map[string]any
+}
+
+// save writes a split or a join under the post's row lock: the post as it
+// was, as a version with its type unless the latest version already holds
+// both; the post as it is now as the next version; the changed columns of
+// the post; its attachments, taken off any thread post; and the audit entry.
+// A post whose status, body, platform or type changed since it was read is
+// ErrPostChanged. status is the post's status as it was read, before writing
+// a body made a planned post a draft.
+func (s *Service) save(ctx context.Context, post *models.Post, status models.PostStatus, before models.PostVersion, c change) (versions, error) {
+	var vs versions
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var live struct {
 			Status           models.PostStatus `bun:"status"`
 			Content          string            `bun:"content"`
@@ -288,23 +327,23 @@ func (s *Service) save(ctx context.Context, post *models.Post, status models.Pos
 			next = latest.VersionNumber + 1
 		}
 		if latest != nil && latest.Content == before.Content && latest.PlatformPostType == before.PlatformPostType {
-			res.PreviousVersionNumber = latest.VersionNumber
+			vs.previous = latest.VersionNumber
 		} else {
 			before.PostID, before.VersionNumber = post.ID, next
-			before.Note, before.Creator, before.CreatedBy = "Auto-saved before split into a thread", postaudit.CreatorUser, opts.Actor
+			before.Note, before.Creator, before.CreatedBy = c.beforeNote, postaudit.CreatorUser, c.actor
 			if err := postaudit.InsertVersion(ctx, tx, &before); err != nil {
 				return err
 			}
-			res.PreviousVersionNumber = next
+			vs.previous = next
 			next++
 		}
 		if err := postaudit.InsertVersion(ctx, tx, &models.PostVersion{
 			PostID: post.ID, VersionNumber: next, Content: post.Content, PlatformPostType: post.PlatformPostType,
-			Note: cmp.Or(opts.Note, VersionNote), Creator: postaudit.CreatorFor(opts.Trigger), CreatedBy: opts.Actor,
+			Note: c.note, Creator: postaudit.CreatorFor(c.trigger), CreatedBy: c.actor,
 		}); err != nil {
 			return err
 		}
-		res.VersionNumber = next
+		vs.current = next
 
 		post.MarkEdited(ctx)
 		if _, err := tx.NewUpdate().Model(post).Column(splitColumns...).WherePK().Exec(ctx); err != nil {
@@ -316,16 +355,18 @@ func (s *Service) save(ctx context.Context, post *models.Post, status models.Pos
 		if s.logs == nil {
 			return nil
 		}
-		entry, err := postaudit.NewLog(post.ID, models.PostLogEventThreadSplit, opts.Actor,
-			fmt.Sprintf("post split into a thread of %d posts", res.Posts), map[string]any{
-				"posts":                   res.Posts,
-				"previous_version_number": res.PreviousVersionNumber,
-				"version_number":          res.VersionNumber,
-				"trigger":                 opts.Trigger,
-			})
+		payload := maps.Clone(c.payload)
+		if payload == nil {
+			payload = map[string]any{}
+		}
+		payload["previous_version_number"] = vs.previous
+		payload["version_number"] = vs.current
+		payload["trigger"] = c.trigger
+		entry, err := postaudit.NewLog(post.ID, c.event, c.actor, c.summary, payload)
 		if err != nil {
 			return err
 		}
 		return s.logs.AppendTx(ctx, tx, entry)
 	})
+	return vs, err
 }

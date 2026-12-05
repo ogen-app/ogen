@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 )
 
@@ -62,4 +63,46 @@ func TestBody(t *testing.T) {
 			t.Fatalf("TooLongError = %+v with n = %d, want Posts = n > Max = %d", tooLong, n, maxPosts)
 		}
 	})
+}
+
+func TestJoinBody(t *testing.T) {
+	cases := map[string]struct{ in, want string }{
+		"drops the dividers":          {"One.\n\n***\n\nTwo.\n\n---\n\nThree.", "One.\n\nTwo.\n\nThree."},
+		"a body without any is kept":  {"Just one post.\n\nTwo paragraphs.", "Just one post.\n\nTwo paragraphs."},
+		"a --- in a code block stays": {"Config:\n```yaml\n---\nkey: v\n```", "Config:\n```yaml\n---\nkey: v\n```"},
+	}
+	for name, tc := range cases {
+		if got := JoinBody(tc.in); got != tc.want {
+			t.Errorf("%s: JoinBody = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestSingleType(t *testing.T) {
+	x := &models.Platform{PostTypes: models.PostTypeMap{
+		"text-post": "", "image-post": "", "video": "", "long-form-post": "", models.PostTypeThread: "",
+	}}
+	image := models.PostAttachment{MimeType: "image/png"}
+	video := models.PostAttachment{MimeType: "video/mp4"}
+	cases := []struct {
+		name     string
+		p        *models.Platform
+		previous string
+		atts     []models.PostAttachment
+		want     string
+	}{
+		{"no media is a text post", x, "", nil, "text-post"},
+		{"the type it had before", x, "long-form-post", nil, "long-form-post"},
+		{"images make an image post", x, "", []models.PostAttachment{image, image}, "image-post"},
+		{"a video makes a video", x, "", []models.PostAttachment{video}, "video"},
+		{"a type the media don't fit gives way", x, "text-post", []models.PostAttachment{image}, "image-post"},
+		{"a type the platform lost gives way", x, "carousel", nil, "text-post"},
+		{"media that fit nothing keep the type it had", x, "text-post", []models.PostAttachment{image, video}, "text-post"},
+		{"a platform without a text post", &models.Platform{PostTypes: models.PostTypeMap{"poll": "", "article": "", models.PostTypeThread: ""}}, "", nil, "article"},
+	}
+	for _, tc := range cases {
+		if got := SingleType(tc.p, tc.previous, tc.atts); got != tc.want {
+			t.Errorf("%s: SingleType = %q, want %q", tc.name, got, tc.want)
+		}
+	}
 }
