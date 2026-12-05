@@ -23571,6 +23571,7 @@
                 "post_compiled",
                 "post_restored",
                 "thread_split",
+                "thread_joined",
                 "quality_assessed"
             ],
             "x-enum-varnames": [
@@ -23598,6 +23599,7 @@
                 "PostLogEventPostCompiled",
                 "PostLogEventPostRestored",
                 "PostLogEventThreadSplit",
+                "PostLogEventThreadJoined",
                 "PostLogEventQualityAssessed"
             ]
         },

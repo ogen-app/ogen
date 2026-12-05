@@ -23577,6 +23577,7 @@ const docTemplate = `{
                 "post_compiled",
                 "post_restored",
                 "thread_split",
+                "thread_joined",
                 "quality_assessed"
             ],
             "x-enum-varnames": [
@@ -23604,6 +23605,7 @@ const docTemplate = `{
                 "PostLogEventPostCompiled",
                 "PostLogEventPostRestored",
                 "PostLogEventThreadSplit",
+                "PostLogEventThreadJoined",
                 "PostLogEventQualityAssessed"
             ]
         },

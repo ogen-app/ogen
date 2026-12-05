@@ -561,4 +561,112 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 			Expect(cp.ThreadSegments).To(Equal(models.ThreadSegments{{Content: "First."}, {Content: "Second."}}))
 		})
 	})
+
+	Describe("joining a thread into one post", func() {
+		join := func(id string, opts threadsplit.JoinOptions) (*threadsplit.JoinResult, error) {
+			svc := threadsplit.New(db, repository.NewPostRepository(db), repository.NewPlatformRepository(db),
+				repository.NewPostAttachmentRepository(db), repository.NewPostLogRepository(db), hub)
+			return svc.Join(tenantCtx(), id, opts)
+		}
+
+		It("makes a split thread the text post it was, and one restore undoes it", func() {
+			p := createPost(splitThreadsPlatform, "text-post", longBody)
+			_, splitOut := split(p.ID)
+
+			res, err := join(p.ID, threadsplit.JoinOptions{Actor: userID, Trigger: threadsplit.TriggerAssistant, Body: "One post now."})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Post.Content).To(Equal("One post now."))
+			Expect(res.Post.PlatformPostType).To(Equal("text-post"))
+			Expect(res.Post.ThreadSegments).To(BeEmpty())
+			// The thread is already the latest version, so it isn't saved
+			// again.
+			Expect(res.PreviousVersionNumber).To(Equal(splitOut.VersionNumber))
+			Expect(res.VersionNumber).To(Equal(splitOut.VersionNumber + 1))
+
+			versions, err := repository.NewPostVersionRepository(db).ListByPostID(tenantCtx(), p.ID)
+			Expect(err).NotTo(HaveOccurred())
+			last := versions[len(versions)-1]
+			Expect(last.Note).To(Equal(threadsplit.JoinNote))
+			Expect(last.PlatformPostType).To(Equal("text-post"))
+			Expect(last.Creator).To(Equal(models.PostVersionCreatorAssistant))
+			logs, err := repository.NewPostLogRepository(db).ListByPostID(tenantCtx(), p.ID, 50)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(logs).To(ContainElement(HaveField("EventType", models.PostLogEventThreadJoined)))
+
+			resp := call("POST", "/api/posts/"+p.ID+"/restore", fiber.Map{"version_number": res.PreviousVersionNumber})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			var restored struct {
+				Post models.Post `json:"post"`
+			}
+			Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
+			Expect(restored.Post.PlatformPostType).To(Equal(models.PostTypeThread))
+			Expect(restored.Post.ThreadSegments).To(HaveLen(3))
+		})
+
+		It("drops the dividers of a thread joined as it is, saving the thread first, and passes the ready gate", func() {
+			p := createPost(splitXPlatform, models.PostTypeThread, "One.\n\n***\n\nTwo.")
+
+			res, err := join(p.ID, threadsplit.JoinOptions{Actor: userID, Trigger: threadsplit.TriggerAPI})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Post.Content).To(Equal("One.\n\nTwo."))
+			Expect(res.Post.PlatformPostType).To(Equal("text-post"))
+			before, err := repository.NewPostVersionRepository(db).GetByPostIDAndVersionNumber(tenantCtx(), p.ID, res.PreviousVersionNumber)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(before.Content).To(Equal("One.\n\n***\n\nTwo."))
+			Expect(before.PlatformPostType).To(Equal(models.PostTypeThread))
+
+			resp := call("PUT", "/api/posts/"+p.ID, fiber.Map{
+				"campaign_id": campaignID, "platform_id": splitXPlatform, "platform_post_type": res.Post.PlatformPostType,
+				"title": p.Title, "content": res.Post.Content, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+			})
+			body, _ := io.ReadAll(resp.Body)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+		})
+
+		It("makes a thread with images an image post, its media no longer pinned to a post", func() {
+			p := createPost(splitXPlatform, models.PostTypeThread, "One.\n\n***\n\nTwo.")
+			seedAttachment(p.ID, 0, new(1))
+
+			res, err := join(p.ID, threadsplit.JoinOptions{Actor: userID, Trigger: threadsplit.TriggerAPI})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Post.PlatformPostType).To(Equal("image-post"))
+			Expect(segmentIndexes(p.ID)).To(Equal([]*int{nil}))
+		})
+
+		It("tells the post's subscribers it was joined", func() {
+			p := createPost(splitXPlatform, models.PostTypeThread, "One.\n\n***\n\nTwo.")
+			events, unsubscribe, err := hub.Subscribe(tenantCtx(), eventhub.SubscribeOpts{
+				UserID: userID, Topics: []string{"entity:post:" + p.ID},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			defer unsubscribe()
+
+			res, err := join(p.ID, threadsplit.JoinOptions{Actor: userID, Trigger: threadsplit.TriggerAPI})
+			Expect(err).NotTo(HaveOccurred())
+			var ev eventhub.Event
+			Eventually(events).Should(Receive(&ev))
+			Expect(ev.Type).To(Equal("post.thread_joined"))
+			Expect(ev.Payload).To(Equal(map[string]any{
+				"postType":              "text-post",
+				"previousVersionNumber": res.PreviousVersionNumber,
+				"versionNumber":         res.VersionNumber,
+			}))
+		})
+
+		It("refuses a single post, and a thread changed since it was rewritten", func() {
+			single := createPost(splitXPlatform, "text-post", "Just one.")
+			_, err := join(single.ID, threadsplit.JoinOptions{Actor: userID, Trigger: threadsplit.TriggerAPI})
+			Expect(err).To(MatchError(threadsplit.ErrNotThread))
+
+			p := createPost(splitXPlatform, models.PostTypeThread, "One.\n\n***\n\nTwo.")
+			_, err = join(p.ID, threadsplit.JoinOptions{
+				Actor: userID, Trigger: threadsplit.TriggerAssistant, Body: "Joined.",
+				Source: &threadsplit.Source{Content: "An older thread.", PlatformID: splitXPlatform},
+			})
+			Expect(err).To(MatchError(threadsplit.ErrPostChanged))
+			live, err := repository.NewPostRepository(db).GetByID(tenantCtx(), p.ID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(live.PlatformPostType).To(Equal(models.PostTypeThread))
+		})
+	})
 })

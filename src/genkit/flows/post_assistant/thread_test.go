@@ -43,7 +43,19 @@ func (listedPlatforms) List(context.Context) ([]models.Platform, error) {
 type fakeSplitter struct {
 	posts *savedPosts
 	opts  []threadsplit.Options
+	joins []threadsplit.JoinOptions
 	err   error
+}
+
+func (f *fakeSplitter) Join(_ context.Context, _ string, opts threadsplit.JoinOptions) (*threadsplit.JoinResult, error) {
+	f.joins = append(f.joins, opts)
+	if f.err != nil {
+		return nil, f.err
+	}
+	post := *f.posts.post
+	post.Content, post.PlatformPostType, post.ThreadSegments = threadsplit.JoinBody(opts.Body), "text-post", models.ThreadSegments{}
+	f.posts.post = &post
+	return &threadsplit.JoinResult{Post: &post, PreviousVersionNumber: 1, VersionNumber: 2}, nil
 }
 
 func (f *fakeSplitter) Split(_ context.Context, _ string, opts threadsplit.Options) (*threadsplit.Result, error) {
@@ -271,6 +283,67 @@ func TestThread_RewriteThatFitsOnePostIsRefused(t *testing.T) {
 	}
 }
 
+// "Make it one post": the writer writes one post within the platform's
+// limit, and the split service joins the thread with it, as the assistant.
+func TestThread_JoinIntoOnePost(t *testing.T) {
+	splitter := &fakeSplitter{}
+	r, posts, _, orchestrator, writer := threadTurn(t, xThreadPost(), PostAssistantFlowConfig{ThreadSplit: splitter},
+		[]fakemodel.Call{{Name: "editPost", Input: map[string]any{"instruction": "merge it into one tweet", "mode": "single"}}},
+		"Write the brief before the post, and every post gets a job.")
+
+	if n := len(writer.Requests()); n != 1 {
+		t.Fatalf("writer ran %d times, want 1 with no thread repair", n)
+	}
+	prompt := writer.Requests()[0].Messages[len(writer.Requests()[0].Messages)-1].Text()
+	if !strings.Contains(prompt, "Rewrite the thread as one X post") || !strings.Contains(prompt, "within 280 characters") {
+		t.Fatalf("writer wasn't asked for one post: %q", prompt)
+	}
+	if len(splitter.joins) != 1 {
+		t.Fatalf("joins = %+v", splitter.joins)
+	}
+	j := splitter.joins[0]
+	if j.Body != "Write the brief before the post, and every post gets a job." || j.Note != threadsplit.JoinNote || j.Trigger != threadsplit.TriggerAssistant {
+		t.Fatalf("join options = %+v", j)
+	}
+	if j.Source == nil || j.Source.Content != fourPostThread || j.Source.PlatformID != "x" {
+		t.Fatalf("join source = %+v, want the thread the writer rewrote", j.Source)
+	}
+	if posts.post.PlatformPostType != "text-post" {
+		t.Fatalf("post type = %q", posts.post.PlatformPostType)
+	}
+	if r == nil || r.Action != actionEdited || r.UpdatedContent != j.Body || !r.SaveVersion || r.VersionNote != threadsplit.JoinNote {
+		t.Fatalf("result = %+v", r)
+	}
+	if out := toolOutput(t, orchestrator, "editPost"); strings.Contains(out, "posts") || strings.Contains(out, "problems") {
+		t.Fatalf("editPost output = %s", out)
+	}
+}
+
+// A joined post still over the platform's limit is saved and named.
+func TestThread_JoinStillOverTheLimitIsNamed(t *testing.T) {
+	long := strings.TrimSpace(strings.Repeat("Far too long for one post on X. ", 12))
+	splitter := &fakeSplitter{}
+	_, _, _, orchestrator, _ := threadTurn(t, xThreadPost(), PostAssistantFlowConfig{ThreadSplit: splitter},
+		[]fakemodel.Call{{Name: "editPost", Input: map[string]any{"instruction": "one post please", "mode": "single"}}}, long)
+	if out := toolOutput(t, orchestrator, "editPost"); !strings.Contains(out, "one X post holds at most 280") {
+		t.Fatalf("editPost output doesn't name the length: %s", out)
+	}
+}
+
+// Single mode refuses a post that is no thread, before the writer runs.
+func TestThread_JoinRefusesASinglePost(t *testing.T) {
+	post := &models.Post{ID: "p1", CampaignID: "c1", Status: models.PostStatusDraft, PlatformID: "x", PlatformPostType: "text-post", Content: "A post."}
+	splitter := &fakeSplitter{}
+	_, _, _, orchestrator, writer := threadTurn(t, post, PostAssistantFlowConfig{ThreadSplit: splitter},
+		[]fakemodel.Call{{Name: "editPost", Input: map[string]any{"instruction": "one post", "mode": "single"}}})
+	if out := toolOutput(t, orchestrator, "editPost"); !strings.Contains(out, `"status":"refused"`) {
+		t.Fatalf("editPost output = %s", out)
+	}
+	if len(writer.Requests()) != 0 || len(splitter.joins) != 0 {
+		t.Fatal("the writer or the join ran")
+	}
+}
+
 func TestAdaptsAsThread(t *testing.T) {
 	long := strings.Repeat("A LinkedIn post that runs well past what X takes. ", 24)
 	src := &models.Post{PlatformPostType: "text-post", Content: long}
@@ -332,11 +405,46 @@ func TestSinglePost(t *testing.T) {
 }
 
 func TestAdaptInstruction(t *testing.T) {
-	if got := adaptInstruction("X", "keep it short", false, 0); strings.Contains(got, "thread") || !strings.Contains(got, "keep it short") {
+	if got := adaptInstruction("X", "keep it short", shapeAsIs, 0); strings.Contains(got, "thread") || !strings.Contains(got, "keep it short") {
 		t.Fatalf("single-post instruction = %q", got)
 	}
-	got := adaptInstruction("X", "", true, 280)
-	if !strings.Contains(got, "write it as a thread") || !strings.Contains(got, "within 280 characters") || !strings.Contains(got, "a line holding only ***") {
+	got := adaptInstruction("X", "", shapeThread, 280)
+	if !strings.Contains(got, "Write it as a thread on X") || !strings.Contains(got, "within 280 characters") || !strings.Contains(got, "a line holding only ***") {
 		t.Fatalf("thread instruction = %q", got)
+	}
+	got = adaptInstruction("LinkedIn", "", shapeSingle, 3000)
+	if !strings.Contains(got, "one LinkedIn post") || !strings.Contains(got, "no line holding only ***") || !strings.Contains(got, "within 3000 characters") {
+		t.Fatalf("one-post instruction = %q", got)
+	}
+}
+
+// Every pair of source and target gets the rules of what the copy will be.
+func TestCloneShape(t *testing.T) {
+	long := strings.Repeat("A LinkedIn post that runs well past what X takes. ", 24)
+	single := &models.Post{PlatformPostType: "text-post", Content: long}
+	short := &models.Post{PlatformPostType: "text-post", Content: "Short."}
+	threadPost := &models.Post{PlatformPostType: models.PostTypeThread, Content: fourPostThread}
+	cases := []struct {
+		name       string
+		src        *models.Post
+		p          *models.Platform
+		targetType string
+		shape      adaptShape
+		limit      int
+	}{
+		{"a long post to X becomes a thread", single, &platformX, "", shapeThread, 280},
+		{"a short post to X stays one", short, &platformX, "", shapeAsIs, 0},
+		{"a short post asked to be a thread on Threads", short, &platformThreads, models.PostTypeThread, shapeThread, 500},
+		{"a long post asked to be a text post stays one", single, &platformX, "text-post", shapeAsIs, 0},
+		{"a thread to Threads stays a thread with Threads' limit", threadPost, &platformThreads, "", shapeThread, 500},
+		{"a thread to LinkedIn is one post", threadPost, &platformLinkedIn, "", shapeSingle, 3000},
+		{"a thread asked to be a text post on X is one post", threadPost, &platformX, "text-post", shapeSingle, 280},
+		{"a thread asked to be a thread where none publish is one post", threadPost, &platformLinkedIn, models.PostTypeThread, shapeSingle, 3000},
+		{"a thread to an unknown platform is one post", threadPost, nil, "", shapeSingle, 0},
+	}
+	for _, tc := range cases {
+		if shape, limit := cloneShape(tc.src, tc.p, tc.targetType); shape != tc.shape || limit != tc.limit {
+			t.Errorf("%s: cloneShape = %v, %d; want %v, %d", tc.name, shape, limit, tc.shape, tc.limit)
+		}
 	}
 }
