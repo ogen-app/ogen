@@ -619,18 +619,19 @@ func adaptForClone(ctx context.Context, st *requestState, in ClonePostInput, opt
 	}
 	switch shape {
 	case shapeThread:
-		// A thread comes back with its breaks and every post within the
-		// limit, or is fixed once. The adapted copy can still turn out
-		// to fit one post; a thread of one post can't publish, so the
-		// clone is a single post then, without the divider lines a
-		// single post can't carry.
-		adapted, _ = fitThread(ctx, st, adapted, &threadTarget{platform: p.Name, limit: limit})
+		// The adapted copy can turn out to fit one post; a thread of one
+		// post can't publish, so the clone is a single post then, without
+		// the divider lines a single post can't carry. It is checked first,
+		// as the repair would break a copy that fits into posts. Any other
+		// thread comes back with its breaks and every post within the
+		// limit, or is fixed once.
 		if post, ok := singlePost(adapted, limit); ok {
 			if autoThread {
 				opts.TargetPostType = ""
 			}
-			adapted = post
+			return post, nil
 		}
+		adapted, _ = fitThread(ctx, st, adapted, &threadTarget{platform: p.Name, limit: limit})
 	case shapeSingle:
 		adapted = threadsplit.JoinBody(adapted)
 	}

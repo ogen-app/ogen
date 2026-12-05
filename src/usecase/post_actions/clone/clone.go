@@ -185,8 +185,10 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		}
 		if n < 2 {
 			// A thread of one post can't publish, so a body that fits one
-			// post is copied as a single post, word for word.
+			// post is copied as a single post, word for word, without a
+			// divider line left around it, which a single post can't carry.
 			tgt = singleTarget(src, tgt)
+			content = threadsplit.JoinBody(content)
 		} else {
 			content = body
 		}

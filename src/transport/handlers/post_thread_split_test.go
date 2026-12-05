@@ -408,6 +408,15 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(db.NewSelect().Model(&stored).Where("id = ?", p.ID).Scan(tenantCtx())).To(Succeed())
 		Expect(stored.Status).To(Equal(models.PostStatusDraft))
 		Expect(stored.PlatformPostType).To(Equal(models.PostTypeThread))
+
+		// The status change is in the post's history, as an edit's is.
+		logs, err := repository.NewPostLogRepository(db).ListByPostID(tenantCtx(), p.ID, 50)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(logs).To(ContainElement(SatisfyAll(
+			HaveField("EventType", models.PostLogEventStateTransition),
+			HaveField("FromStatus", HaveValue(Equal(models.PostStatusPlanned))),
+			HaveField("ToStatus", HaveValue(Equal(models.PostStatusDraft))),
+		)))
 	})
 
 	It("refuses a single post with breaks in it at ready, as a thread_breaks_in_single_post", func() {
@@ -490,25 +499,27 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
 		})
 
-		It("copies a post that fits one post as a single post, which passes the ready gate", func() {
-			src := createPost(splitFacebookPlatform, "text-post", "Short and sweet.")
+		It("copies a post that fits one post as a single post, without a divider, which passes the ready gate", func() {
+			for _, content := range []string{"Short and sweet.", "Short and sweet.\n\n***"} {
+				src := createPost(splitFacebookPlatform, "text-post", content)
 
-			resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{
-				"target_platform_id": splitXPlatform, "target_post_type": models.PostTypeThread,
-			})
-			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
-			var cp models.Post
-			Expect(json.NewDecoder(resp.Body).Decode(&cp)).To(Succeed())
-			Expect(cp.PlatformPostType).To(Equal("text-post"))
-			Expect(cp.Content).To(Equal("Short and sweet."))
-			Expect(cp.ThreadSegments).To(BeEmpty())
+				resp := call("POST", "/api/posts/"+src.ID+"/clone", fiber.Map{
+					"target_platform_id": splitXPlatform, "target_post_type": models.PostTypeThread,
+				})
+				Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+				var cp models.Post
+				Expect(json.NewDecoder(resp.Body).Decode(&cp)).To(Succeed())
+				Expect(cp.PlatformPostType).To(Equal("text-post"))
+				Expect(cp.Content).To(Equal("Short and sweet."))
+				Expect(cp.ThreadSegments).To(BeEmpty())
 
-			resp = call("PUT", "/api/posts/"+cp.ID, fiber.Map{
-				"campaign_id": campaignID, "platform_id": cp.PlatformID, "platform_post_type": cp.PlatformPostType,
-				"title": cp.Title, "content": cp.Content, "cta_type": "none", "status": models.PostStatusReadyForPublish,
-			})
-			body, _ := io.ReadAll(resp.Body)
-			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+				resp = call("PUT", "/api/posts/"+cp.ID, fiber.Map{
+					"campaign_id": campaignID, "platform_id": cp.PlatformID, "platform_post_type": cp.PlatformPostType,
+					"title": cp.Title, "content": cp.Content, "cta_type": "none", "status": models.PostStatusReadyForPublish,
+				})
+				body, _ := io.ReadAll(resp.Body)
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(body))
+			}
 		})
 
 		It("fails with 422 thread_too_long past the post cap", func() {
