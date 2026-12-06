@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 
+	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/storage"
 )
 
@@ -21,4 +22,14 @@ func (l avatarLinks) url(ctx context.Context, key string) string {
 		return *u
 	}
 	return ""
+}
+
+// decoratePosts fills the picture link of each post's hydrated account. Every
+// response that returns a post read with its account goes through it.
+func (l avatarLinks) decoratePosts(ctx context.Context, posts ...*models.Post) {
+	for _, p := range posts {
+		if p != nil && p.SocialAccount != nil {
+			p.SocialAccount.AvatarURL = l.url(ctx, p.SocialAccount.AvatarKey)
+		}
+	}
 }
