@@ -558,9 +558,7 @@ type PostsOptions struct {
 func (h *PostsHandler) decorateCovers(c *fiber.Ctx, posts []models.Post) {
 	avatars := avatarLinks{store: h.storage, publicRead: h.publicRead}
 	for i := range posts {
-		if a := posts[i].SocialAccount; a != nil {
-			a.AvatarURL = avatars.url(reqCtx(c), a.AvatarKey)
-		}
+		avatars.decoratePosts(reqCtx(c), &posts[i])
 	}
 	if h.storage == nil || h.attachmentRepo == nil || len(posts) == 0 {
 		return

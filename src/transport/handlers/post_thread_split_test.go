@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 	. "github.com/onsi/ginkgo/v2"
@@ -95,7 +96,7 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 			clone.New(db, postRepo, versionRepo, attRepo, platformRepo, logRepo, &stubStorage{}, nil),
 			restoreSvc,
 			threadsplit.New(db, postRepo, platformRepo, attRepo, logRepo, hub),
-			nil, auth).Register(app)
+			nil, auth).WithAvatarLinks(&stubStorage{}, false).Register(app)
 
 		userID = seedTenantUser(db, "Splitter", "split@example.com", "split-password").ID
 		authCookie = loginCookie(app, "split@example.com", "split-password")
@@ -113,7 +114,7 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 	})
 
 	AfterEach(func() {
-		for _, t := range []string{"post_attachments", "post_logs", "post_versions", "posts", "campaigns", "sessions", "users", "accounts"} {
+		for _, t := range []string{"post_attachments", "post_logs", "post_versions", "posts", "social_accounts", "campaigns", "sessions", "users", "accounts"} {
 			_, err := db.NewDelete().TableExpr(t).Where("1 = 1").Exec(tenantCtx())
 			Expect(err).NotTo(HaveOccurred())
 		}
@@ -259,6 +260,34 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 		Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
 		Expect(restored.Post.PlatformPostType).To(Equal(models.PostTypeThread))
 		Expect(restored.Post.ThreadSegments).To(HaveLen(3))
+	})
+
+	It("returns the post's account with a link to its stored picture", func() {
+		p := createPost(splitThreadsPlatform, "text-post", longBody)
+		now := time.Now().UTC()
+		_, err := db.NewInsert().Model(&models.SocialAccount{
+			ID: "acc-split", Platform: "threads", ProfileID: "p-split", Username: "acme",
+			SourceAvatarURL: "https://cdn.example.com/expired.jpg", AvatarKey: "t/x/acc-split/avatar",
+			IsActive: true, RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
+		}).Exec(tenantCtx())
+		Expect(err).NotTo(HaveOccurred())
+		_, err = db.NewUpdate().Model((*models.Post)(nil)).Set("social_account_id = ?", "acc-split").
+			Where("id = ?", p.ID).Exec(tenantCtx())
+		Expect(err).NotTo(HaveOccurred())
+		const picture = "https://pub.example.com/signed/t/x/acc-split/avatar"
+
+		_, out := split(p.ID)
+		Expect(out.Post.SocialAccount).NotTo(BeNil())
+		Expect(out.Post.SocialAccount.AvatarURL).To(Equal(picture))
+
+		resp := call("POST", "/api/posts/"+p.ID+"/restore", fiber.Map{"version_number": out.PreviousVersionNumber})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var restored struct {
+			Post models.Post `json:"post"`
+		}
+		Expect(json.NewDecoder(resp.Body).Decode(&restored)).To(Succeed())
+		Expect(restored.Post.SocialAccount).NotTo(BeNil())
+		Expect(restored.Post.SocialAccount.AvatarURL).To(Equal(picture))
 	})
 
 	It("puts every attachment on the first post", func() {

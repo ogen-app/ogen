@@ -7,6 +7,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
@@ -25,6 +26,9 @@ type PostActionsHandler struct {
 	splitSvc   *threadsplit.Service
 	activity   *activity.Recorder
 	auth       fiber.Handler
+	// avatars mints the returned post's account picture link; the zero value
+	// mints none.
+	avatars avatarLinks
 }
 
 // NewPostActionsHandler wires the clone, restore and thread split
@@ -46,6 +50,13 @@ func NewPostActionsHandler(
 		activity:   activityRec,
 		auth:       auth,
 	}
+}
+
+// WithAvatarLinks makes a returned post's account link to the stored copy of
+// its picture; without it the account's avatar_url is empty.
+func (h *PostActionsHandler) WithAvatarLinks(store storage.Storage, publicRead bool) *PostActionsHandler {
+	h.avatars = avatarLinks{store: store, publicRead: publicRead}
+	return h
 }
 
 func (h *PostActionsHandler) Register(app *fiber.App) {
@@ -130,6 +141,7 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 		activity.WithEntity("post", res.Post.ID),
 		activity.WithPayload(map[string]any{"source_post_id": c.Params("id")}),
 	)
+	h.avatars.decoratePosts(reqCtx(c), res.Post)
 	return c.Status(fiber.StatusCreated).JSON(res.Post)
 }
 
@@ -200,6 +212,7 @@ func (h *PostActionsHandler) Restore(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	h.avatars.decoratePosts(reqCtx(c), updated)
 	h.recordActivity(c, "post_restored",
 		activity.WithEntity("post", c.Params("id")),
 		activity.WithPayload(map[string]any{
@@ -291,6 +304,7 @@ func (h *PostActionsHandler) SplitThread(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	h.avatars.decoratePosts(reqCtx(c), updated)
 	h.recordActivity(c, "post_split_into_thread",
 		activity.WithEntity("post", updated.ID),
 		activity.WithPayload(map[string]any{
