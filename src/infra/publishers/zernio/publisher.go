@@ -70,7 +70,7 @@ func (p *Publisher) PlatformViews(ctx context.Context) ([]publishers.PlatformVie
 				ID:             r.ID,
 				Username:       r.Username,
 				DisplayName:    r.DisplayName,
-				AvatarURL:      r.AvatarURL,
+				AvatarKey:      r.AvatarKey,
 				IsActive:       r.IsActive,
 				ConnectedAt:    r.ConnectedAt,
 				TokenExpiresAt: r.TokenExpiresAt,

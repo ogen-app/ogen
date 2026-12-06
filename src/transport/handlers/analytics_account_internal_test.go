@@ -65,22 +65,22 @@ func TestAccountRef(t *testing.T) {
 func TestAccountLabels(t *testing.T) {
 	ctx := context.Background()
 	stub := &labelStubAccounts{rows: []models.SocialAccount{
-		{ID: "acc-1", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://cdn/acme.png"},
-		{ID: "acc-2", Username: "beta", DisplayName: "", AvatarURL: "https://cdn/beta.png"},
+		{ID: "acc-1", Username: "acme", DisplayName: "Acme Inc", SourceAvatarURL: "https://cdn/acme.png", AvatarKey: "t/x/acme.png"},
+		{ID: "acc-2", Username: "beta", DisplayName: "", SourceAvatarURL: "https://cdn/beta.png"},
 	}}
-	h := &AnalyticsHandler{accounts: stub}
+	h := &AnalyticsHandler{accounts: stub, avatars: avatarLinks{store: decorateStubStorage{}}}
 	known := h.loadAccounts(ctx, []string{"acc-1", "acc-2", "acc-missing"})
 
-	t.Run("known account carries display name and avatar", func(t *testing.T) {
+	t.Run("known account carries display name and a link to its picture's copy", func(t *testing.T) {
 		got := labelAccount("acc-1", "acme", known)
-		want := accountLabel{ID: "acc-1", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://cdn/acme.png"}
+		want := accountLabel{ID: "acc-1", Username: "acme", DisplayName: "Acme Inc", AvatarURL: signBase + "t/x/acme.png?X-Amz-Signature=abc&X-Amz-Expires=900"}
 		if got != want {
 			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	})
-	t.Run("empty display name falls back to the username", func(t *testing.T) {
+	t.Run("empty display name falls back to the username; no copy, no picture", func(t *testing.T) {
 		got := labelAccount("acc-2", "beta", known)
-		if got.DisplayName != "beta" || got.AvatarURL != "https://cdn/beta.png" {
+		if got.DisplayName != "beta" || got.AvatarURL != "" {
 			t.Fatalf("got %+v", got)
 		}
 	})

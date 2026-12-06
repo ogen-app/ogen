@@ -10,6 +10,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/storage"
 )
 
 // postAnalyticsResponse is the per-post analytics snapshot shape
@@ -83,6 +84,15 @@ type AnalyticsHandler struct {
 	insights *ttlCache[any]
 	// baselines caches the workspace-wide sample reads (see analytics_baselines.go).
 	baselines analyticsBaselines
+	// avatars mints the account labels' picture links; the zero value mints none.
+	avatars avatarLinks
+}
+
+// WithAvatarLinks makes account labels link to the stored copies of the
+// accounts' pictures; without it they carry none.
+func (h *AnalyticsHandler) WithAvatarLinks(store storage.Storage, publicRead bool) *AnalyticsHandler {
+	h.avatars = avatarLinks{store: store, publicRead: publicRead}
+	return h
 }
 
 // NewAnalyticsHandler wires the handler. followerRepo/client/profileID are

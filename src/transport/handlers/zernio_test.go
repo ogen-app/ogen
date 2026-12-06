@@ -330,16 +330,16 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 			// running the worker.
 			now := time.Now().UTC()
 			Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
-				ID:           "acc1",
-				Platform:     "linkedin",
-				ProfileID:    "p_test",
-				Username:     "alice",
-				DisplayName:  "Alice",
-				AvatarURL:    "https://example.com/a.png",
-				IsActive:     true,
-				RawJSON:      `{"_id":"acc1"}`,
-				ConnectedAt:  now,
-				LastSyncedAt: now,
+				ID:              "acc1",
+				Platform:        "linkedin",
+				ProfileID:       "p_test",
+				Username:        "alice",
+				DisplayName:     "Alice",
+				SourceAvatarURL: "https://media.licdn.com/a.png",
+				IsActive:        true,
+				RawJSON:         `{"_id":"acc1"}`,
+				ConnectedAt:     now,
+				LastSyncedAt:    now,
 			}}, nil, now)).To(Succeed())
 			Expect(store.Set(tenantCtx(), zernio.SettingLastSyncAt, now.Format(time.RFC3339))).To(Succeed())
 			Expect(store.Set(tenantCtx(), zernio.SettingLastSyncStatus, zernio.SyncStatusOK)).To(Succeed())
@@ -352,14 +352,17 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 
 			var out struct {
 				Accounts []struct {
-					ID       string `json:"id"`
-					Platform string `json:"platform"`
+					ID        string `json:"id"`
+					Platform  string `json:"platform"`
+					AvatarURL string `json:"avatarUrl"`
 				} `json:"accounts"`
 				LastSyncStatus string `json:"lastSyncStatus"`
 			}
 			Expect(json.NewDecoder(resp.Body).Decode(&out)).To(Succeed())
 			Expect(out.Accounts).To(HaveLen(1))
 			Expect(out.Accounts[0].ID).To(Equal("acc1"))
+			// No stored copy yet: no picture, never the platform's own link.
+			Expect(out.Accounts[0].AvatarURL).To(BeEmpty())
 			Expect(out.LastSyncStatus).To(Equal(zernio.SyncStatusOK))
 		})
 

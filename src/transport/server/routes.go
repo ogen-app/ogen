@@ -147,7 +147,7 @@ func registerAuthRoutes(app *fiber.App, d *deps) {
 func registerIntegrationRoutes(app *fiber.App, d *deps) {
 	z, r := d.zernio, d.r
 	handlers.NewZernioHandler(z.Integration, z.Bootstrapper, z.Settings, r.platformRepo, r.socialAccountRepo, r.postRepo, z.Worker, z.RateLimiter, d.auth, r.zernioConnectSessionRepo, d.cipher, d.cfg.AppBaseURL).
-		WithLimiter(d.entitlements.limiter).Register(app)
+		WithLimiter(d.entitlements.limiter).WithAvatarLinks(d.store, d.cfg.StoragePublicRead).Register(app)
 	handlers.NewFigmaPluginHandler(handlers.FigmaPluginDeps{
 		Pairing:       d.svc.plugins,
 		AppBaseURL:    d.cfg.AppBaseURL,
@@ -239,7 +239,8 @@ func registerCampaignRoutes(app *fiber.App, d *deps) {
 // and attachments and notes after it.
 func registerPostRoutes(app *fiber.App, d *deps) {
 	r, gk, rec := d.r, d.genkit, d.activity.recorder
-	handlers.NewPlatformsHandler(r.platformRepo, d.publishers(), r.autoPublishAllowlistRepo, r.postRepo, d.auth).Register(app)
+	handlers.NewPlatformsHandler(r.platformRepo, d.publishers(), r.autoPublishAllowlistRepo, r.postRepo, d.auth).
+		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).Register(app)
 	handlers.NewTagsHandler(r.tagRepo, d.auth).Register(app)
 
 	handlers.NewPostActionsHandler(r.postRepo, d.svc.clone, d.svc.restore, d.svc.threadSplit, rec, d.auth).Register(app)

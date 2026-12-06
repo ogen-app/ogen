@@ -115,16 +115,16 @@ func accountToRow(a Account, profileID string, now time.Time) models.SocialAccou
 		connectedAt = now
 	}
 	return models.SocialAccount{
-		ID:           a.ID,
-		Platform:     a.Platform,
-		ProfileID:    profileID,
-		Username:     a.Username,
-		DisplayName:  a.DisplayName,
-		AvatarURL:    a.AvatarURL,
-		IsActive:     a.IsActive,
-		RawJSON:      raw,
-		ConnectedAt:  connectedAt,
-		LastSyncedAt: now,
+		ID:              a.ID,
+		Platform:        a.Platform,
+		ProfileID:       profileID,
+		Username:        a.Username,
+		DisplayName:     a.DisplayName,
+		SourceAvatarURL: a.AvatarURL,
+		IsActive:        a.IsActive,
+		RawJSON:         raw,
+		ConnectedAt:     connectedAt,
+		LastSyncedAt:    now,
 	}
 }
 
@@ -135,7 +135,7 @@ func accountToRow(a Account, profileID string, now time.Time) models.SocialAccou
 func fieldsDiffer(local, remote models.SocialAccount) bool {
 	return local.Username != remote.Username ||
 		local.DisplayName != remote.DisplayName ||
-		local.AvatarURL != remote.AvatarURL ||
+		local.SourceAvatarURL != remote.SourceAvatarURL ||
 		local.IsActive != remote.IsActive ||
 		local.Platform != remote.Platform
 }

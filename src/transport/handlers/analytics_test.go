@@ -76,7 +76,8 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 		ph.Register(app)
 		// GET /:id/analytics now lives on the insights handler.
 		handlers.NewPostInsightsHandler(postRepo, nil, nil, analyticsRepo, nil, nil, auth).Register(app)
-		handlers.NewAnalyticsHandler(analyticsRepo, nil, postRepo, repository.NewPlatformRepository(db), socialAccountRepo, campaignRepo, nil, nil, auth).Register(app)
+		handlers.NewAnalyticsHandler(analyticsRepo, nil, postRepo, repository.NewPlatformRepository(db), socialAccountRepo, campaignRepo, nil, nil, auth).
+			WithAvatarLinks(&stubStorage{}, false).Register(app)
 
 		// Auth user + login.
 		createdUser := seedTenantUser(db, "Admin", "admin@example.com", "admin-password")
@@ -381,11 +382,14 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 	})
 
 	Describe("account labels on /performers and /analytics/posts/:id", func() {
-		seedLabelledAccount := func(id, username, displayName, avatar string, deleted bool) {
+		// avatarKey is the stored copy of the picture; every account also has
+		// the platform's own link, which a label must never carry.
+		seedLabelledAccount := func(id, username, displayName, avatarKey string, deleted bool) {
 			now := time.Now().UTC()
 			a := &models.SocialAccount{
 				ID: id, Platform: "linkedin", ProfileID: "prof-1",
-				Username: username, DisplayName: displayName, AvatarURL: avatar,
+				Username: username, DisplayName: displayName,
+				SourceAvatarURL: "https://media.licdn.com/expired.png", AvatarKey: avatarKey,
 				IsActive: true, RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
 			}
 			if deleted {
@@ -426,8 +430,8 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 
 		It("labels performers rows from social_accounts, keeping disconnected accounts and falling back on a missing row", func() {
 			published := time.Now().UTC().Add(-48 * time.Hour)
-			seedLabelledAccount("acc-live", "acme", "Acme Inc", "https://cdn/acme.png", false)
-			seedLabelledAccount("acc-gone", "oldco", "Old Co", "https://cdn/old.png", true)
+			seedLabelledAccount("acc-live", "acme", "Acme Inc", "t/x/acme.png", false)
+			seedLabelledAccount("acc-gone", "oldco", "Old Co", "", true)
 			for _, p := range []struct{ id, acc, user string }{
 				{"p-live", "acc-live", "acme"},
 				{"p-gone", "acc-gone", "oldco"},
@@ -454,14 +458,14 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 			for _, r := range body.Data.Best {
 				got[r.PostID] = r.Account
 			}
-			Expect(got).To(HaveKeyWithValue("p-live", account{ID: "acc-live", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://cdn/acme.png"}))
-			Expect(got).To(HaveKeyWithValue("p-gone", account{ID: "acc-gone", Username: "oldco", DisplayName: "Old Co", AvatarURL: "https://cdn/old.png"}))
+			Expect(got).To(HaveKeyWithValue("p-live", account{ID: "acc-live", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://pub.example.com/signed/t/x/acme.png"}))
+			Expect(got).To(HaveKeyWithValue("p-gone", account{ID: "acc-gone", Username: "oldco", DisplayName: "Old Co"}))
 			Expect(got).To(HaveKeyWithValue("p-unknown", account{ID: "acc-unknown", Username: "ghost", DisplayName: "ghost"}))
 		})
 
 		It("labels the post-statistics header from social_accounts", func() {
 			published := time.Now().UTC().Add(-48 * time.Hour)
-			seedLabelledAccount("acc-live", "acme", "Acme Inc", "https://cdn/acme.png", false)
+			seedLabelledAccount("acc-live", "acme", "Acme Inc", "t/x/acme.png", false)
 			seedPost("p-stat", models.PublisherZernio, "z-stat", published)
 			seedOwnedSnapshot("p-stat", "z-stat", "acc-live", "acme", published)
 
@@ -475,7 +479,7 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 				} `json:"data"`
 			}
 			Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
-			Expect(body.Data.Post.Account).To(Equal(account{ID: "acc-live", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://cdn/acme.png"}))
+			Expect(body.Data.Post.Account).To(Equal(account{ID: "acc-live", Username: "acme", DisplayName: "Acme Inc", AvatarURL: "https://pub.example.com/signed/t/x/acme.png"}))
 		})
 	})
 
@@ -634,7 +638,7 @@ var _ = Describe("Analytics endpoints", Ordered, func() {
 		seedAccount := func(id, platform, profileID string) {
 			_, err := db.NewInsert().Model(&models.SocialAccount{
 				ID: id, Platform: platform, ProfileID: profileID,
-				Username: "acme", DisplayName: "Acme", AvatarURL: "",
+				Username: "acme", DisplayName: "Acme",
 				IsActive: true, RawJSON: "{}",
 				ConnectedAt: time.Now().UTC(), LastSyncedAt: time.Now().UTC(),
 			}).Exec(tenantCtx())

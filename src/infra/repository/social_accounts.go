@@ -94,6 +94,26 @@ type TenantProfile struct {
 	ProfileID string `bun:"profile_id"`
 }
 
+// AvatarCopyRepository is what the avatar copier reads and writes on
+// social_accounts: the accounts whose current picture link has no copy yet,
+// and the outcome of each attempt. Every call is scoped to the tenant in ctx.
+type AvatarCopyRepository interface {
+	// ListAvatarBacklog returns up to limit active accounts whose picture
+	// link has no copy and has failed fewer than maxFailures times.
+	ListAvatarBacklog(ctx context.Context, maxFailures, limit int) ([]models.SocialAccount, error)
+	// SetAvatarCopy records key as the copy of the account's picture made
+	// from source, but only while source is still the account's link. It
+	// reports whether the row was updated.
+	SetAvatarCopy(ctx context.Context, id, source, key string) (bool, error)
+	// RecordAvatarCopyFailure counts a failed copy of source, unless the
+	// account's link has changed since.
+	RecordAvatarCopyFailure(ctx context.Context, id, source string) error
+}
+
+func NewAvatarCopyRepository(db *bun.DB) AvatarCopyRepository {
+	return &socialAccountRepository{db: db}
+}
+
 type socialAccountRepository struct {
 	db *bun.DB
 }
@@ -240,6 +260,10 @@ func (r *socialAccountRepository) ApplyPlan(
 				Set("username = EXCLUDED.username").
 				Set("display_name = EXCLUDED.display_name").
 				Set("avatar_url = EXCLUDED.avatar_url").
+				// A new picture link gets a fresh set of copy attempts; the
+				// copy itself (avatar_key) is served until a copy of the new link
+				// replaces it.
+				Set("avatar_copy_failures = CASE WHEN sa.avatar_url = EXCLUDED.avatar_url THEN sa.avatar_copy_failures ELSE 0 END").
 				Set("is_active = EXCLUDED.is_active").
 				Set("raw_json = EXCLUDED.raw_json").
 				Set("last_synced_at = EXCLUDED.last_synced_at").
@@ -259,4 +283,45 @@ func (r *socialAccountRepository) ApplyPlan(
 		}
 		return nil
 	})
+}
+
+func (r *socialAccountRepository) ListAvatarBacklog(ctx context.Context, maxFailures, limit int) ([]models.SocialAccount, error) {
+	var out []models.SocialAccount
+	if err := r.db.NewSelect().Model(&out).
+		Where("sa.deleted_at IS NULL").
+		Where("sa.avatar_url <> ''").
+		Where("sa.avatar_url <> sa.avatar_key_source").
+		Where("sa.avatar_copy_failures < ?", maxFailures).
+		OrderExpr("sa.connected_at DESC").
+		Limit(limit).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *socialAccountRepository) SetAvatarCopy(ctx context.Context, id, source, key string) (bool, error) {
+	res, err := r.db.NewUpdate().Model((*models.SocialAccount)(nil)).
+		Set("avatar_key = ?", key).
+		Set("avatar_key_source = ?", source).
+		Where("id = ?", id).
+		Where("avatar_url = ?", source).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (r *socialAccountRepository) RecordAvatarCopyFailure(ctx context.Context, id, source string) error {
+	_, err := r.db.NewUpdate().Model((*models.SocialAccount)(nil)).
+		Set("avatar_copy_failures = avatar_copy_failures + 1").
+		Where("id = ?", id).
+		Where("avatar_url = ?", source).
+		Exec(ctx)
+	return err
 }
