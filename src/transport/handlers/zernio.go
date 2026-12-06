@@ -17,6 +17,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/crypto/envelope"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/jobs"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
@@ -58,11 +59,21 @@ type ZernioHandler struct {
 	// limiter caps connected accounts (connected_accounts) before a connect
 	// link is issued; nil skips the check.
 	limiter *entitlements.Limiter
+
+	// avatars mints the accounts' picture links; the zero value mints none.
+	avatars avatarLinks
 }
 
 // WithLimiter enforces the connected_accounts entitlement on connect links.
 func (h *ZernioHandler) WithLimiter(l *entitlements.Limiter) *ZernioHandler {
 	h.limiter = l
+	return h
+}
+
+// WithAvatarLinks makes the accounts' avatarUrl link to the stored copies of
+// their pictures; without it avatarUrl is empty.
+func (h *ZernioHandler) WithAvatarLinks(store storage.Storage, publicRead bool) *ZernioHandler {
+	h.avatars = avatarLinks{store: store, publicRead: publicRead}
 	return h
 }
 
@@ -392,7 +403,7 @@ func (h *ZernioHandler) ListAccounts(c *fiber.Ctx) error {
 				Platform:     a.Platform,
 				Username:     a.Username,
 				DisplayName:  a.DisplayName,
-				AvatarURL:    a.AvatarURL,
+				AvatarURL:    h.avatars.url(reqCtx(c), a.AvatarKey),
 				IsActive:     a.IsActive,
 				ConnectedAt:  a.ConnectedAt,
 				LastSyncedAt: a.LastSyncedAt,

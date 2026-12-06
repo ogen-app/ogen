@@ -23,12 +23,25 @@ type SocialAccount struct {
 	ProfileID    string     `bun:"profile_id,notnull"    json:"profile_id"`
 	Username     string     `bun:"username,notnull"      json:"username"`
 	DisplayName  string     `bun:"display_name,notnull"  json:"display_name"`
-	AvatarURL    string     `bun:"avatar_url,notnull"    json:"avatar_url"`
 	IsActive     bool       `bun:"is_active,notnull"     json:"is_active"`
 	RawJSON      string     `bun:"raw_json,notnull"      json:"-"`
 	ConnectedAt  time.Time  `bun:"connected_at,notnull"  json:"connected_at"`
 	LastSyncedAt time.Time  `bun:"last_synced_at,notnull" json:"last_synced_at"`
 	DeletedAt    *time.Time `bun:"deleted_at,nullzero"   json:"deleted_at,omitempty"`
+
+	// Picture. SourceAvatarURL is the link Zernio reports; it points at the
+	// platform's CDN and expires (Zernio keeps the link it got at connect), so
+	// it is never sent to a client. AvatarKey is our stored copy, made from the
+	// link in AvatarKeySource and empty until a copy succeeds;
+	// AvatarCopyFailures counts the failed attempts at the current link. The
+	// copy columns are kept out of the reconciler's upsert set so a sync never
+	// overwrites them. AvatarURL is a link to the copy, minted per read by the
+	// handler that returns the account, and empty when there is no copy.
+	SourceAvatarURL    string `bun:"avatar_url,notnull"           json:"-"`
+	AvatarKey          string `bun:"avatar_key,notnull"           json:"-"`
+	AvatarKeySource    string `bun:"avatar_key_source,notnull"    json:"-"`
+	AvatarCopyFailures int    `bun:"avatar_copy_failures,notnull" json:"-"`
+	AvatarURL          string `bun:"-"                            json:"avatar_url"`
 
 	// Health snapshot. Populated by the detect_expiring_connections
 	// sweep from Zernio's GET /v1/accounts/health; all nullable and NULL until

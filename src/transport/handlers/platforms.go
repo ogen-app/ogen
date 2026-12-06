@@ -13,6 +13,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/publishers"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
@@ -21,6 +22,7 @@ type PlatformsHandler struct {
 	publishers []publishers.Publisher
 	allowlist  repository.AutoPublishAllowlistRepository
 	scheduled  ScheduledCounter
+	avatars    avatarLinks
 	auth       fiber.Handler
 }
 
@@ -46,6 +48,13 @@ func NewPlatformsHandler(
 	auth fiber.Handler,
 ) *PlatformsHandler {
 	return &PlatformsHandler{repo: repo, publishers: pubs, allowlist: allowlist, scheduled: scheduled, auth: auth}
+}
+
+// WithAvatarLinks makes the accounts' avatar_url link to the stored copies of
+// their pictures; without it avatar_url is empty.
+func (h *PlatformsHandler) WithAvatarLinks(store storage.Storage, publicRead bool) *PlatformsHandler {
+	h.avatars = avatarLinks{store: store, publicRead: publicRead}
+	return h
 }
 
 func (h *PlatformsHandler) Register(app *fiber.App) {
@@ -244,7 +253,7 @@ func (h *PlatformsHandler) collectPublisherViews(ctx context.Context, platforms 
 				continue
 			}
 			_, autoPublish := allowSet[v.PublisherPlatformID]
-			accounts := toAccountViews(v.Accounts, waiting)
+			accounts := toAccountViews(ctx, v.Accounts, waiting, h.avatars)
 			out[matchID] = append(out[matchID], publisherView{
 				ID:                 pub.ID(),
 				Name:               pub.Name(),
@@ -342,15 +351,16 @@ func (h *PlatformsHandler) waitingPosts(ctx context.Context, byPub [][]publisher
 }
 
 // toAccountViews projects publisher accounts onto the wire shape, with the
-// posts waiting on each when waiting has them; the result is never nil.
-func toAccountViews(in []publishers.Account, waiting map[string]int) []accountView {
+// posts waiting on each when waiting has them and a link to each picture's
+// copy; the result is never nil.
+func toAccountViews(ctx context.Context, in []publishers.Account, waiting map[string]int, avatars avatarLinks) []accountView {
 	out := make([]accountView, 0, len(in))
 	for _, a := range in {
 		v := accountView{
 			ID:             a.ID,
 			Username:       a.Username,
 			DisplayName:    a.DisplayName,
-			AvatarURL:      a.AvatarURL,
+			AvatarURL:      avatars.url(ctx, a.AvatarKey),
 			IsActive:       a.IsActive,
 			ConnectedAt:    a.ConnectedAt,
 			TokenExpiresAt: a.TokenExpiresAt,

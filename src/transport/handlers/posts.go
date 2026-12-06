@@ -553,8 +553,15 @@ type PostsOptions struct {
 // deployment opted in to public reads. A signed cover expires with
 // PresignedURLTTL; the next read of the list mints a fresh one. Best-effort: a
 // failed lookup is logged and leaves the posts without covers rather than
-// failing the read, since the card simply falls back to no picture.
+// failing the read, since the card simply falls back to no picture. The
+// post's account gets a link to the stored copy of its picture the same way.
 func (h *PostsHandler) decorateCovers(c *fiber.Ctx, posts []models.Post) {
+	avatars := avatarLinks{store: h.storage, publicRead: h.publicRead}
+	for i := range posts {
+		if a := posts[i].SocialAccount; a != nil {
+			a.AvatarURL = avatars.url(reqCtx(c), a.AvatarKey)
+		}
+	}
 	if h.storage == nil || h.attachmentRepo == nil || len(posts) == 0 {
 		return
 	}

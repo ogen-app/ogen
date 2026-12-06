@@ -108,6 +108,10 @@ type Worker struct {
 	rlMu           sync.Mutex
 	rateLimitUntil time.Time
 
+	// avatars copies the tenant's new account pictures after each sync; nil
+	// copies none. Set before Run.
+	avatars AvatarCopier
+
 	// profileRefreshed records, per tenant, when the profile meta was last
 	// re-read from Zernio (see refreshProfileMeta).
 	profileMu        sync.Mutex
@@ -117,6 +121,9 @@ type Worker struct {
 const (
 	// syncParallelism caps how many tenants one sweep syncs at once.
 	syncParallelism = 4
+	// avatarCopyBudget caps the account-picture copies one tick makes, so a
+	// slow download never holds the sweep; the rest wait for the next tick.
+	avatarCopyBudget = 45 * time.Second
 	// profileRefreshEvery bounds how often a tenant's profile meta is re-read;
 	// it changes only when the profile is renamed.
 	profileRefreshEvery = time.Hour
@@ -127,6 +134,19 @@ const (
 // lock (the default) always sweeps.
 func (w *Worker) SetSweepLock(lock func(context.Context) (release func(), ok bool)) {
 	w.sweepLock = lock
+}
+
+// AvatarCopier copies the pictures of the accounts of the tenant in ctx whose
+// current link has no copy yet. *avatarcopy.Service implements it.
+type AvatarCopier interface {
+	CopyPending(ctx context.Context) error
+}
+
+// SetAvatarCopier makes every sync tick copy the tenant's new account
+// pictures once the accounts are saved: right after a connect the platform's
+// link is fresh, and it expires soon after. Call before Run.
+func (w *Worker) SetAvatarCopier(c AvatarCopier) {
+	w.avatars = c
 }
 
 func NewWorker(
@@ -459,6 +479,7 @@ func (w *Worker) tick(ctx context.Context) error {
 	}
 
 	w.refreshProfileMeta(ctx, profileID)
+	w.copyAvatars(ctx)
 
 	w.recordSyncStatus(ctx, nil)
 	w.publishSyncEvent(ctx, EventTypeSyncOK, fmt.Sprintf("upserts=%d soft_deletes=%d", len(plan.Upserts), len(plan.SoftDeleteIDs)))
@@ -470,6 +491,21 @@ func (w *Worker) tick(ctx context.Context) error {
 		"accounts_updated", updated,
 		"accounts_removed", removed)
 	return nil
+}
+
+// copyAvatars copies the tenant's new account pictures within
+// avatarCopyBudget. A failure is logged; it never fails the tick.
+func (w *Worker) copyAvatars(ctx context.Context) {
+	if w.avatars == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, avatarCopyBudget)
+	defer cancel()
+	if err := w.avatars.CopyPending(ctx); err != nil {
+		slog.WarnContext(ctx, "account picture copies skipped",
+			logging.AttrComponent, "zernio.worker",
+			logging.AttrError, err)
+	}
 }
 
 // handleRateLimit doubles the next interval, capped at the documented 5m.

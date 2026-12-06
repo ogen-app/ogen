@@ -244,7 +244,7 @@ func (r *ztRig) seedAccount(tenantID, profileID, id, username string) {
 	now := time.Now().UTC()
 	acct := models.SocialAccount{
 		ID: id, Platform: "linkedin", ProfileID: profileID,
-		Username: username, DisplayName: username, AvatarURL: "", IsActive: true,
+		Username: username, DisplayName: username, IsActive: true,
 		RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
 	}
 	err := r.accounts.ApplyPlan(tenantctx.With(context.Background(), tenantID), []models.SocialAccount{acct}, nil, now)

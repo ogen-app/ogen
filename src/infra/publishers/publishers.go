@@ -73,7 +73,9 @@ type Account struct {
 	ID          string
 	Username    string
 	DisplayName string
-	AvatarURL   string
+	// AvatarKey is the stored copy of the account's picture; empty when
+	// there is none.
+	AvatarKey   string
 	IsActive    bool
 	ConnectedAt time.Time
 	// TokenExpiresAt is when the account's token lapses; nil when the

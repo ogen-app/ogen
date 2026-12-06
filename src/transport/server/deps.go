@@ -33,6 +33,7 @@ import (
 	activityreport "github.com/ogen-app/ogen/src/usecase/activity/report"
 	"github.com/ogen-app/ogen/src/usecase/assetanalysis"
 	"github.com/ogen-app/ogen/src/usecase/assets"
+	"github.com/ogen-app/ogen/src/usecase/avatarcopy"
 	"github.com/ogen-app/ogen/src/usecase/billing"
 	"github.com/ogen-app/ogen/src/usecase/branddistill"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/create"
@@ -133,9 +134,10 @@ func (d *deps) phases() []func(context.Context) error {
 	return []func(context.Context) error{
 		d.initEntitlements,
 		d.initMetering,
-		d.startZernio,
 		d.initStorage,
 		d.initGRPCClients,
+		// After storage and image-service: the sync copies account pictures.
+		d.startZernio,
 		d.initIngestion,
 		d.initBilling,
 		d.initJobs,
@@ -177,7 +179,8 @@ func (d *deps) initMetering(context.Context) error {
 // startZernio starts the Zernio runtime. Ping, profile bootstrap and the sync
 // worker run in the background, so boot never blocks on Zernio.
 func (d *deps) startZernio(ctx context.Context) error {
-	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey))
+	avatars := avatarcopy.New(repository.NewAvatarCopyRepository(d.db), d.store, d.clients.previewRenderer())
+	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey), avatars)
 	d.shutdown.add(stageIntegrations, func() error {
 		d.zernio.shutdown()
 		return nil
@@ -293,7 +296,8 @@ func (d *deps) initServices(context.Context) error {
 	// transaction.
 	d.svc.withdraw = withdraw.New(d.db, r.postRepo, r.campaignRepo, r.postLogRepo, d.enqueuer, d.activity.recorder)
 
-	d.analytics = handlers.NewAnalyticsHandler(r.postAnalyticsRepo, r.followerStatsRepo, r.postRepo, r.platformRepo, r.socialAccountRepo, r.campaignRepo, d.zernio.Integration.Client, d.zernioProfileID, d.auth)
+	d.analytics = handlers.NewAnalyticsHandler(r.postAnalyticsRepo, r.followerStatsRepo, r.postRepo, r.platformRepo, r.socialAccountRepo, r.campaignRepo, d.zernio.Integration.Client, d.zernioProfileID, d.auth).
+		WithAvatarLinks(d.store, d.cfg.StoragePublicRead)
 
 	d.svc.signupAccess = NewSignupAccessService(d.db, d.cfg, d.enqueuer)
 	d.svc.signup = signup.New(d.db, r.accountRepo, r.tenantRepo)

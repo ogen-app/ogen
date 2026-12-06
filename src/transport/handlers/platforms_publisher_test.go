@@ -57,7 +57,8 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		handlers.NewUsersHandler(db, userRepo, repository.NewAccountRepository(db), settingRepo, auth, nil, nil).Register(app)
 		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
-		handlers.NewPlatformsHandler(platformRepo, pubs, allowlistRepo, nil, auth).Register(app)
+		handlers.NewPlatformsHandler(platformRepo, pubs, allowlistRepo, nil, auth).
+			WithAvatarLinks(&stubStorage{}, false).Register(app)
 
 		seedTenantUser(db, "Admin", "admin@example.com", "admin-password")
 
@@ -229,17 +230,21 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 
 			now := time.Now().UTC()
 			Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
-				ID:           "acc1",
-				Platform:     "linkedin", // Zernio's platform identifier
-				ProfileID:    "p_test",
-				Username:     "ogen-team",
-				DisplayName:  "Ogen",
-				AvatarURL:    "https://example.com/a.png",
-				IsActive:     true,
-				RawJSON:      "{}",
-				ConnectedAt:  now,
-				LastSyncedAt: now,
+				ID:              "acc1",
+				Platform:        "linkedin", // Zernio's platform identifier
+				ProfileID:       "p_test",
+				Username:        "ogen-team",
+				DisplayName:     "Ogen",
+				SourceAvatarURL: "https://media.licdn.com/a.png",
+				IsActive:        true,
+				RawJSON:         "{}",
+				ConnectedAt:     now,
+				LastSyncedAt:    now,
 			}}, nil, now)).To(Succeed())
+			// The picture is served from our copy, never from the platform's link.
+			set, err := repository.NewAvatarCopyRepository(db).SetAvatarCopy(tenantCtx(), "acc1", "https://media.licdn.com/a.png", "t/x/acc1/avatar")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(set).To(BeTrue())
 
 			req := httptest.NewRequest("GET", "/api/platforms/linkedin", nil)
 			req.AddCookie(authCookie)
@@ -258,6 +263,7 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 			Expect(acc["id"]).To(Equal("acc1"))
 			Expect(acc["username"]).To(Equal("ogen-team"))
 			Expect(acc["display_name"]).To(Equal("Ogen"))
+			Expect(acc["avatar_url"]).To(Equal("https://pub.example.com/signed/t/x/acc1/avatar"))
 			Expect(acc["is_active"]).To(Equal(true))
 		})
 	})

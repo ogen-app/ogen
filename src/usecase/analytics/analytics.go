@@ -63,6 +63,9 @@ type Service struct {
 	// InsightCache reuses a live insight read by key; nil reads the
 	// publisher each time. The HTTP handler passes its cache.
 	InsightCache func(ctx context.Context, key string, load func(context.Context) (any, error)) (any, error)
+	// AvatarURL links to the stored copy of an account's picture at key, or
+	// returns "" (nil: no account labels carry a picture).
+	AvatarURL func(ctx context.Context, key string) string
 }
 
 // Scope is what a read is narrowed to: platforms and/or one campaign. A nil
@@ -451,6 +454,9 @@ func (s *Service) LoadAccounts(ctx context.Context, ids []string) map[string]mod
 		return out
 	}
 	for _, a := range rows {
+		if s.AvatarURL != nil {
+			a.AvatarURL = s.AvatarURL(ctx, a.AvatarKey)
+		}
 		out[a.ID] = a
 	}
 	return out

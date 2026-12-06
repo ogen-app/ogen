@@ -251,7 +251,7 @@ func TestPlatformIndexMatch(t *testing.T) {
 			t.Errorf("match(%+v) = %q,%v want %q,%v", tt.view, id, ok, tt.wantID, tt.wantOK)
 		}
 	}
-	if got := toAccountViews(nil, nil); got == nil || len(got) != 0 {
+	if got := toAccountViews(t.Context(), nil, nil, avatarLinks{}); got == nil || len(got) != 0 {
 		t.Errorf("toAccountViews(nil, nil) = %#v, want empty non-nil", got)
 	}
 }
@@ -277,11 +277,11 @@ func TestPlatformsAccountsWaitingAndExpiry(t *testing.T) {
 	}}
 	h := &PlatformsHandler{scheduled: scheduledCounts{counts: []repository.ScheduledCount{{PlatformID: li, Count: 2}}}}
 	waiting := h.waitingPosts(t.Context(), byPub)
-	views := toAccountViews(byPub[0][0].Accounts, waiting)
+	views := toAccountViews(t.Context(), byPub[0][0].Accounts, waiting, avatarLinks{})
 	if len(views) != 1 || views[0].WaitingPosts == nil || *views[0].WaitingPosts != 2 || views[0].TokenExpiresAt == nil || !views[0].TokenExpiresAt.Equal(expires) {
 		t.Fatalf("linkedin = %+v", views)
 	}
-	if ig := toAccountViews(byPub[0][1].Accounts, waiting); ig[0].WaitingPosts == nil || *ig[0].WaitingPosts != 0 || ig[0].TokenExpiresAt != nil {
+	if ig := toAccountViews(t.Context(), byPub[0][1].Accounts, waiting, avatarLinks{}); ig[0].WaitingPosts == nil || *ig[0].WaitingPosts != 0 || ig[0].TokenExpiresAt != nil {
 		t.Fatalf("instagram = %+v, want 0 waiting and no expiry", ig)
 	}
 
