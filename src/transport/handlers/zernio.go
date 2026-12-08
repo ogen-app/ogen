@@ -66,6 +66,7 @@ type ZernioHandler struct {
 	// telegramChats and telegramBot back the Telegram connect endpoints.
 	access        *platformaccess.Checker
 	telegramChats telegramChats
+	telegramCodes repository.TelegramCodeSessionRepository
 	telegramBot   string
 
 	// avatars mints the accounts' picture links; the zero value mints none.

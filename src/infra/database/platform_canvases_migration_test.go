@@ -23,8 +23,8 @@ func TestPlatformCanvasSeed(t *testing.T) {
 	if err := db.NewSelect().Model(&rows).Scan(ctx); err != nil {
 		t.Fatalf("list platforms: %v", err)
 	}
-	if len(rows) != 9 {
-		t.Fatalf("seeded platforms = %d, want 9", len(rows))
+	if len(rows) != 10 {
+		t.Fatalf("seeded platforms = %d, want 10", len(rows))
 	}
 
 	for i := range rows {

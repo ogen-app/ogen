@@ -1,11 +1,52 @@
 package clone
 
 import (
+	"context"
+	"database/sql"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/tenantctx"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 )
+
+type stubPlatforms struct {
+	repository.PlatformRepository
+	byID map[string]*models.Platform
+}
+
+func (s stubPlatforms) GetByID(_ context.Context, id string) (*models.Platform, error) {
+	if p, ok := s.byID[id]; ok {
+		return p, nil
+	}
+	return nil, sql.ErrNoRows
+}
+
+type stubGroups struct{}
+
+func (stubGroups) ListByTenant(context.Context, string) ([]models.TenantGroup, error) {
+	return nil, nil
+}
+
+func TestResolveTargetRefusesHiddenPlatform(t *testing.T) {
+	platforms := stubPlatforms{byID: map[string]*models.Platform{
+		"li": {ID: "li", Enabled: true, PostTypes: models.PostTypeMap{"text-post": "Text"}},
+		"tg": {ID: "tg", Enabled: true, AllowedGroupIDs: models.StringSlice{"internal"}, PostTypes: models.PostTypeMap{"text-post": "Text"}},
+	}}
+	svc := (&Service{platforms: platforms}).WithAccess(platformaccess.New(stubGroups{}))
+	src := &models.Post{PlatformID: "li", PlatformPostType: "text-post"}
+	ctx := tenantctx.With(t.Context(), "t1")
+
+	if _, err := svc.resolveTarget(ctx, src, Options{TargetPlatformID: "tg"}); !errors.Is(err, ErrInvalidPlatform) {
+		t.Fatalf("clone onto a group-limited platform: err = %v, want ErrInvalidPlatform", err)
+	}
+	if _, err := svc.resolveTarget(ctx, src, Options{}); err != nil {
+		t.Fatalf("same-platform clone: %v", err)
+	}
+}
 
 func TestBuildCloneTelegramOptions(t *testing.T) {
 	src := &models.Post{

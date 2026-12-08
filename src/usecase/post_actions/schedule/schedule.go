@@ -457,8 +457,16 @@ func (s *Service) checkAccountSelection(ctx context.Context, post *models.Post, 
 	case accountselect.Resolved:
 		// A Telegram chat whose bot lost its admin rights fails every post
 		// until the bot is back; scheduling more would only queue failures.
-		if res.Account != nil && res.Account.PublishIssue == models.PublishIssueBotNotAdmin {
+		if res.Account == nil {
+			return nil
+		}
+		if res.Account.PublishIssue == models.PublishIssueBotNotAdmin {
 			return &AccountSelectionError{Reason: ReasonTelegramChatUnreachable, Platform: zernioPlatform}
+		}
+		// A topic saved before the account was known must fit the account
+		// the post goes out on.
+		if errors.Is(platforms.ValidateOptions(zernioPlatform, res.Account.ChatType, post.PlatformOptions), platforms.ErrTopicNeedsGroup) {
+			return &AccountSelectionError{Reason: platforms.ErrTopicNeedsGroup.Error(), Platform: zernioPlatform}
 		}
 		return nil
 	default:

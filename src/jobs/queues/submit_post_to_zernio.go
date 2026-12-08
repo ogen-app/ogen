@@ -686,6 +686,12 @@ func (p *SubmitPostProcessor) resolveAccountID(ctx context.Context, post *models
 	// publish with, or terminal-fails the job for every rule violation.
 	switch res.Outcome {
 	case accountselect.Resolved:
+		// A forum topic only exists in a supergroup: one saved before the
+		// account was known is checked against the account chosen now.
+		if res.Account != nil && errors.Is(platforms.ValidateOptions(zernioPlatform, res.Account.ChatType, post.PlatformOptions), platforms.ErrTopicNeedsGroup) {
+			return "", p.terminal(ctx, post, platforms.ErrTopicNeedsGroup.Error(),
+				fmt.Sprintf("account %s is a Telegram %s; forum topics need a supergroup", res.Account.ID, res.Account.ChatType))
+		}
 		return res.AccountID, nil
 	case accountselect.Unavailable:
 		return "", p.terminal(ctx, post, "account_unavailable",

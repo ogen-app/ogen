@@ -42,11 +42,15 @@ type Zernio interface {
 	UnpublishPost(ctx context.Context, postID, platform, accountID string) error
 }
 
-// Posts writes the changed columns of a post still held by the same Zernio
-// submission; repository.PostRepository satisfies it.
+// Posts writes the changed columns of a post still live under the same Zernio
+// post; repository.LivePostRepository satisfies it.
 type Posts interface {
-	UpdateSubmission(ctx context.Context, post *models.Post, heldID string, columns ...string) (bool, error)
+	UpdateLive(ctx context.Context, post *models.Post, heldID string, columns ...string) (bool, error)
 }
+
+// ErrMovedOn: the post changed while the network was being updated (deleted,
+// or deleted from the chat by another request), so Ogen didn't save over it.
+var ErrMovedOn = errors.New("post_changed")
 
 // Versions saves post versions; repository.PostVersionRepository satisfies it.
 type Versions interface {
@@ -119,8 +123,12 @@ func (s *Service) Edit(ctx context.Context, post *models.Post, content string) e
 	}
 	post.Content = content
 	post.UpdatedAt = s.now()
-	if _, err := s.Posts.UpdateSubmission(ctx, post, post.PublisherPostID, "content", "updated_at"); err != nil {
+	ok, err := s.Posts.UpdateLive(ctx, post, post.PublisherPostID, "content", "updated_at")
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return ErrMovedOn
 	}
 	return s.version(ctx, post, content, NoteLiveEdited)
 }
@@ -141,8 +149,14 @@ func (s *Service) Unpublish(ctx context.Context, post *models.Post) error {
 	}
 	post.UnpublishedAt = &now
 	post.UpdatedAt = now
-	_, err = s.Posts.UpdateSubmission(ctx, post, post.PublisherPostID, "unpublished_at", "updated_at")
-	return err
+	ok, err := s.Posts.UpdateLive(ctx, post, post.PublisherPostID, "unpublished_at", "updated_at")
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrMovedOn
+	}
+	return nil
 }
 
 func (s *Service) version(ctx context.Context, post *models.Post, content, note string) error {

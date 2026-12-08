@@ -99,19 +99,34 @@ func telegramBlockLine(line string) string {
 var (
 	reSpoiler   = regexp.MustCompile(`\|\|([^|\s](?:[^|]*[^|\s])?)\|\|`)
 	reAutolinkE = regexp.MustCompile(`&lt;((?:https?|mailto):.+?)&gt;`)
-	reCodeMask  = regexp.MustCompile("\x01(\\d+)\x01")
+	reHeld      = regexp.MustCompile("\x01(\\d+)\x01")
 )
 
-// telegramInline renders a line's inline Markdown as Telegram HTML. Escapes
-// and code spans are masked first so nothing inside them is read as markup.
+// placeholderBytes are the bytes telegramInline uses to hold markup aside
+// while the emphasis rules run; they are removed from the input first, so
+// text can't forge a placeholder.
+const placeholderBytes = "\x00\x01"
+
+// telegramInline renders a line's inline Markdown as Telegram HTML. Escapes,
+// code spans and link targets are held aside first, so emphasis rules never
+// touch code or a URL; a link's label is still formatted.
 func telegramInline(input string) string {
-	s := reEscaped.ReplaceAllStringFunc(input, func(m string) string {
+	s := strings.Map(func(r rune) rune {
+		if strings.ContainsRune(placeholderBytes, r) {
+			return -1
+		}
+		return r
+	}, input)
+	s = reEscaped.ReplaceAllStringFunc(s, func(m string) string {
 		return maskChar + strconv.Itoa(int(m[1])) + maskChar
 	})
-	var codes []string
+	var held []string
+	hold := func(markup string) string {
+		held = append(held, markup)
+		return "\x01" + strconv.Itoa(len(held)-1) + "\x01"
+	}
 	s = reCode.ReplaceAllStringFunc(s, func(m string) string {
-		codes = append(codes, "<code>"+html.EscapeString(m[1:len(m)-1])+"</code>")
-		return "\x01" + strconv.Itoa(len(codes)-1) + "\x01"
+		return hold("<code>" + html.EscapeString(m[1:len(m)-1]) + "</code>")
 	})
 	s = html.EscapeString(s)
 
@@ -119,12 +134,16 @@ func telegramInline(input string) string {
 	s = reLink.ReplaceAllStringFunc(s, func(m string) string {
 		g := reLink.FindStringSubmatch(m)
 		text, href := g[1], g[2]
+		open := `<a href="` + strings.ReplaceAll(href, `"`, "&quot;") + `">`
 		if text == "" {
-			text = href
+			return hold(open + href + "</a>")
 		}
-		return `<a href="` + strings.ReplaceAll(href, `"`, "&quot;") + `">` + text + "</a>"
+		return hold(open) + text + "</a>"
 	})
-	s = reAutolinkE.ReplaceAllString(s, `<a href="$1">$1</a>`)
+	s = reAutolinkE.ReplaceAllStringFunc(s, func(m string) string {
+		url := reAutolinkE.FindStringSubmatch(m)[1]
+		return hold(`<a href="` + url + `">` + url + "</a>")
+	})
 
 	s = reBoldItalicStar.ReplaceAllString(s, "<b><i>$1</i></b>")
 	s = reBoldItalicUnder.ReplaceAllString(s, "<b><i>$1</i></b>")
@@ -135,9 +154,12 @@ func telegramInline(input string) string {
 	s = reStrike.ReplaceAllString(s, "<s>$1</s>")
 	s = reSpoiler.ReplaceAllString(s, "<tg-spoiler>$1</tg-spoiler>")
 
-	s = reCodeMask.ReplaceAllStringFunc(s, func(m string) string {
-		i, _ := strconv.Atoi(m[1 : len(m)-1])
-		return codes[i]
+	s = reHeld.ReplaceAllStringFunc(s, func(m string) string {
+		i, err := strconv.Atoi(m[1 : len(m)-1])
+		if err != nil || i >= len(held) {
+			return ""
+		}
+		return held[i]
 	})
 	return reMasked.ReplaceAllStringFunc(s, func(m string) string {
 		code, _ := strconv.Atoi(m[len(maskChar) : len(m)-len(maskChar)])

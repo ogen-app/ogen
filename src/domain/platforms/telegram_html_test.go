@@ -21,6 +21,10 @@ func TestTelegramHTML(t *testing.T) {
 		{"code fence", "```go\nif a < b {}\n```\ndone", "<pre>if a &lt; b {}</pre>\ndone"},
 		{"divider dropped", "one\n\n***\n\ntwo", "one\n\ntwo"},
 		{"image keeps alt", "![chart](https://x/y.png)", "chart"},
+		{"emphasis leaves a link target alone", "[docs](https://example.com/__release__)", `<a href="https://example.com/__release__">docs</a>`},
+		{"a link label is still formatted", "[**docs**](https://example.com/a_b_c)", `<a href="https://example.com/a_b_c"><b>docs</b></a>`},
+		{"autolink keeps underscores", "<https://example.com/__x__>", `<a href="https://example.com/__x__">https://example.com/__x__</a>`},
+		{"forged placeholder bytes are dropped", "a\x010\x01b", "a0b"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

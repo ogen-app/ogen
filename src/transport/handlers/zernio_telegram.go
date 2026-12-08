@@ -21,8 +21,9 @@ const telegramZernioID = "telegram"
 
 // WithTelegram enables the Telegram connect endpoints. botUsername is the bot
 // users add as an admin ("" = Zernio's default).
-func (h *ZernioHandler) WithTelegram(chats telegramChats, botUsername string) *ZernioHandler {
+func (h *ZernioHandler) WithTelegram(chats telegramChats, codes repository.TelegramCodeSessionRepository, botUsername string) *ZernioHandler {
 	h.telegramChats = chats
+	h.telegramCodes = codes
 	h.telegramBot = botUsername
 	return h
 }
@@ -49,12 +50,9 @@ func (h *ZernioHandler) telegramService() *telegramconnect.Service {
 			Settings:     h.settings,
 		},
 		Chats:        h.telegramChats,
-		Sessions:     h.connectSessions,
+		Sessions:     h.telegramCodes,
 		NewSessionID: newConnectSessionID,
 		BotUsername:  h.telegramBot,
-	}
-	if h.worker != nil {
-		svc.Mirror = h.worker
 	}
 	return svc
 }
