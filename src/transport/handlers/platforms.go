@@ -15,6 +15,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 )
 
 type PlatformsHandler struct {
@@ -23,6 +24,7 @@ type PlatformsHandler struct {
 	allowlist  repository.AutoPublishAllowlistRepository
 	scheduled  ScheduledCounter
 	avatars    avatarLinks
+	access     *platformaccess.Checker
 	auth       fiber.Handler
 }
 
@@ -55,6 +57,26 @@ func NewPlatformsHandler(
 func (h *PlatformsHandler) WithAvatarLinks(store storage.Storage, publicRead bool) *PlatformsHandler {
 	h.avatars = avatarLinks{store: store, publicRead: publicRead}
 	return h
+}
+
+// WithAccess limits the catalog to the platforms each workspace may use;
+// without it, group-limited platforms are hidden from every workspace.
+func (h *PlatformsHandler) WithAccess(access *platformaccess.Checker) *PlatformsHandler {
+	h.access = access
+	return h
+}
+
+// visible reports whether the workspace may see p; a hidden platform answers
+// like a missing one.
+func (h *PlatformsHandler) visible(ctx context.Context, p *models.Platform) error {
+	ok, err := h.access.Visible(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fiber.NewError(fiber.StatusNotFound, "platform not found")
+	}
+	return nil
 }
 
 func (h *PlatformsHandler) Register(app *fiber.App) {
@@ -126,7 +148,11 @@ func (h *PlatformsHandler) List(c *fiber.Ctx) error {
 	// The composer-facing list shows only enabled platforms, ordered by
 	// sort_order. Disabled platforms drop out of the catalog (soft-disable) while
 	// their already-scheduled posts still publish via the resolver.
-	platforms, err := h.repo.ListEnabled(reqCtx(c))
+	enabled, err := h.repo.ListEnabled(reqCtx(c))
+	if err != nil {
+		return err
+	}
+	platforms, err := h.access.Filter(reqCtx(c), enabled)
 	if err != nil {
 		return err
 	}
@@ -161,11 +187,10 @@ func (h *PlatformsHandler) Get(c *fiber.Ctx) error {
 	if err != nil {
 		return notFound(err, "platform not found")
 	}
-	// Soft-disable: a disabled platform is invisible to tenants, the
-	// same as a missing one — the composer lists enabled platforms only, and the
-	// detail routes match so a disabled id can't be probed.
-	if !platform.Enabled {
-		return fiber.NewError(fiber.StatusNotFound, "platform not found")
+	// A disabled platform, or one limited to groups the workspace isn't in, is
+	// invisible to it, the same as a missing one, so its id can't be probed.
+	if err := h.visible(reqCtx(c), platform); err != nil {
+		return err
 	}
 	views, err := h.collectPublisherViews(reqCtx(c), []models.Platform{*platform})
 	if err != nil {
@@ -209,9 +234,9 @@ func (h *PlatformsHandler) PostTypeRules(c *fiber.Ctx) error {
 	if err != nil {
 		return notFound(err, "platform not found")
 	}
-	// Soft-disable: hide disabled platforms from tenants, as Get does.
-	if !platform.Enabled {
-		return fiber.NewError(fiber.StatusNotFound, "platform not found")
+	// Hide platforms the workspace can't use, as Get does.
+	if err := h.visible(reqCtx(c), platform); err != nil {
+		return err
 	}
 	return c.JSON(platforms.ResolvePostTypeRules(platform))
 }

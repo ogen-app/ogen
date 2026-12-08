@@ -265,7 +265,13 @@ type Post struct {
 	FirstCommentID       string              `bun:"first_comment_id,nullzero"                json:"first_comment_id,omitempty"`
 	FirstCommentPostedAt *time.Time          `bun:"first_comment_posted_at"                  json:"first_comment_posted_at,omitempty"`
 	FirstCommentError    string              `bun:"first_comment_error,nullzero"             json:"first_comment_error,omitempty"`
-	CreatedBy            string              `bun:"created_by,notnull"                       json:"created_by"`
+	// PlatformOptions holds the network-specific switches of the post (today
+	// Telegram's). Nil when the post sets none.
+	PlatformOptions *PlatformOptions `bun:"platform_options,type:jsonb" json:"platform_options"`
+	// UnpublishedAt is when the live post was deleted from the network from
+	// Ogen. The post stays published for history and analytics.
+	UnpublishedAt *time.Time `bun:"unpublished_at"             json:"unpublished_at,omitempty"`
+	CreatedBy     string     `bun:"created_by,notnull"         json:"created_by"`
 	// UpdatedBy is the member who last changed the post; empty until one
 	// does. A job's write leaves it as it was.
 	UpdatedBy string    `bun:"updated_by,nullzero"                          json:"updated_by,omitempty"`

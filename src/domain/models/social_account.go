@@ -57,4 +57,26 @@ type SocialAccount struct {
 	NeedsReconnect      *bool      `bun:"needs_reconnect,nullzero"        json:"needs_reconnect,omitempty"`
 	LastHealthCheckedAt *time.Time `bun:"last_health_checked_at,nullzero" json:"last_health_checked_at,omitempty"`
 	UnhealthySince      *time.Time `bun:"unhealthy_since,nullzero"        json:"unhealthy_since,omitempty"`
+
+	// Telegram chat the account posts to: ChatType is channel, group or
+	// supergroup and ChatID Telegram's id. Set at connect and kept out of the
+	// reconciler's upsert set; empty for every other network.
+	ChatType string `bun:"chat_type,nullzero" json:"chat_type,omitempty"`
+	ChatID   string `bun:"chat_id,nullzero"   json:"-"`
+	// PublishIssue names why publishing through the account stopped working
+	// (PublishIssueBotNotAdmin), from the last failed publish. The next
+	// successful publish or a re-connect clears it; the health sweep leaves it.
+	PublishIssue   string     `bun:"publish_issue,nullzero"    json:"publish_issue,omitempty"`
+	PublishIssueAt *time.Time `bun:"publish_issue_at,nullzero" json:"publish_issue_at,omitempty"`
 }
+
+// Telegram chat types, as Zernio reports them.
+const (
+	ChatTypeChannel    = "channel"
+	ChatTypeGroup      = "group"
+	ChatTypeSupergroup = "supergroup"
+)
+
+// PublishIssueBotNotAdmin: Zernio's Telegram bot is no longer an admin of the
+// chat (removed, or its rights taken away), so posts to it fail.
+const PublishIssueBotNotAdmin = "telegram_bot_not_admin"

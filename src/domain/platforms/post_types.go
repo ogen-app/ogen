@@ -42,6 +42,8 @@ var postTypeRules = map[string]PostTypeRule{
 
 	"image-post": {AllowedKinds: []string{KindImage}, MinAttachments: 1, MaxAttachments: -1},
 	"carousel":   {AllowedKinds: []string{KindImage}, MinAttachments: 2, MaxAttachments: -1},
+	// Telegram's media group: photos and videos mixed in one message.
+	"album": {AllowedKinds: []string{KindImage, KindVideo}, MinAttachments: 2, MaxAttachments: 10},
 
 	"video": {AllowedKinds: []string{KindVideo}, MinAttachments: 1, MaxAttachments: 1},
 	"reel":  {AllowedKinds: []string{KindVideo}, MinAttachments: 1, MaxAttachments: 1},

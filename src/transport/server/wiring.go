@@ -46,6 +46,7 @@ type repos struct {
 	imageExtractionRepo      repository.ImageExtractionRepository
 	imageBlockRepo           repository.ImageBlockRepository
 	platformRepo             repository.PlatformRepository
+	tenantGroupRepo          repository.TenantGroupRepository
 	platformGlobalLimitsRepo repository.PlatformGlobalLimitsRepository
 	flowModelConfigRepo      repository.FlowModelConfigRepository
 	campaignTypeRepo         repository.CampaignTypeRepository
@@ -158,6 +159,7 @@ func wireRepositories(db, analyticsDB *bun.DB) *repos {
 		postQualityQueueRepo:     repository.NewPostQualityQueueRepository(db),
 		socialAccountRepo:        repository.NewSocialAccountRepository(db),
 		zernioConnectSessionRepo: repository.NewZernioConnectSessionRepository(db),
+		tenantGroupRepo:          repository.NewTenantGroupRepository(db),
 		pluginPairingRepo:        repository.NewPluginPairingRepository(db),
 		pluginTokenRepo:          repository.NewPluginTokenRepository(db),
 		autoPublishAllowlistRepo: repository.NewAutoPublishAllowlistRepository(db),

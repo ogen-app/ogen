@@ -22,6 +22,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/linkpreview"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/withdraw"
 	"github.com/ogen-app/ogen/src/usecase/savedviews"
@@ -240,7 +241,7 @@ func registerCampaignRoutes(app *fiber.App, d *deps) {
 func registerPostRoutes(app *fiber.App, d *deps) {
 	r, gk, rec := d.r, d.genkit, d.activity.recorder
 	handlers.NewPlatformsHandler(r.platformRepo, d.publishers(), r.autoPublishAllowlistRepo, r.postRepo, d.auth).
-		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).Register(app)
+		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
 	handlers.NewTagsHandler(r.tagRepo, d.auth).Register(app)
 
 	handlers.NewPostActionsHandler(r.postRepo, d.svc.clone, d.svc.restore, d.svc.threadSplit, rec, d.auth).

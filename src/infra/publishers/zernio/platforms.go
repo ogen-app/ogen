@@ -28,6 +28,21 @@ type SupportedPlatform struct {
 	// resolution lookups (by Sqid / Zernio id) still see them so a post already
 	// scheduled to a now-disabled platform resolves its slug and publishes.
 	Enabled bool
+
+	// ConnectMode, AnalyticsSupported, LiveEditSupported and AllowedGroupIDs
+	// mirror the row's columns of the same names.
+	ConnectMode        string
+	AnalyticsSupported bool
+	LiveEditSupported  bool
+	AllowedGroupIDs    []string
+}
+
+// VisibleToGroups reports whether the platform is available to a workspace
+// in the given tenant groups: enabled, and either open to every workspace or
+// limited to a group the workspace is in.
+func (sp SupportedPlatform) VisibleToGroups(groupIDs []string) bool {
+	row := models.Platform{Enabled: sp.Enabled, AllowedGroupIDs: sp.AllowedGroupIDs}
+	return row.VisibleToGroups(groupIDs)
 }
 
 // catalog is an immutable snapshot of the platforms table, swapped atomically
@@ -56,6 +71,10 @@ func newCatalog(rows []models.Platform) *catalog {
 			OgenID:             row.ID,
 			SupportedPostTypes: append([]string(nil), row.SupportedPostTypes...),
 			Enabled:            row.Enabled,
+			ConnectMode:        row.ConnectMode,
+			AnalyticsSupported: row.AnalyticsSupported,
+			LiveEditSupported:  row.LiveEditSupported,
+			AllowedGroupIDs:    append([]string(nil), row.AllowedGroupIDs...),
 		})
 	}
 	return buildCatalog(sps)
@@ -96,12 +115,12 @@ func buildCatalog(sps []SupportedPlatform) *catalog {
 // platforms and limit edits only ever live in the DB.
 func builtinPlatforms() []SupportedPlatform {
 	return []SupportedPlatform{
-		{ZernioID: "twitter", Label: "X (Twitter)", OgenID: "81mUCmc2xsKd", SupportedPostTypes: []string{"text-post", "image-post", "video", "thread"}, Enabled: true},
-		{ZernioID: "linkedin", Label: "LinkedIn", OgenID: "AXqWG7U2qnpt", SupportedPostTypes: []string{"text-post", "image-post", "carousel", "video", "article"}, Enabled: true},
-		{ZernioID: "facebook", Label: "Facebook", OgenID: "zBU1zqVICGfk", SupportedPostTypes: []string{"text-post", "image-post", "video", "reel", "link-post"}, Enabled: true},
-		{ZernioID: "instagram", Label: "Instagram", OgenID: "rzgpTkARLH0L", SupportedPostTypes: []string{"image-post", "carousel", "reel", "story"}, Enabled: true},
-		{ZernioID: "youtube", Label: "YouTube", OgenID: "8S8bWQTG6qD", SupportedPostTypes: []string{"video", "short"}, Enabled: true},
-		{ZernioID: "threads", Label: "Threads", OgenID: "pQ4yxT3SuE57", SupportedPostTypes: []string{"text-post", "image-post", "carousel", "video", "thread"}, Enabled: true},
+		{ZernioID: "twitter", Label: "X (Twitter)", OgenID: "81mUCmc2xsKd", SupportedPostTypes: []string{"text-post", "image-post", "video", "thread"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "linkedin", Label: "LinkedIn", OgenID: "AXqWG7U2qnpt", SupportedPostTypes: []string{"text-post", "image-post", "carousel", "video", "article"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "facebook", Label: "Facebook", OgenID: "zBU1zqVICGfk", SupportedPostTypes: []string{"text-post", "image-post", "video", "reel", "link-post"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "instagram", Label: "Instagram", OgenID: "rzgpTkARLH0L", SupportedPostTypes: []string{"image-post", "carousel", "reel", "story"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "youtube", Label: "YouTube", OgenID: "8S8bWQTG6qD", SupportedPostTypes: []string{"video", "short"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "threads", Label: "Threads", OgenID: "pQ4yxT3SuE57", SupportedPostTypes: []string{"text-post", "image-post", "carousel", "video", "thread"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
 	}
 }
 
