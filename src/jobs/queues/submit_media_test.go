@@ -53,6 +53,9 @@ func (r *fakeAttachmentRepo) ListS3KeysByPostID(context.Context, string) ([]stri
 func (r *fakeAttachmentRepo) GetByID(context.Context, string) (*models.PostAttachment, error) {
 	return nil, nil
 }
+func (r *fakeAttachmentRepo) Replace(context.Context, string, *models.PostAttachment) error {
+	return nil
+}
 func (r *fakeAttachmentRepo) CreateAtNextPosition(context.Context, *models.PostAttachment) error {
 	return nil
 }
