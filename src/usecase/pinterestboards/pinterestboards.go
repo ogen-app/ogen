@@ -98,15 +98,21 @@ func (s *Service) Refresh(ctx context.Context, accountID string) error {
 }
 
 // SetDefault makes boardID the account's default board, on Zernio and here.
+// The two writes run under the account's lock, so concurrent changes land in
+// the same order on both sides.
 func (s *Service) SetDefault(ctx context.Context, account *models.SocialAccount, boardID string) (*models.SocialAccountBoard, error) {
 	board, err := s.find(ctx, account, boardID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.client.SetDefaultPinterestBoard(ctx, account.ID, zernio.PinterestBoard{ID: board.BoardID, Name: board.Name}); err != nil {
-		return nil, mapErr(err)
-	}
-	if _, err := s.boards.SetDefault(ctx, account.ID, board.BoardID); err != nil {
+	err = s.boards.WithAccountLock(ctx, account.ID, func(ctx context.Context) error {
+		if err := s.client.SetDefaultPinterestBoard(ctx, account.ID, zernio.PinterestBoard{ID: board.BoardID, Name: board.Name}); err != nil {
+			return mapErr(err)
+		}
+		_, err := s.boards.SetDefault(ctx, account.ID, board.BoardID)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	board.IsDefault = true
@@ -144,8 +150,9 @@ func (s *Service) Create(ctx context.Context, account *models.SocialAccount, nam
 	if err != nil {
 		return nil, mapErr(err)
 	}
+	// Stored as unlisted: one new board says nothing about the rest of the
+	// list, so it mustn't make the list look fresh.
 	row := fromZernio(account.ID, created)
-	row.RefreshedAt = s.now()
 	if err := s.boards.Upsert(ctx, row); err != nil {
 		return nil, err
 	}
@@ -153,7 +160,8 @@ func (s *Service) Create(ctx context.Context, account *models.SocialAccount, nam
 }
 
 // RecordConnectDefault stores the board picked at connect as the account's
-// default. The account itself may not be mirrored yet.
+// default. The account itself may not be mirrored yet. The board is stored as
+// unlisted, so the first read still fetches the account's other boards.
 func (s *Service) RecordConnectDefault(ctx context.Context, accountID string, target zernio.ConnectTarget) error {
 	row := models.SocialAccountBoard{
 		SocialAccountID: accountID,
@@ -161,7 +169,6 @@ func (s *Service) RecordConnectDefault(ctx context.Context, accountID string, ta
 		Name:            target.Name,
 		Description:     target.Description,
 		Privacy:         target.Privacy,
-		RefreshedAt:     s.now(),
 	}
 	if err := s.boards.Upsert(ctx, row); err != nil {
 		return err
@@ -196,6 +203,20 @@ func Resolve(ctx context.Context, boards repository.SocialAccountBoardRepository
 	default:
 		return nil, ErrBoardNotFound
 	}
+}
+
+// ResolveBoard is Resolve with a refresh before a named board is called gone:
+// the stored list may be partial or old, so a board missing from it is looked
+// up on Zernio once.
+func (s *Service) ResolveBoard(ctx context.Context, accountID, named string) (*models.SocialAccountBoard, error) {
+	board, err := Resolve(ctx, s.boards, accountID, named)
+	if !errors.Is(err, ErrBoardNotFound) || s.client == nil {
+		return board, err
+	}
+	if err := s.Refresh(ctx, accountID); err != nil {
+		return nil, err
+	}
+	return Resolve(ctx, s.boards, accountID, named)
 }
 
 func fromZernio(accountID string, b zernio.PinterestBoard) models.SocialAccountBoard {

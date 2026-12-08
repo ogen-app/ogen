@@ -65,6 +65,27 @@ func TestSocialAccountBoards(t *testing.T) {
 		t.Fatal("SetDefault on an unknown board reported found")
 	}
 
+	// A single-board write doesn't make a listed board look older, and a new
+	// one is stored as unlisted.
+	if err := repo.Upsert(ctx, models.SocialAccountBoard{SocialAccountID: "acc", BoardID: "b3", Name: "Kitchen ideas"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Upsert(ctx, models.SocialAccountBoard{SocialAccountID: "acc", BoardID: "b4", Name: "New"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := repo.Get(ctx, "acc", "b3"); !b.RefreshedAt.Equal(now.Add(time.Hour)) || b.Name != "Kitchen ideas" {
+		t.Fatalf("listed board after upsert = %+v", b)
+	}
+	if b, _ := repo.Get(ctx, "acc", "b4"); b.RefreshedAt.After(now) {
+		t.Fatalf("unlisted board looks fresh: %v", b.RefreshedAt)
+	}
+
+	// The account lock runs its function and keeps its error.
+	ran := false
+	if err := repo.WithAccountLock(ctx, "acc", func(context.Context) error { ran = true; return nil }); err != nil || !ran {
+		t.Fatalf("WithAccountLock = %v, ran %v", err, ran)
+	}
+
 	// Another tenant sees nothing.
 	if other, err := repo.List(tenantctx.With(context.Background(), "tenant-other"), "acc"); err != nil || len(other) != 0 {
 		t.Fatalf("other tenant = %v, %v", other, err)
