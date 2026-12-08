@@ -773,6 +773,85 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/analytics/pinterest/account-insights": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Account totals for a connected Pinterest account: impressions,\nengagements, saves, pin clicks, outbound clicks and followers.\nLive read-through to Zernio, cached. Pinterest keeps 89 days, so\nan older from is moved up, and leaves out the last 1–2 days\nwhile it counts them. Returns {available:false,\nreason:\"addon_required\"} without the Analytics add-on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "analytics"
+                ],
+                "summary": "Pinterest account insights",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pinterest social account id",
+                        "name": "account_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Start date YYYY-MM-DD (default 30 days before to)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date YYYY-MM-DD (default today)",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Include daily values",
+                        "name": "series",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.insightEnvelope"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "Bad Gateway",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/analytics/posting-frequency": {
             "get": {
                 "security": [
@@ -11939,6 +12018,49 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/posts/{id}/advice": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Things worth fixing that never block publishing. For a\nPinterest pin: an image that isn't 2:3, no destination link, an\nimage without alt text, and other pins linking to the same page\nwithin 2 days. Other networks get an empty list.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Non-blocking advice for a post",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.adviceResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/analytics": {
             "get": {
                 "security": [
@@ -13702,6 +13824,86 @@ const docTemplate = `{
                     },
                     "409": {
                         "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{post_id}/attachments/{id}/crop": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Cuts a 2:3 rectangle (in source pixels) out of an image\nattachment and swaps the attachment for the cropped copy, in\nthe same position and with the same alt text. The bank asset the\nimage came from is untouched.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Crop an image attachment",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "post_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Attachment id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rectangle",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.cropRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.attachmentResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "post is locked",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "not_an_image | bad_rect | animated_gif",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -16679,6 +16881,17 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.adviceResponse": {
+            "type": "object",
+            "properties": {
+                "advice": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/platforms.Advice"
+                    }
+                }
+            }
+        },
         "handlers.altTextResponse": {
             "type": "object",
             "properties": {
@@ -18420,6 +18633,27 @@ const docTemplate = `{
                     "type": "string",
                     "maxLength": 100,
                     "minLength": 1
+                }
+            }
+        },
+        "handlers.cropRequest": {
+            "type": "object",
+            "required": [
+                "height",
+                "width"
+            ],
+            "properties": {
+                "height": {
+                    "type": "integer"
+                },
+                "width": {
+                    "type": "integer"
+                },
+                "x": {
+                    "type": "integer"
+                },
+                "y": {
+                    "type": "integer"
                 }
             }
         },
@@ -22340,11 +22574,30 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "options": {
+                    "$ref": "#/definitions/models.CampaignPlatformOptions"
+                },
                 "post_types": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "models.CampaignPlatformOptions": {
+            "type": "object",
+            "properties": {
+                "default_boards": {
+                    "description": "DefaultBoards maps a Pinterest account id to the board the campaign's\npins from that account go to when a pin names none.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "default_link": {
+                    "description": "DefaultLink is the destination link a copy for this platform gets when\nits source has none.",
+                    "type": "string"
                 }
             }
         },
@@ -25277,6 +25530,24 @@ const docTemplate = `{
                 },
                 "startDate": {
                     "description": "StartDate/EndDate are the phase's effective window (YYYY-MM-DD, inclusive)\nfrom the campaign's phase plan; null when the campaign is undated.",
+                    "type": "string"
+                }
+            }
+        },
+        "platforms.Advice": {
+            "type": "object",
+            "properties": {
+                "attachment_id": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "count": {
+                    "description": "Count is how many other posts share the link, for link_repeated.",
+                    "type": "integer"
+                },
+                "message": {
                     "type": "string"
                 }
             }

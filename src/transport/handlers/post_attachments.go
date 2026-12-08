@@ -166,6 +166,7 @@ func (h *PostAttachmentsHandler) Register(app *fiber.App) {
 	g.Get("/:id", h.Get)
 	g.Patch("/:id", h.Update)
 	g.Delete("/:id", h.Delete)
+	g.Post("/:id/crop", h.Crop)
 }
 
 // attachmentResponse wraps a single attachment with the soft-validation

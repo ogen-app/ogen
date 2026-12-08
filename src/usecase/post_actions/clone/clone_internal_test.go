@@ -28,6 +28,7 @@ func (s stubAttRepo) GetByID(context.Context, string) (*models.PostAttachment, e
 	return nil, nil
 }
 func (s stubAttRepo) CreateAtNextPosition(context.Context, *models.PostAttachment) error { return nil }
+func (s stubAttRepo) Replace(context.Context, string, *models.PostAttachment) error      { return nil }
 func (s stubAttRepo) CreateFromPendingUpload(context.Context, *models.PostAttachment) error {
 	return nil
 }

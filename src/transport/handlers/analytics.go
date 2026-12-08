@@ -118,6 +118,7 @@ func (h *AnalyticsHandler) Register(app *fiber.App) {
 	g.Get("/posts", h.auth, h.ListPosts)
 	g.Get("/posts/:post_id", h.auth, h.PostDetail)
 	g.Get("/best-times", h.auth, h.BestTimes)
+	g.Get("/pinterest/account-insights", h.auth, h.PinterestInsights)
 	g.Get("/content-decay", h.auth, h.ContentDecay)
 	g.Get("/posting-frequency", h.auth, h.PostingFrequency)
 	g.Get("/followers", h.auth, h.Followers)
