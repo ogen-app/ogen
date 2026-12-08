@@ -28,6 +28,9 @@ type ZernioDeps struct {
 	PostLogRepo        repository.PostLogRepository
 	PostAttachmentRepo repository.PostAttachmentRepository
 	SocialAccountRepo  repository.SocialAccountRepository
+	// TelegramChats records a Telegram account whose bot lost access to its
+	// chat (and clears it once a post goes out). nil skips both.
+	TelegramChats repository.TelegramChatRepository
 	// Storage reads attachment bytes so the submit worker can upload them to
 	// Zernio's media endpoint. nil ⇒ posts are submitted text-only.
 	Storage storage.Storage

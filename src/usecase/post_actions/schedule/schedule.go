@@ -454,10 +454,21 @@ func (s *Service) checkAccountSelection(ctx context.Context, post *models.Post, 
 			candidates = append(candidates, AccountCandidate{ID: c.ID, Username: c.Username, DisplayName: c.DisplayName})
 		}
 		return &AccountSelectionError{Reason: "account_selection_required", Platform: zernioPlatform, Candidates: candidates}
+	case accountselect.Resolved:
+		// A Telegram chat whose bot lost its admin rights fails every post
+		// until the bot is back; scheduling more would only queue failures.
+		if res.Account != nil && res.Account.PublishIssue == models.PublishIssueBotNotAdmin {
+			return &AccountSelectionError{Reason: ReasonTelegramChatUnreachable, Platform: zernioPlatform}
+		}
+		return nil
 	default:
 		return nil
 	}
 }
+
+// ReasonTelegramChatUnreachable refuses a schedule to a Telegram chat whose
+// bot is no longer an admin.
+const ReasonTelegramChatUnreachable = "telegram_chat_unreachable"
 
 // persist writes the post row, every supplied log entry, and (when
 // autoPublish) the Zernio submit enqueue in one transaction so a failure

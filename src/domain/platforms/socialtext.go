@@ -67,9 +67,9 @@ func FlattenSocialText(markdown string) string {
 }
 
 // inlineMarkers are the characters some inline rule needs to match: escapes,
-// images, links, autolinks, code, emphasis and strikethrough. A line without
+// images, links, autolinks, code, emphasis, strikethrough and spoilers. A line without
 // any of them is already plain text.
-const inlineMarkers = "\\![<`*_~"
+const inlineMarkers = "\\![<`*_~|"
 
 // mayHaveBlockMarker reports whether a heading, blockquote or list rule could
 // match line: each needs its marker (#, >, -, *, + or a digit) as the first
@@ -205,6 +205,7 @@ func inlineToText(input string) string {
 	s = stripItalic(s, '*')                         // italic *
 	s = stripItalic(s, '_')                         // italic _
 	s = reStrike.ReplaceAllString(s, "$1")          // strikethrough
+	s = reSpoiler.ReplaceAllString(s, "$1")         // spoiler ||…||
 
 	return reMasked.ReplaceAllStringFunc(s, func(m string) string {
 		code, _ := strconv.Atoi(m[len(maskChar) : len(m)-len(maskChar)])

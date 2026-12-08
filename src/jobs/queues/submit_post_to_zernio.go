@@ -497,6 +497,9 @@ func (p *SubmitPostProcessor) submitted(ctx context.Context, post *models.Post, 
 		return p.dedupe(ctx, post, st)
 	case zernio.IsTerminalAPIError(err):
 		jobs.ZernioSubmitFailed.Add(1)
+		if post.Platform != nil && post.Platform.ZernioID == platforms.ZernioTelegram {
+			p.Deps.noteTelegramFailure(ctx, st.AccountID, err.Error())
+		}
 		return settled(p.terminal(ctx, post, "zernio_rejected", err.Error()))
 	default:
 		return settled(p.transient(ctx, post, "transient Zernio error; River will retry", err))
@@ -523,10 +526,25 @@ func (p *SubmitPostProcessor) buildVariant(post *models.Post, st *submitState) z
 	if post.SendsFirstComment() && post.FirstCommentDelayMinutes == 0 {
 		data.FirstComment = platforms.FlattenSocialText(post.FirstComment)
 	}
-	if data.Title != "" || len(data.ThreadItems) > 0 || data.FirstComment != "" {
+	if variant.Platform == platforms.ZernioTelegram {
+		telegramData(&data, post.PlatformOptions)
+	}
+	if data.Title != "" || len(data.ThreadItems) > 0 || data.FirstComment != "" || data.ParseMode != "" {
 		variant.PlatformSpecificData = &data
 	}
 	return variant
+}
+
+// telegramData sets Telegram's parse mode (the content is sent as Telegram
+// HTML) and the post's switches.
+func telegramData(data *zernio.PlatformSpecificData, o *models.PlatformOptions) {
+	data.ParseMode = "HTML"
+	data.DisableWebPagePreview = !o.LinkPreviewOn()
+	if o != nil {
+		data.DisableNotification = o.DisableNotification
+		data.ProtectContent = o.ProtectContent
+		data.MessageThreadID = o.MessageThreadID
+	}
 }
 
 // mediaItem is one upload's mediaItems descriptor {url, type, altText?}.
@@ -584,6 +602,11 @@ func (p *SubmitPostProcessor) buildRequest(ctx context.Context, post *models.Pos
 	// on this same flattened string. A link post's URL rides in the message —
 	// Zernio has no separate link field, and the network unfurls it into a card.
 	content := platforms.OutboundText(post)
+	if variant.Platform == platforms.ZernioTelegram {
+		// Telegram renders its own HTML formatting; Zernio sends it with
+		// parseMode HTML (see telegramData).
+		content = platforms.TelegramHTML(post.Content)
+	}
 	if post.IsThread() && len(post.ThreadSegments) > 0 {
 		content = platforms.FlattenSocialText(post.ThreadSegments.RootContent())
 	}

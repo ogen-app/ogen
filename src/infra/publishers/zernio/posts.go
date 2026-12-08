@@ -56,6 +56,15 @@ type PlatformSpecificData struct {
 	Title        string       `json:"title,omitempty"`
 	ThreadItems  []ThreadItem `json:"threadItems,omitempty"`
 	FirstComment string       `json:"firstComment,omitempty"`
+
+	// Telegram. ParseMode is how Telegram reads content ("HTML"); the rest
+	// are the post's switches, and MessageThreadID is a supergroup's forum
+	// topic (absent = General).
+	ParseMode             string `json:"parseMode,omitempty"`
+	DisableWebPagePreview bool   `json:"disableWebPagePreview,omitzero"`
+	DisableNotification   bool   `json:"disableNotification,omitzero"`
+	ProtectContent        bool   `json:"protectContent,omitzero"`
+	MessageThreadID       int    `json:"messageThreadId,omitzero"`
 }
 
 // ThreadItem is one message of a native thread. Item 0 is the root;

@@ -185,6 +185,7 @@ func (p *PollZernioStatusProcessor) land(ctx context.Context, post *models.Post,
 			activity.WithSource(activity.SourceJob),
 			activity.WithStatus(string(from)+"->"+string(post.Status)),
 		)
+		p.Deps.noteTelegramOutcomes(ctx, job.Platforms, true, post.SocialAccountID)
 		// Tell the whole workspace it's live.
 		emitPublishNotification(ctx, p.Notifier, p.Members, post, true)
 		p.scheduleFirstComment(ctx, post, cmp.Or(job.PublishedAt, &now))
@@ -221,6 +222,7 @@ func (p *PollZernioStatusProcessor) land(ctx context.Context, post *models.Post,
 			activity.WithStatus(string(from)+"->"+string(post.Status)),
 			activity.WithPayload(map[string]any{"zernio_status": string(job.Status)}),
 		)
+		p.Deps.noteTelegramOutcomes(ctx, job.Platforms, false, post.SocialAccountID)
 		// Tell the whole workspace it failed to publish.
 		emitPublishNotification(ctx, p.Notifier, p.Members, post, false)
 	default:
