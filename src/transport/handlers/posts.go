@@ -23,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
@@ -87,6 +88,9 @@ type PostsHandler struct {
 	scheduleSvc *schedule.Service
 	// liveEdit edits and deletes live Telegram posts; nil answers 503.
 	liveEdit *liveedit.Service
+	// access refuses posts moved onto a platform the workspace can't use;
+	// nil skips the check.
+	access *platformaccess.Checker
 	// quality queues automatic quality assessments; nil queues none.
 	quality *qualityauto.Service
 	// activity records CON-125 user-activity events (post_created,
@@ -1353,6 +1357,9 @@ func (h *PostsHandler) Create(c *fiber.Ctx) error {
 		UsedAssets:          []models.Asset{},
 	}
 	req.FirstCommentDelayMinutes.applyToValue(&post.FirstCommentDelayMinutes)
+	if done, err := h.rejectHiddenPlatform(c, post.PlatformID, ""); done {
+		return err
+	}
 	if done, err := h.rejectPlatformOptions(c, post.PlatformID, post.SocialAccountID, post.PlatformOptions); done {
 		return err
 	}
@@ -1456,6 +1463,9 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 		}
 	}
 
+	if done, err := h.rejectHiddenPlatform(c, req.PlatformID, post.PlatformID); done {
+		return err
+	}
 	if done, err := h.rejectPlatformOptions(c, req.PlatformID, req.SocialAccountID, req.platformOptions(post)); done {
 		return err
 	}

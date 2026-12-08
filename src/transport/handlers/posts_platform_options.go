@@ -8,7 +8,36 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 )
+
+// WithAccess refuses posts on platforms the workspace may not use.
+func (h *PostsHandler) WithAccess(access *platformaccess.Checker) *PostsHandler {
+	h.access = access
+	return h
+}
+
+// rejectHiddenPlatform answers 400 when a post is moved onto a platform the
+// workspace can't see (disabled, or limited to other tenant groups), and
+// reports whether it answered. A post keeping its platform is never refused,
+// so posts already on a platform that is later hidden stay editable.
+func (h *PostsHandler) rejectHiddenPlatform(c *fiber.Ctx, platformID, currentID string) (bool, error) {
+	if h.access == nil || platformID == "" || platformID == currentID {
+		return false, nil
+	}
+	p, err := h.platformRepo.GetByID(reqCtx(c), platformID)
+	if err != nil {
+		return false, nil // the existing platform checks answer a missing one
+	}
+	ok, err := h.access.Visible(reqCtx(c), p)
+	if err != nil {
+		return true, err
+	}
+	if !ok {
+		return true, fiber.NewError(fiber.StatusBadRequest, "platform not found")
+	}
+	return false, nil
+}
 
 // rejectPlatformOptions answers 422 when a post's platform options don't fit
 // its platform or account, and reports whether it answered.
