@@ -16523,23 +16523,6 @@ const docTemplate = `{
                 }
             }
         },
-        "handlers.Optional-models_PlatformOptions": {
-            "type": "object",
-            "properties": {
-                "present": {
-                    "description": "the key appeared in the request body",
-                    "type": "boolean"
-                },
-                "value": {
-                    "description": "nil when the value was explicit null",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/models.PlatformOptions"
-                        }
-                    ]
-                }
-            }
-        },
         "handlers.Optional-models_StringSlice": {
             "type": "object",
             "properties": {
@@ -19963,12 +19946,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "platform_options": {
-                    "description": "PlatformOptions is presence-aware: omitted keeps the stored options\n(minus the board when the account changes), null clears them. Only the\npost's own platform's key is accepted.",
-                    "allOf": [
-                        {
-                            "$ref": "#/definitions/handlers.Optional-models_PlatformOptions"
-                        }
-                    ]
+                    "description": "PlatformOptions is presence-aware: omitted keeps the stored options\n(minus the board when the account or platform changes), null clears\nthem. The value is a models.PlatformOptions object, sent as is; only the\npost's own platform's key is accepted.",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "platform_post_type": {
                     "type": "string"

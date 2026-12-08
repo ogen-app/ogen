@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -40,6 +41,9 @@ func (r *fakeBoardRepo) SetDefault(context.Context, string, string) (bool, error
 	return false, nil
 }
 func (r *fakeBoardRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
+func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
 
 // pinterestSubmit runs one pin through the submit worker and returns what was
 // sent to Zernio (zero when nothing was) and the post afterwards.
@@ -51,6 +55,14 @@ func pinterestSubmit(t *testing.T, account models.SocialAccount, boards []models
 	stub.handle("POST", "/posts", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewDecoder(r.Body).Decode(&sent)
 		writeJSON(w, http.StatusCreated, zernio.PostEnvelope{Post: zernio.Job{ID: "z-1", Status: zernio.JobStatusScheduled}})
+	})
+	// Zernio's board list is the stored one, so a board missing from it is gone.
+	stub.handle("GET", "/accounts/"+account.ID+"/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+		var list []map[string]string
+		for _, b := range boards {
+			list = append(list, map[string]string{"id": b.BoardID, "name": b.Name})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"boards": list})
 	})
 	account.Platform = "pinterest"
 	deps, postRepo, _ := makeDeps(stub, map[string][]models.SocialAccount{"p_test": {account}})
@@ -148,6 +160,75 @@ func TestSubmitPinterestWithoutAUsableBoardFails(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A board created on Pinterest after Ogen last listed the account's boards
+// is found on Zernio, not called gone.
+func TestSubmitPinterestLooksUpABoardMissingFromTheStoredList(t *testing.T) {
+	stub := newStubZernio()
+	defer stub.Close()
+	var sent zernio.SubmitRequest
+	stub.handle("POST", "/posts", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		writeJSON(w, http.StatusCreated, zernio.PostEnvelope{Post: zernio.Job{ID: "z-1", Status: zernio.JobStatusScheduled}})
+	})
+	stub.handle("GET", "/accounts/pin-acc/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"boards": []map[string]string{{"id": "b1"}, {"id": "b-new"}}})
+	})
+	deps, postRepo, _ := makeDeps(stub, map[string][]models.SocialAccount{"p_test": {{ID: "pin-acc", Platform: "pinterest"}}})
+	repo := &fakeBoardRepo{boards: map[string][]models.SocialAccountBoard{"pin-acc": {{BoardID: "b1", IsDefault: true}}}}
+	deps.BoardRepo = &refreshingBoardRepo{fakeBoardRepo: repo}
+	now := time.Now().Add(-time.Minute).UTC()
+	post := &models.Post{
+		ID: "pin-new", PlatformID: pinterestSqid, PlatformPostType: "image-post", Title: "T", Content: "c",
+		Status: models.PostStatusScheduled, ScheduledAt: &now,
+		Platform:        &models.Platform{ID: pinterestSqid, Name: "Pinterest", TextConstraints: models.TextConstraints{MaxTitleChars: 100}},
+		PlatformOptions: models.PlatformOptions{Pinterest: &models.PinterestOptions{BoardID: "b-new"}},
+	}
+	postRepo.put(post)
+	if err := (&queues.SubmitPostProcessor{Deps: deps}).Process(t.Context(), queues.SubmitPostTask{PostID: post.ID}); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if len(sent.Platforms) == 0 || sent.Platforms[0].PlatformSpecificData.BoardID != "b-new" {
+		t.Errorf("sent: %+v", sent.Platforms)
+	}
+}
+
+// refreshingBoardRepo is a fakeBoardRepo whose Replace stores the new list.
+type refreshingBoardRepo struct{ *fakeBoardRepo }
+
+func (r *refreshingBoardRepo) Replace(_ context.Context, accountID string, boards []models.SocialAccountBoard, _ time.Time) error {
+	r.boards[accountID] = boards
+	return nil
+}
+
+// A failed read of the account's settings retries instead of guessing them.
+func TestSubmitPinterestRetriesWhenTheAccountCantBeRead(t *testing.T) {
+	stub := newStubZernio()
+	defer stub.Close()
+	deps, postRepo, _ := makeDeps(stub, map[string][]models.SocialAccount{"p_test": {{ID: "pin-acc", Platform: "pinterest"}}})
+	deps.SocialAccountRepo = &failingGetActive{fakeAccountRepo: deps.SocialAccountRepo.(*fakeAccountRepo)}
+	deps.BoardRepo = &fakeBoardRepo{boards: map[string][]models.SocialAccountBoard{"pin-acc": {{BoardID: "b1", IsDefault: true}}}}
+	now := time.Now().Add(-time.Minute).UTC()
+	post := &models.Post{
+		ID: "pin-read", PlatformID: pinterestSqid, PlatformPostType: "image-post", Title: "T", Content: "c",
+		CTAUrl: "https://ogen.app/x", Status: models.PostStatusScheduled, ScheduledAt: &now,
+		Platform: &models.Platform{ID: pinterestSqid, Name: "Pinterest", TextConstraints: models.TextConstraints{DestinationLink: true}},
+	}
+	postRepo.put(post)
+	if err := (&queues.SubmitPostProcessor{Deps: deps}).Process(t.Context(), queues.SubmitPostTask{PostID: post.ID}); err == nil {
+		t.Fatal("want a retryable error")
+	}
+	if got, _ := postRepo.GetByID(t.Context(), post.ID); got.Status != models.PostStatusScheduled {
+		t.Errorf("status %q, want still scheduled", got.Status)
+	}
+}
+
+// failingGetActive resolves accounts but can't read one by id.
+type failingGetActive struct{ *fakeAccountRepo }
+
+func (f *failingGetActive) GetActive(context.Context, string, string) (*models.SocialAccount, error) {
+	return nil, errors.New("db down")
 }
 
 func TestSubmitPinterestTrustsTheBoardBeforeTheListIsLoaded(t *testing.T) {
