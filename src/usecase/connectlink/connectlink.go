@@ -79,6 +79,27 @@ func (s *Service) Create(ctx context.Context, platform, returnTo string) (*Link,
 	return &Link{ProfileID: profileID, URL: url, ExpiresAt: now.Add(s.SessionTTL)}, nil
 }
 
+// Prepare readies the tenant for a connect that doesn't go through a link
+// (Telegram's bot): it bootstraps the Zernio profile, checks the integration
+// is healthy and marks the tenant as connect-initiated so the sync worker
+// sweeps it. It returns the profile id; errors are as for Create.
+func (s *Service) Prepare(ctx context.Context) (string, error) {
+	profileID, err := s.ensureProfile(ctx)
+	if err != nil {
+		return "", err
+	}
+	if s.Integration.State() != zernio.StateOK {
+		return "", ErrDegraded
+	}
+	if _, ok := tenantctx.From(ctx); !ok {
+		return "", ErrNoTenant
+	}
+	if err := s.markConnectInitiated(ctx); err != nil {
+		return "", err
+	}
+	return profileID, nil
+}
+
 // ensureProfile returns the tenant's Zernio profile id, bootstrapping it on
 // the tenant's first connect (the context carries the tenant).
 func (s *Service) ensureProfile(ctx context.Context) (string, error) {

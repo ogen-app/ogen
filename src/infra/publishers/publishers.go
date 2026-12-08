@@ -81,4 +81,8 @@ type Account struct {
 	// TokenExpiresAt is when the account's token lapses; nil when the
 	// publisher doesn't know or refreshes it itself.
 	TokenExpiresAt *time.Time
+	// ChatType is a Telegram account's chat (channel, group, supergroup).
+	ChatType string
+	// PublishIssue says why posts to the account fail; empty while they work.
+	PublishIssue string
 }
