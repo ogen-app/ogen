@@ -100,8 +100,11 @@ type Input struct {
 	PhaseID          *string
 	PlatformID       string
 	PlatformPostType string
+	Title            string
 	Content          string
 	CTAUrl           string
+	// PlatformOptions is the options the post will have; nil is none.
+	PlatformOptions *models.PlatformOptions
 	// ScheduledAt and SocialAccountID are the incoming date and account,
 	// which Zernio has already taken for a scheduled post.
 	ScheduledAt     *time.Time
@@ -346,8 +349,10 @@ func (s *Service) checkReadyForPublish(ctx context.Context, in Input) error {
 	}
 	incoming := *post
 	incoming.PlatformPostType = in.PlatformPostType
+	incoming.Title = in.Title
 	incoming.Content = in.Content
 	incoming.CTAUrl = in.CTAUrl
+	incoming.PlatformOptions = in.PlatformOptions
 	if in.FirstComment != nil {
 		incoming.FirstComment = *in.FirstComment
 	}

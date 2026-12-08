@@ -195,7 +195,7 @@ func (p *PollZernioStatusProcessor) land(ctx context.Context, post *models.Post,
 		// detail goes to the Post Log so the user can see what
 		// landed and what didn't.
 		post.Status = models.PostStatusFailed
-		post.FailureReason = "zernio_terminal: " + string(job.Status)
+		post.FailureReason = cmp.Or(job.FailureReason(), "zernio_terminal: "+string(job.Status))
 		results, _ := json.Marshal(job.Platforms)
 		post.PublishedResults = string(results)
 		post.FirstCommentStatus = nil

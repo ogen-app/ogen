@@ -51,7 +51,10 @@ type PlatformVariant struct {
 // platformSpecificData. Title is the explicit title for platforms that have
 // one (YouTube, Pinterest, Reddit); Zernio has no top-level title, and without
 // this it falls back to the first line of content. FirstComment is posted
-// under the post right after it publishes (pinned on YouTube).
+// under the post right after it publishes (pinned on YouTube). The rest are
+// Pinterest's: the board, the destination link (HTTPS, no URL shorteners), a
+// video pin's cover (an image URL, or a frame in seconds that Zernio ignores
+// when the URL is set) and the AI-modified label.
 type PlatformSpecificData struct {
 	Title        string       `json:"title,omitempty"`
 	ThreadItems  []ThreadItem `json:"threadItems,omitempty"`
@@ -65,6 +68,21 @@ type PlatformSpecificData struct {
 	DisableNotification   bool   `json:"disableNotification,omitzero"`
 	ProtectContent        bool   `json:"protectContent,omitzero"`
 	MessageThreadID       int    `json:"messageThreadId,omitzero"`
+
+	// Pinterest.
+	BoardID                string `json:"boardId,omitempty"`
+	Link                   string `json:"link,omitempty"`
+	CoverImageURL          string `json:"coverImageUrl,omitempty"`
+	CoverImageKeyFrameTime *int   `json:"coverImageKeyFrameTime,omitempty"`
+	IsAIGenerated          bool   `json:"isAiGenerated,omitzero"`
+}
+
+// IsZero reports whether no field is set, so the variant can omit the bag.
+// Telegram's switches only go out with its ParseMode, so ParseMode stands for
+// them.
+func (d PlatformSpecificData) IsZero() bool {
+	return d.Title == "" && len(d.ThreadItems) == 0 && d.FirstComment == "" && d.ParseMode == "" &&
+		d.BoardID == "" && d.Link == "" && d.CoverImageURL == "" && d.CoverImageKeyFrameTime == nil && !d.IsAIGenerated
 }
 
 // ThreadItem is one message of a native thread. Item 0 is the root;

@@ -201,6 +201,12 @@ type TextConstraints struct {
 	// FirstCommentPerPostType overrides MaxFirstCommentChars per slug; 0
 	// turns the first comment off for that type (e.g. stories).
 	FirstCommentPerPostType map[string]int `json:"first_comment_per_post_type,omitempty"`
+	// RequiresTitle: the network publishes the title (Pinterest's pin title)
+	// and a post can't go out without one.
+	RequiresTitle bool `json:"requires_title,omitzero"`
+	// DestinationLink: the network takes the post's link (cta_url) in a field
+	// of its own, so it is sent there instead of appended to the text.
+	DestinationLink bool `json:"destination_link,omitzero"`
 }
 
 func (c TextConstraints) Value() (driver.Value, error) {
@@ -257,6 +263,14 @@ func (c TextConstraints) FirstCommentLimitFor(slug string) int {
 func (c TextConstraints) WithFirstCommentOf(from TextConstraints) TextConstraints {
 	c.MaxFirstCommentChars = from.MaxFirstCommentChars
 	c.FirstCommentPerPostType = from.FirstCommentPerPostType
+	return c
+}
+
+// WithPublishRulesOf returns c carrying the title and destination-link rules
+// of from, which operators don't edit.
+func (c TextConstraints) WithPublishRulesOf(from TextConstraints) TextConstraints {
+	c.RequiresTitle = from.RequiresTitle
+	c.DestinationLink = from.DestinationLink
 	return c
 }
 

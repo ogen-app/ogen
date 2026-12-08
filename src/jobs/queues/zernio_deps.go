@@ -31,6 +31,9 @@ type ZernioDeps struct {
 	// TelegramChats records a Telegram account whose bot lost access to its
 	// chat (and clears it once a post goes out). nil skips both.
 	TelegramChats repository.TelegramChatRepository
+	// BoardRepo holds the Pinterest accounts' boards the submit worker picks a
+	// pin's board from. nil trusts the post's board and refuses pins without one.
+	BoardRepo repository.SocialAccountBoardRepository
 	// Storage reads attachment bytes so the submit worker can upload them to
 	// Zernio's media endpoint. nil ⇒ posts are submitted text-only.
 	Storage storage.Storage
