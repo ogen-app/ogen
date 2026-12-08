@@ -355,34 +355,50 @@ func (p *SubmitPostProcessor) resolveDestination(ctx context.Context, post *mode
 		st.BoardID = board.BoardID
 	}
 	if link := strings.TrimSpace(post.CTAUrl); link != "" && post.Platform.TextConstraints.DestinationLink {
-		st.Link = p.outboundLink(ctx, post, profileID, zernioPlatform, st.AccountID, link)
+		tagged, err := p.outboundLink(ctx, post, profileID, zernioPlatform, st.AccountID, link)
+		if err != nil {
+			out, err := settled(p.transient(ctx, post, "transient error reading the account's link settings; River will retry", err))
+			return out, true, err
+		}
+		st.Link = tagged
 	}
 	return StepOutput{}, false, nil
 }
 
-// resolveBoard picks a pin's board: the post's, else the account's default.
+// resolveBoard picks a pin's board: the post's, else the account's default. A
+// board missing from Ogen's copy of the list is looked up on Zernio before
+// the pin is held for it.
 func (p *SubmitPostProcessor) resolveBoard(ctx context.Context, post *models.Post, accountID string) (*models.SocialAccountBoard, error) {
+	named := post.PlatformOptions.PinterestBoardID()
 	if p.Deps.BoardRepo == nil {
-		if id := post.PlatformOptions.PinterestBoardID(); id != "" {
-			return &models.SocialAccountBoard{BoardID: id}, nil
+		if named != "" {
+			return &models.SocialAccountBoard{BoardID: named}, nil
 		}
 		return nil, pinterestboards.ErrNoBoard
 	}
-	return pinterestboards.Resolve(ctx, p.Deps.BoardRepo, accountID, post.PlatformOptions.PinterestBoardID())
+	var client pinterestboards.Client
+	if p.Deps.Client != nil {
+		client = p.Deps.Client
+	}
+	return pinterestboards.New(client, p.Deps.BoardRepo).ResolveBoard(ctx, accountID, named)
 }
 
 // outboundLink is the destination link as sent: UTM-tagged with the network
-// and the campaign unless the account turned tagging off.
-func (p *SubmitPostProcessor) outboundLink(ctx context.Context, post *models.Post, profileID, zernioPlatform, accountID, link string) string {
+// and the campaign unless the account turned tagging off. A failed account
+// read is returned, so the job retries rather than tag against the setting.
+func (p *SubmitPostProcessor) outboundLink(ctx context.Context, post *models.Post, profileID, zernioPlatform, accountID, link string) (string, error) {
 	account, err := p.Deps.SocialAccountRepo.GetActive(ctx, profileID, accountID)
-	if err == nil && !account.Settings.TagsLinks() {
-		return link
+	if err != nil {
+		return "", fmt.Errorf("submit: read account settings: %w", err)
+	}
+	if !account.Settings.TagsLinks() {
+		return link, nil
 	}
 	campaign := post.CampaignID
 	if post.Campaign != nil && post.Campaign.Name != "" {
 		campaign = post.Campaign.Name
 	}
-	return platforms.TagLink(link, zernioPlatform, campaign)
+	return platforms.TagLink(link, zernioPlatform, campaign), nil
 }
 
 // planUploads lists the attachments the post carries, in position order, each
