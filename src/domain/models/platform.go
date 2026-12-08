@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -310,6 +311,29 @@ func (m *PostTypeCanvases) Scan(src any) error {
 	}
 }
 
+// Connect modes of a platform.
+const (
+	ConnectModeOAuth       = "oauth"
+	ConnectModeTelegramBot = "telegram_bot"
+)
+
+// VisibleToGroups reports whether an enabled platform is available to a
+// workspace in the given tenant groups.
+func (p *Platform) VisibleToGroups(groupIDs []string) bool {
+	if !p.Enabled {
+		return false
+	}
+	if len(p.AllowedGroupIDs) == 0 {
+		return true
+	}
+	for _, id := range groupIDs {
+		if slices.Contains(p.AllowedGroupIDs, id) {
+			return true
+		}
+	}
+	return false
+}
+
 type Platform struct {
 	bun.BaseModel `bun:"table:platforms,alias:pl" swaggerignore:"true"`
 
@@ -343,6 +367,20 @@ type Platform struct {
 	// post-type slug, surfaced on the post-type rules (composer hints, the
 	// Figma plugin's board frames).
 	PostTypeCanvases PostTypeCanvases `bun:"post_type_canvases,notnull,type:jsonb" json:"post_type_canvases"`
+	// ConnectMode is how a workspace connects an account: ConnectModeOAuth
+	// (Zernio's sign-in redirect) or ConnectModeTelegramBot (Zernio's bot made
+	// an admin of a chat). No bun default: an INSERT must write it as given.
+	ConnectMode string `bun:"connect_mode,notnull" json:"connect_mode"`
+	// AnalyticsSupported is false for networks that share no post or
+	// follower stats; Ogen then never asks Zernio for them.
+	AnalyticsSupported bool `bun:"analytics_supported,notnull" json:"analytics_supported"`
+	// LiveEditSupported marks networks whose published posts can still be
+	// edited from Ogen.
+	LiveEditSupported bool `bun:"live_edit_supported,notnull" json:"live_edit_supported"`
+	// AllowedGroupIDs limits an enabled platform to workspaces in at least one
+	// of these tenant groups. Empty means every workspace. Operator-only, so it
+	// stays off the tenant JSON.
+	AllowedGroupIDs StringSlice `bun:"allowed_group_ids,notnull,type:jsonb" json:"-"`
 	// SortOrder drives composer/picker ordering.
 	SortOrder int       `bun:"sort_order,notnull,default:0"                 json:"sort_order"`
 	CreatedAt time.Time `bun:"created_at,notnull,default:current_timestamp" json:"created_at"`

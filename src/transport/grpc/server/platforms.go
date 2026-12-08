@@ -5,6 +5,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -196,6 +197,15 @@ func (s *platformAdminService) UpdatePlatform(ctx context.Context, req *platform
 	}
 	// Nor the first-comment limits.
 	m.TextConstraints = m.TextConstraints.WithFirstCommentOf(existing.TextConstraints)
+	// Nor the capabilities or the audience.
+	if pb.GetCapabilities() == nil {
+		m.ConnectMode = existing.ConnectMode
+		m.AnalyticsSupported = existing.AnalyticsSupported
+		m.LiveEditSupported = existing.LiveEditSupported
+	}
+	if pb.GetAudience() == nil {
+		m.AllowedGroupIDs = existing.AllowedGroupIDs
+	}
 	m.UpdatedAt = time.Now().UTC()
 	if err := s.platformRepo.Update(ctx, &m); err != nil {
 		if pgCode(err) == pgUniqueViolation {
@@ -370,7 +380,19 @@ func validatePlatformWrite(pb *platformsv1.Platform, limits models.PlatformGloba
 			return err
 		}
 	}
+	if err := validateConnectMode(pb.GetCapabilities().GetConnectMode()); err != nil {
+		return err
+	}
 	return validateCanvases(pb.GetPostTypeCanvases().GetBySlug(), pb.GetPostTypes())
+}
+
+// validateConnectMode accepts the known connect modes; empty means oauth.
+func validateConnectMode(mode string) error {
+	switch strings.TrimSpace(mode) {
+	case "", models.ConnectModeOAuth, models.ConnectModeTelegramBot:
+		return nil
+	}
+	return status.Errorf(codes.InvalidArgument, "connect_mode %q is not one of %s, %s", mode, models.ConnectModeOAuth, models.ConnectModeTelegramBot)
 }
 
 // validateCanvases rejects a canvas whose sides are outside 1..MaxCanvasSide,
@@ -480,7 +502,7 @@ func platformFromProto(pb *platformsv1.Platform) models.Platform {
 	if supported == nil {
 		supported = []string{}
 	}
-	return models.Platform{
+	m := models.Platform{
 		Name:               strings.TrimSpace(pb.GetName()),
 		ZernioID:           strings.TrimSpace(pb.GetZernioId()),
 		Enabled:            pb.GetEnabled(),
@@ -495,7 +517,19 @@ func platformFromProto(pb *platformsv1.Platform) models.Platform {
 		PDFConstraints:     fromPdfProto(pb.GetPdfConstraints()),
 		TextConstraints:    fromTextProto(pb.GetTextConstraints()),
 		PostTypeCanvases:   fromCanvasesProto(pb.GetPostTypeCanvases()),
+		ConnectMode:        models.ConnectModeOAuth,
+		AnalyticsSupported: true,
+		AllowedGroupIDs:    models.StringSlice{},
 	}
+	if c := pb.GetCapabilities(); c != nil {
+		m.ConnectMode = cmp.Or(strings.TrimSpace(c.GetConnectMode()), models.ConnectModeOAuth)
+		m.AnalyticsSupported = c.GetAnalyticsSupported()
+		m.LiveEditSupported = c.GetLiveEditSupported()
+	}
+	if a := pb.GetAudience(); a != nil {
+		m.AllowedGroupIDs = append(models.StringSlice{}, slices.Compact(slices.Sorted(slices.Values(a.GetAllowedGroupIds())))...)
+	}
+	return m
 }
 
 func toPlatformProto(p *models.Platform, usage *platformsv1.PlatformUsage) *platformsv1.Platform {
@@ -518,9 +552,15 @@ func toPlatformProto(p *models.Platform, usage *platformsv1.PlatformUsage) *plat
 		PdfConstraints:     toPdfProto(p.PDFConstraints),
 		TextConstraints:    toTextProto(p.TextConstraints),
 		PostTypeCanvases:   toCanvasesProto(p.PostTypeCanvases),
-		Usage:              usage,
-		CreatedAt:          timestamppb.New(p.CreatedAt),
-		UpdatedAt:          timestamppb.New(p.UpdatedAt),
+		Capabilities: &platformsv1.PlatformCapabilities{
+			ConnectMode:        p.ConnectMode,
+			AnalyticsSupported: p.AnalyticsSupported,
+			LiveEditSupported:  p.LiveEditSupported,
+		},
+		Audience:  &platformsv1.PlatformAudience{AllowedGroupIds: append([]string{}, p.AllowedGroupIDs...)},
+		Usage:     usage,
+		CreatedAt: timestamppb.New(p.CreatedAt),
+		UpdatedAt: timestamppb.New(p.UpdatedAt),
 	}
 }
 
