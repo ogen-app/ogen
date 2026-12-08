@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -70,7 +71,7 @@ func TestUpdatePlatformKeepsCapabilitiesAndAudience(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		restore := *seeded
-		if err := repo.Update(t.Context(), &restore); err != nil {
+		if err := repo.Update(context.Background(), &restore); err != nil {
 			t.Errorf("restore telegram: %v", err)
 		}
 	})
