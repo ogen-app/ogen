@@ -110,7 +110,9 @@ type postTypeCheck func(post *models.Post, p *models.Platform, rule PostTypeRule
 // postTypeChecks run in order; their errors are concatenated.
 var postTypeChecks = []postTypeCheck{
 	checkRequiresContent,
+	checkPublishedTitle,
 	checkLink,
+	checkDestinationLink,
 	checkAttachmentCount,
 	checkAttachmentKinds,
 	checkVideoTitle,

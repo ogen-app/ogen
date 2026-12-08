@@ -346,7 +346,7 @@ func (p *SubmitPostProcessor) resolveDestination(ctx context.Context, post *mode
 			return out, true, err
 		case errors.Is(err, pinterestboards.ErrBoardNotFound):
 			out, err := settled(p.terminal(ctx, post, "board_missing",
-				fmt.Sprintf("board %s no longer exists on the Pinterest account", post.PlatformOptions.PinterestBoardID())))
+				fmt.Sprintf("board %s no longer exists on the Pinterest account", pinterestboards.NamedBoard(post, st.AccountID))))
 			return out, true, err
 		case err != nil:
 			out, err := settled(p.transient(ctx, post, "transient error resolving the Pinterest board; River will retry", err))
@@ -365,11 +365,11 @@ func (p *SubmitPostProcessor) resolveDestination(ctx context.Context, post *mode
 	return StepOutput{}, false, nil
 }
 
-// resolveBoard picks a pin's board: the post's, else the account's default. A
-// board missing from Ogen's copy of the list is looked up on Zernio before
-// the pin is held for it.
+// resolveBoard picks a pin's board: the post's, else the campaign's default
+// for the account, else the account's default. A board missing from Ogen's
+// copy of the list is looked up on Zernio before the pin is held for it.
 func (p *SubmitPostProcessor) resolveBoard(ctx context.Context, post *models.Post, accountID string) (*models.SocialAccountBoard, error) {
-	named := post.PlatformOptions.PinterestBoardID()
+	named := pinterestboards.NamedBoard(post, accountID)
 	if p.Deps.BoardRepo == nil {
 		if named != "" {
 			return &models.SocialAccountBoard{BoardID: named}, nil
@@ -712,7 +712,7 @@ func (p *SubmitPostProcessor) dedupe(ctx context.Context, post *models.Post, st 
 	var recovered *zernio.Job
 	next, err := zernio.Replay(st.Pages, func(c *zernio.Client) error {
 		var err error
-		recovered, err = c.FindByContent(ctx, st.Content, 24*time.Hour)
+		recovered, err = c.FindByContentFor(ctx, st.Content, st.AccountID, 24*time.Hour)
 		return err
 	})
 	switch {

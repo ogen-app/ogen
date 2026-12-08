@@ -30,6 +30,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/usecase/accountselect"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 )
 
@@ -149,6 +150,9 @@ type Service struct {
 	// backstop. Wired via SetAccountGate.
 	accounts  repository.SocialAccountRepository
 	profileID func(ctx context.Context) (string, error)
+	// boards backs the Pinterest board check of the same gate; nil leaves it
+	// to the submit worker. Wired via SetBoardGate.
+	boards repository.SocialAccountBoardRepository
 
 	// versions snapshots the content Ogen submits to Zernio at schedule time,
 	// so a published post keeps a durable record of "what actually went out"
@@ -199,6 +203,12 @@ func New(
 func (s *Service) SetAccountGate(accounts repository.SocialAccountRepository, profileID func(ctx context.Context) (string, error)) {
 	s.accounts = accounts
 	s.profileID = profileID
+}
+
+// SetBoardGate makes the account gate also refuse an auto-publish pin with no
+// board to go to (board_required) or whose board is gone (board_missing).
+func (s *Service) SetBoardGate(boards repository.SocialAccountBoardRepository) {
+	s.boards = boards
 }
 
 // SetVersionSnapshot wires the CON-251 "what went out" recorder: when a post
@@ -455,20 +465,19 @@ func (s *Service) checkAccountSelection(ctx context.Context, post *models.Post, 
 		}
 		return &AccountSelectionError{Reason: "account_selection_required", Platform: zernioPlatform, Candidates: candidates}
 	case accountselect.Resolved:
-		// A Telegram chat whose bot lost its admin rights fails every post
-		// until the bot is back; scheduling more would only queue failures.
-		if res.Account == nil {
-			return nil
+		if res.Account != nil {
+			// A Telegram chat whose bot lost its admin rights fails every post
+			// until the bot is back; scheduling more would only queue failures.
+			if res.Account.PublishIssue == models.PublishIssueBotNotAdmin {
+				return &AccountSelectionError{Reason: ReasonTelegramChatUnreachable, Platform: zernioPlatform}
+			}
+			// A topic saved before the account was known must fit the account
+			// the post goes out on.
+			if errors.Is(platforms.ValidateOptions(zernioPlatform, res.Account.ChatType, post.PlatformOptions), platforms.ErrTopicNeedsGroup) {
+				return &AccountSelectionError{Reason: platforms.ErrTopicNeedsGroup.Error(), Platform: zernioPlatform}
+			}
 		}
-		if res.Account.PublishIssue == models.PublishIssueBotNotAdmin {
-			return &AccountSelectionError{Reason: ReasonTelegramChatUnreachable, Platform: zernioPlatform}
-		}
-		// A topic saved before the account was known must fit the account
-		// the post goes out on.
-		if errors.Is(platforms.ValidateOptions(zernioPlatform, res.Account.ChatType, post.PlatformOptions), platforms.ErrTopicNeedsGroup) {
-			return &AccountSelectionError{Reason: platforms.ErrTopicNeedsGroup.Error(), Platform: zernioPlatform}
-		}
-		return nil
+		return s.checkBoard(ctx, post, zernioPlatform, res.AccountID)
 	default:
 		return nil
 	}
@@ -477,6 +486,22 @@ func (s *Service) checkAccountSelection(ctx context.Context, post *models.Post, 
 // ReasonTelegramChatUnreachable refuses a schedule to a Telegram chat whose
 // bot is no longer an admin.
 const ReasonTelegramChatUnreachable = "telegram_chat_unreachable"
+
+// checkBoard refuses a pin whose board can't be resolved for the account it
+// publishes with.
+func (s *Service) checkBoard(ctx context.Context, post *models.Post, zernioPlatform, accountID string) error {
+	if s.boards == nil || zernioPlatform != pinterestboards.Platform {
+		return nil
+	}
+	_, err := pinterestboards.Resolve(ctx, s.boards, accountID, pinterestboards.NamedBoard(post, accountID))
+	switch {
+	case errors.Is(err, pinterestboards.ErrNoBoard):
+		return &AccountSelectionError{Reason: "board_required", Platform: zernioPlatform}
+	case errors.Is(err, pinterestboards.ErrBoardNotFound):
+		return &AccountSelectionError{Reason: "board_missing", Platform: zernioPlatform}
+	}
+	return err
+}
 
 // persist writes the post row, every supplied log entry, and (when
 // autoPublish) the Zernio submit enqueue in one transaction so a failure

@@ -23,7 +23,7 @@ Produce exactly {{.Count}} distinct {{.PlatformName}} post{{if gt .Count 1}}s{{e
 Respond with a raw JSON array only — no markdown fences, no prose before or after:
 [
   {
-    "title": "short internal title for the post",
+    "title": {{if .TitleLimit}}"the {{.PlatformName}} title people see and search for, at most {{.TitleLimit}} characters"{{else}}"short internal title for the post"{{end}},
     "content": "the finished, ready-to-publish post copy"
   }
 ]

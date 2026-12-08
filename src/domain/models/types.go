@@ -29,10 +29,37 @@ func (s *StringSlice) Scan(src any) error {
 }
 
 // CampaignPlatform is a target platform entry on a campaign, carrying the
-// platform ID and the subset of post types selected for that campaign.
+// platform ID, the subset of post types selected for that campaign and the
+// campaign's defaults for its posts there.
 type CampaignPlatform struct {
-	ID        string   `json:"id"`
-	PostTypes []string `json:"post_types"`
+	ID        string                   `json:"id"`
+	PostTypes []string                 `json:"post_types"`
+	Options   *CampaignPlatformOptions `json:"options,omitempty"`
+}
+
+// CampaignPlatformOptions are a campaign's defaults for its posts on one
+// platform.
+type CampaignPlatformOptions struct {
+	// DefaultBoards maps a Pinterest account id to the board the campaign's
+	// pins from that account go to when a pin names none.
+	DefaultBoards map[string]string `json:"default_boards,omitempty"`
+	// DefaultLink is the destination link a copy for this platform gets when
+	// its source has none.
+	DefaultLink string `json:"default_link,omitempty"`
+}
+
+// PlatformOptions returns the campaign's defaults for platformID, or the zero
+// value.
+func (c *Campaign) PlatformOptions(platformID string) CampaignPlatformOptions {
+	if c == nil {
+		return CampaignPlatformOptions{}
+	}
+	for _, tp := range c.TargetPlatforms {
+		if tp.ID == platformID && tp.Options != nil {
+			return *tp.Options
+		}
+	}
+	return CampaignPlatformOptions{}
 }
 
 // CampaignPlatforms is a []CampaignPlatform that serialises as a JSON array

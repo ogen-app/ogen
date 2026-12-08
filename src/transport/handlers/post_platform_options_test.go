@@ -122,6 +122,41 @@ var _ = Describe("Post platform options", Ordered, func() {
 		Expect(opts.Pinterest.IsAIGenerated).To(BeTrue())
 	})
 
+	It("advises on a pin's image, link and repeats, and on nothing elsewhere", func() {
+		at := time.Now().UTC().Add(24 * time.Hour)
+		owner, err := postRepo.GetByID(tenantCtx(), "pin-1")
+		Expect(err).NotTo(HaveOccurred())
+		for _, id := range []string{"pin-2", "pin-3"} {
+			Expect(postRepo.Create(tenantCtx(), &models.Post{
+				ID: id, CampaignID: "camp-1", PlatformID: pinterestID, PlatformPostType: "image-post",
+				Title: "Lemon pasta", Content: "hi", CTAUrl: "https://www.ogen.app/recipes/lemon-pasta/?utm_source=x",
+				Status: models.PostStatusScheduled, ScheduledAt: &at, CTAType: models.CTATypeLink,
+				MediaURLs: models.StringSlice{}, UsedAssetIDs: models.StringSlice{}, CreatedBy: owner.CreatedBy,
+			})).To(Succeed())
+		}
+		get := func(id string) []map[string]any {
+			GinkgoHelper()
+			req := httptest.NewRequest("GET", "/api/posts/"+id+"/advice", nil)
+			req.AddCookie(authCookie)
+			resp, err := app.Test(req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(200))
+			var body struct {
+				Advice []map[string]any `json:"advice"`
+			}
+			Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+			return body.Advice
+		}
+
+		Expect(get("pin-1")).To(ContainElement(HaveKeyWithValue("code", "link_missing")))
+		Expect(put(fiber.Map{"cta_url": "https://ogen.app/recipes/lemon-pasta"}).StatusCode).To(Equal(200))
+		Expect(get("pin-1")).To(ContainElement(SatisfyAll(
+			HaveKeyWithValue("code", "link_repeated"), HaveKeyWithValue("count", BeNumerically("==", 2)))))
+
+		Expect(put(fiber.Map{"platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post"}).StatusCode).To(Equal(200))
+		Expect(get("pin-1")).To(BeEmpty())
+	})
+
 	It("refuses Pinterest options on another network's post", func() {
 		resp := put(fiber.Map{"platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
 			"platform_options": fiber.Map{"pinterest": fiber.Map{"board_id": "b1"}}})

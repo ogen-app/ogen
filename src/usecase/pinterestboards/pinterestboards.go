@@ -178,6 +178,15 @@ func (s *Service) RecordConnectDefault(ctx context.Context, accountID string, ta
 	return err
 }
 
+// NamedBoard is the board a pin names for accountID: its own, else its
+// campaign's default for the account (the campaign must be hydrated), else "".
+func NamedBoard(post *models.Post, accountID string) string {
+	if id := post.PlatformOptions.PinterestBoardID(); id != "" {
+		return id
+	}
+	return post.Campaign.PlatformOptions(post.PlatformID).DefaultBoards[accountID]
+}
+
 // ErrNoBoard: a pin names no board and its account has no default board.
 var ErrNoBoard = errors.New("pinterestboards: no board chosen and no default board")
 

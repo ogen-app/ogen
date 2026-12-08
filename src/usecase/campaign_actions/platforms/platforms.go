@@ -159,7 +159,7 @@ func PlanRemoval(current models.CampaignPlatforms, catalog []models.Platform, re
 			return nil, nil, &InvalidError{Reason: fmt.Sprintf("That would leave %s no post type; remove the platform instead.", p.Name)}
 		}
 		gone := slices.DeleteFunc(slices.Clone(allowed), func(t string) bool { return slices.Contains(keep, t) })
-		next[i] = models.CampaignPlatform{ID: next[i].ID, PostTypes: keep}
+		next[i].PostTypes = keep
 		removed = append(removed, Removed{PlatformID: p.ID, Name: p.Name, PostTypes: gone})
 	}
 	return next, removed, nil

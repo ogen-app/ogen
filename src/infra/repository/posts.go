@@ -129,6 +129,11 @@ type PostRepository interface {
 	// disconnect uses it to guard against stranding queued posts: a non-zero
 	// count blocks the disconnect with 409 unless the caller forces it.
 	CountPendingByAccount(ctx context.Context, socialAccountID string) (int, error)
+	// ListLinkedInWindow returns the tenant's posts on platformID that have a
+	// link and are dated (scheduled or published) in [from, to), excluding
+	// failed ones. Only id, cta_url, status, scheduled_at and published_at
+	// are loaded.
+	ListLinkedInWindow(ctx context.Context, platformID string, from, to time.Time) ([]models.Post, error)
 	// PublishedAtsBetween returns the publish timestamps of the tenant's
 	// Zernio-published posts in [from, to), ascending — the "posts published"
 	// metric for the CON-237 overview (count + cumulative-by-day series). Kept on
@@ -488,6 +493,19 @@ func (r *postRepository) CountPendingByAccount(ctx context.Context, socialAccoun
 			models.PostStatusScheduled,
 			models.PostStatusScheduledForManualPublish,
 		})))
+}
+
+func (r *postRepository) ListLinkedInWindow(ctx context.Context, platformID string, from, to time.Time) ([]models.Post, error) {
+	var out []models.Post
+	err := r.db.NewSelect().Model(&out).
+		Column("po.id", "po.cta_url", "po.status", "po.scheduled_at", "po.published_at").
+		Where("po.platform_id = ?", platformID).
+		Where("po.cta_url <> ''").
+		Where("po.status <> ?", models.PostStatusFailed).
+		Where("COALESCE(po.published_at, po.scheduled_at) >= ?", from).
+		Where("COALESCE(po.published_at, po.scheduled_at) < ?", to).
+		Scan(ctx)
+	return out, err
 }
 
 func (r *postRepository) UpdateScheduledAtBatch(ctx context.Context, posts []*models.Post) error {

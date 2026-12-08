@@ -232,6 +232,17 @@ func (f *failingGetActive) GetActive(context.Context, string, string) (*models.S
 	return nil, errors.New("db down")
 }
 
+func TestSubmitPinterestUsesTheCampaignBoardBeforeTheAccountDefault(t *testing.T) {
+	boards := []models.SocialAccountBoard{{BoardID: "b1", IsDefault: true}, {BoardID: "b3"}}
+	sent, _ := pinterestSubmit(t, models.SocialAccount{ID: "pin-acc"}, boards, func(p *models.Post) {
+		p.Campaign.TargetPlatforms = models.CampaignPlatforms{{ID: pinterestSqid,
+			Options: &models.CampaignPlatformOptions{DefaultBoards: map[string]string{"pin-acc": "b3"}}}}
+	})
+	if got := sent.Platforms[0].PlatformSpecificData.BoardID; got != "b3" {
+		t.Errorf("board: got %q want the campaign's b3", got)
+	}
+}
+
 // With nothing stored, the board is checked on Zernio: a Pinterest account
 // listing no boards at all holds the pin instead of publishing to a deleted
 // board.

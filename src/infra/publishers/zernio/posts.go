@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -322,6 +323,14 @@ func (c *Client) Retry(ctx context.Context, jobID string) (*Job, error) {
 // body; this function matches it verbatim, so both sides compare the
 // same string.
 func (c *Client) FindByContent(ctx context.Context, content string, lookback time.Duration) (*Job, error) {
+	return c.FindByContentFor(ctx, content, "", lookback)
+}
+
+// FindByContentFor is FindByContent narrowed to jobs that publish with
+// accountID ("" for any), which is how Zernio scopes its dedupe. Without it,
+// posts whose text is empty or shared (a pin that is all image and title)
+// would match another account's job.
+func (c *Client) FindByContentFor(ctx context.Context, content, accountID string, lookback time.Duration) (*Job, error) {
 	if c == nil {
 		return nil, errors.New("zernio: client is disabled")
 	}
@@ -344,7 +353,7 @@ func (c *Client) FindByContent(ctx context.Context, content string, lookback tim
 			return nil, err
 		}
 		for i := range env.Posts {
-			if env.Posts[i].Content == content {
+			if env.Posts[i].Content == content && env.Posts[i].publishesWith(accountID) {
 				return &env.Posts[i], nil
 			}
 		}
@@ -353,6 +362,15 @@ func (c *Client) FindByContent(ctx context.Context, content string, lookback tim
 		}
 	}
 	return nil, nil
+}
+
+// publishesWith reports whether the job targets accountID. "" matches any
+// job, and so does a job the listing gave no platforms for.
+func (j *Job) publishesWith(accountID string) bool {
+	if accountID == "" || len(j.Platforms) == 0 {
+		return true
+	}
+	return slices.ContainsFunc(j.Platforms, func(o PlatformOutcome) bool { return o.AccountID == accountID })
 }
 
 // ListScheduled returns the profile's posts still queued in Zernio (status

@@ -795,6 +795,7 @@ func (h *PostsHandler) Register(app *fiber.App) {
 	g.Post("/:id/assets", h.auth, h.AddAssets)
 	g.Delete("/:id/assets/:assetId", h.auth, h.RemoveAsset)
 	g.Delete("/:id", h.auth, h.Delete)
+	g.Get("/:id/advice", h.auth, h.Advice)
 	g.Get("/:id/versions", h.auth, h.ListVersions)
 	g.Post("/:id/versions", h.auth, h.CreateVersion)
 	g.Post("/:id/schedule", h.auth, h.Schedule)
