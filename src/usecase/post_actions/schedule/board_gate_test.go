@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 )
 
 type fakeBoardRepo struct {
@@ -27,13 +28,16 @@ func (r *fakeBoardRepo) SetDefault(context.Context, string, string) (bool, error
 	return false, nil
 }
 func (r *fakeBoardRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
+func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
 
 func TestCheckBoard(t *testing.T) {
 	ctx := t.Context()
 	pin := map[string][]models.SocialAccount{"p_test": {{ID: "pin-1", Platform: "pinterest"}}}
 	service := func(boards ...models.SocialAccountBoard) *Service {
 		s := gateService(pin)
-		s.SetBoardGate(&fakeBoardRepo{boards: boards})
+		s.SetBoardGate(pinterestboards.New(nil, &fakeBoardRepo{boards: boards}))
 		return s
 	}
 	withBoard := func(id string) *models.Post {

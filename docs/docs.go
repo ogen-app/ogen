@@ -823,7 +823,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "Bad Request",
+                        "description": "range_too_old: the range ends more than 89 days ago",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

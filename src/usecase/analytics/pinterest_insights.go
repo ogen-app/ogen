@@ -22,7 +22,10 @@ func (s *Service) PinterestInsights(ctx context.Context, accountID string, from,
 	if profile, err := s.ProfileID(ctx); err != nil || profile == "" {
 		return zernio.AccountInsights{}, ReasonNotConfigured, err
 	}
-	from, to = ClampPinterestRange(from, to, time.Now().UTC())
+	from, to, ok := ClampPinterestRange(from, to, time.Now().UTC())
+	if !ok {
+		return zernio.AccountInsights{}, "", ErrRangeTooOld
+	}
 	load := func(ctx context.Context) (any, error) {
 		return s.Zernio.GetPinterestAccountInsights(ctx, accountID, from, to, series)
 	}
@@ -46,22 +49,30 @@ func (s *Service) PinterestInsights(ctx context.Context, accountID string, from,
 	return out, "", nil
 }
 
+// ErrRangeTooOld: the asked range ends before the days Pinterest keeps.
+var ErrRangeTooOld = errors.New("analytics: range is older than the 89 days Pinterest keeps")
+
 // ClampPinterestRange keeps [from, to] inside the days Pinterest serves: to
 // no later than today, from no earlier than 89 days ago and no later than to.
-// A zero from means 30 days before to.
-func ClampPinterestRange(from, to, now time.Time) (time.Time, time.Time) {
+// A zero from means 30 days before to. ok is false when to itself is older
+// than the kept days, so nothing in the range can be served.
+func ClampPinterestRange(from, to, now time.Time) (time.Time, time.Time, bool) {
 	today := now.Truncate(24 * time.Hour)
+	oldest := today.AddDate(0, 0, -zernio.PinterestInsightsMaxDays)
 	if to.IsZero() || to.After(today) {
 		to = today
+	}
+	if to.Before(oldest) {
+		return time.Time{}, time.Time{}, false
 	}
 	if from.IsZero() {
 		from = to.AddDate(0, 0, -30)
 	}
-	if oldest := today.AddDate(0, 0, -zernio.PinterestInsightsMaxDays); from.Before(oldest) {
+	if from.Before(oldest) {
 		from = oldest
 	}
 	if from.After(to) {
 		from = to
 	}
-	return from, to
+	return from, to, true
 }

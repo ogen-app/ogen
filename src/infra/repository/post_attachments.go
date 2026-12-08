@@ -42,8 +42,10 @@ type PostAttachmentRepository interface {
 	// ErrUploadAlreadyAttached when an earlier finalize of the key did.
 	CreateFromPendingUpload(ctx context.Context, att *models.PostAttachment) error
 	// Replace swaps attachment oldID for att in one transaction: att takes
-	// the old row's position and segment, and the old row is deleted. Returns
-	// sql.ErrNoRows when oldID isn't one of the post's attachments.
+	// the old row's position, segment and alt text as they are at the swap,
+	// and the old row is deleted. Returns sql.ErrNoRows when oldID isn't one of
+	// the post's attachments, and ErrPostSubmitted when the post was submitted
+	// meanwhile.
 	Replace(ctx context.Context, oldID string, att *models.PostAttachment) error
 	// Patch applies every set field of p in a single UPDATE, so a PATCH request
 	// either lands completely or not at all.
@@ -328,6 +330,10 @@ func (r *postAttachmentRepository) create(ctx context.Context, att *models.PostA
 	})
 }
 
+// ErrPostSubmitted: the post went out (or is queued to) while the change was
+// being prepared, so its attachments are frozen.
+var ErrPostSubmitted = errors.New("repository: post was submitted")
+
 func (r *postAttachmentRepository) Replace(ctx context.Context, oldID string, att *models.PostAttachment) error {
 	tid, err := writeTenantID(ctx, att.TenantID)
 	if err != nil {
@@ -339,19 +345,26 @@ func (r *postAttachmentRepository) Replace(ctx context.Context, oldID string, at
 		thumb = att.ThumbnailS3Key
 	}
 	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		var locked int
-		if err := tx.NewRaw(`SELECT 1 FROM posts WHERE id = ? AND tenant_id = ? FOR UPDATE`, att.PostID, tid).Scan(ctx, &locked); err != nil {
+		var status models.PostStatus
+		if err := tx.NewRaw(`SELECT status FROM posts WHERE id = ? AND tenant_id = ? FOR UPDATE`, att.PostID, tid).Scan(ctx, &status); err != nil {
 			return err
 		}
-		var old struct {
-			Position     int  `bun:"position"`
-			SegmentIndex *int `bun:"segment_index"`
+		if status.IsSubmitted() {
+			return ErrPostSubmitted
 		}
-		if err := tx.NewRaw(`DELETE FROM post_attachments WHERE id = ? AND post_id = ? AND tenant_id = ? RETURNING position, segment_index`,
+		var old struct {
+			Position            int    `bun:"position"`
+			SegmentIndex        *int   `bun:"segment_index"`
+			AltText             string `bun:"alt_text"`
+			AltTextEditedByUser bool   `bun:"alt_text_edited_by_user"`
+		}
+		if err := tx.NewRaw(`DELETE FROM post_attachments WHERE id = ? AND post_id = ? AND tenant_id = ?
+			RETURNING position, segment_index, alt_text, alt_text_edited_by_user`,
 			oldID, att.PostID, tid).Scan(ctx, &old); err != nil {
 			return err
 		}
 		att.Position, att.SegmentIndex = old.Position, old.SegmentIndex
+		att.AltText, att.AltTextEditedByUser = old.AltText, old.AltTextEditedByUser
 		const q = `INSERT INTO post_attachments
 			(id, post_id, tenant_id, position, segment_index, alt_text, alt_text_edited_by_user,
 			 mime_type, size_bytes, width, height, is_animated, page_count, duration_ms, codec,
