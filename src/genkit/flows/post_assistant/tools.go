@@ -608,6 +608,9 @@ func adaptForClone(ctx context.Context, st *requestState, in ClonePostInput, opt
 		opts.TargetPostType = models.PostTypeThread
 	}
 	instr := adaptInstruction(in.TargetPlatform, strings.TrimSpace(in.Instruction), shape, limit)
+	if p != nil && p.ZernioID == platforms.ZernioTelegram {
+		instr += telegramAdaptRules(p, src)
+	}
 	adapted, err := runWriter(ctx, st, instr, false)
 	if err != nil {
 		return "", fmt.Errorf("adapt content for %s: %w", in.TargetPlatform, err)
