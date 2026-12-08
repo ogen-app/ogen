@@ -53,6 +53,9 @@ type contextTemplateData struct {
 	PlatformName string
 	PostType     string
 	Constraints  string
+	// TitleLimit is the most characters of a title the platform publishes
+	// (Pinterest's pin title); 0 when the title is Ogen's own.
+	TitleLimit int
 	// ThreadRules teaches thread writing; empty unless the post type is a
 	// thread.
 	ThreadRules    string
@@ -69,6 +72,7 @@ type resolvedPlatform struct {
 	PostType    string // resolved slug to persist (may be "")
 	Constraints string // character limits, format notes
 	ThreadLimit int    // per-post limit of a thread; 0 when unknown or not a thread
+	TitleLimit  int    // limit of a title the platform publishes; 0 when the title isn't published
 }
 
 // thread reports whether the drafts are threads.
@@ -324,6 +328,7 @@ func (s *draftSink) promptData(req DraftPostRequest) contextTemplateData {
 		PlatformName:      s.platform.Name,
 		PostType:          s.platform.PostType,
 		Constraints:       s.platform.Constraints,
+		TitleLimit:        s.platform.TitleLimit,
 		ThreadRules:       s.threadRules(),
 		Count:             len(s.dates),
 		SourceMaterial:    s.source,
@@ -608,6 +613,9 @@ func resolvePlatform(ctx context.Context, campaign *models.Campaign, platformID,
 		}
 	}
 	rp := resolvedPlatform{ID: p.ID, Name: p.Name, PostType: resolvedType, Constraints: p.Constraints}
+	if p.TextConstraints.RequiresTitle {
+		rp.TitleLimit = p.TextConstraints.MaxTitleChars
+	}
 	if rp.thread() {
 		rp.ThreadLimit = p.TextConstraints.ContentLimitFor(models.PostTypeThread)
 	}

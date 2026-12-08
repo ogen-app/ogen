@@ -14,6 +14,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/genkit/flows/content_plan"
 	"github.com/ogen-app/ogen/src/genkit/flows/enrich_brief"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -199,6 +200,9 @@ type campaignRequest struct {
 // effective values with defaults applied. A validation failure is returned as a
 // 400-worthy error.
 func (r *campaignRequest) normalizeScheduling() (publishingTime string, timezone string, days models.StringSlice, spread int, err error) {
+	if err := validateCampaignPlatformOptions(r.TargetPlatforms); err != nil {
+		return "", "", nil, 0, err
+	}
 	publishingTime = strings.TrimSpace(r.PublishingTime)
 	if publishingTime == "" {
 		publishingTime = scheduling.DefaultPublishingTime
@@ -248,6 +252,20 @@ type campaignSchedule struct {
 	publishingDays models.StringSlice
 	spread         int
 	goalCadence    string
+}
+
+// validateCampaignPlatformOptions checks the campaign's per-platform defaults:
+// a default link must be a valid web address.
+func validateCampaignPlatformOptions(targets models.CampaignPlatforms) error {
+	for _, tp := range targets {
+		if tp.Options == nil || tp.Options.DefaultLink == "" {
+			continue
+		}
+		if err := platforms.ValidateLink(tp.Options.DefaultLink); err != nil {
+			return fmt.Errorf("target_platforms options default_link: %w", err)
+		}
+	}
+	return nil
 }
 
 // normalizeSchedule validates the scheduling fields and the goal cadence,

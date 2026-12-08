@@ -285,6 +285,7 @@ func (d *deps) initServices(context.Context) error {
 	// Rejects ambiguous same-platform account selections at schedule time;
 	// before the profile exists it defers to the submit worker's check.
 	d.svc.schedule.SetAccountGate(r.socialAccountRepo, d.zernioProfileID)
+	d.svc.schedule.SetBoardGate(r.socialAccountBoardRepo)
 	// Keeps a durable record of the content submitted to Zernio.
 	d.svc.schedule.SetVersionSnapshot(r.postVersionRepo)
 	// Every scheduled post gets its final quality assessment.

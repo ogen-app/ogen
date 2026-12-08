@@ -20,6 +20,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -339,13 +340,7 @@ func singleTarget(src *models.Post, tgt target) target {
 // buildClone assembles the new draft row from src per opts; a thread's
 // posts are split out of content with the target's limit.
 func buildClone(src *models.Post, tgt target, opts Options, newID, content string, limit int, now time.Time) *models.Post {
-	title := src.Title
-	switch {
-	case opts.TitleOverride != nil:
-		title = *opts.TitleOverride
-	case tgt.platform != nil && tgt.platformID != src.PlatformID:
-		title = src.Title + " (" + tgt.platform.Name + ")"
-	}
+	title := cloneTitle(src, tgt, opts)
 
 	clone := &models.Post{
 		ID:               newID,
@@ -380,11 +375,11 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 	if tgt.platformID == src.PlatformID {
 		clone.FirstComment = src.FirstComment
 		clone.FirstCommentDelayMinutes = src.FirstCommentDelayMinutes
-		// The network switches carry over too, but a forum topic belongs to
-		// the source's chat.
-		clone.PlatformOptions = src.PlatformOptions.WithoutTopic()
+		// The network switches and a pin's board, cover and label carry over
+		// too, but a forum topic and a board belong to the source's account.
+		clone.PlatformOptions = src.PlatformOptions.ForAnotherAccount()
 		if opts.TargetSocialAccountID == "" || opts.TargetSocialAccountID == src.SocialAccountID {
-			clone.PlatformOptions = src.PlatformOptions
+			clone.PlatformOptions = src.PlatformOptions.Clone()
 		}
 	}
 	clone.SocialAccountID = opts.TargetSocialAccountID
@@ -399,10 +394,48 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 		clone.CTAUrl = src.CTAUrl
 		clone.TargetAudienceNotes = src.TargetAudienceNotes
 	}
+	// A network with a destination link field gets the campaign's default
+	// link when the source has none.
+	if clone.CTAUrl == "" && tgt.platform != nil && tgt.platform.TextConstraints.DestinationLink {
+		if link := src.Campaign.PlatformOptions(tgt.platformID).DefaultLink; link != "" {
+			clone.CTAUrl = link
+			clone.CTAType = models.CTATypeFor(link)
+		}
+	}
 	if opts.CopyPhase {
 		clone.CampaignTypePhaseID = src.CampaignTypePhaseID
 	}
 	return clone
+}
+
+// cloneTitle is the copy's title. A copy for another platform is marked with
+// that platform's name, unless the platform publishes the title (Pinterest's
+// pin title): there the source's title is kept, cut to the platform's limit.
+func cloneTitle(src *models.Post, tgt target, opts Options) string {
+	switch {
+	case opts.TitleOverride != nil:
+		return *opts.TitleOverride
+	case tgt.platform == nil || tgt.platformID == src.PlatformID:
+		return src.Title
+	case tgt.platform.TextConstraints.RequiresTitle:
+		return truncateRunes(strings.TrimSpace(src.Title), tgt.platform.TextConstraints.MaxTitleChars)
+	default:
+		return src.Title + " (" + tgt.platform.Name + ")"
+	}
+}
+
+// truncateRunes cuts s to at most n runes (n <= 0 keeps it whole), at a word
+// boundary when one is close.
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if n <= 0 || len(r) <= n {
+		return s
+	}
+	cut := string(r[:n])
+	if i := strings.LastIndexByte(cut, ' '); i > len(cut)*3/4 {
+		cut = cut[:i]
+	}
+	return strings.TrimSpace(cut)
 }
 
 // insert writes the clone, its attachments, its v1 version, the

@@ -144,6 +144,9 @@ func (r *fakePostRepo) ListWithPublisherPostID(context.Context) ([]models.Post, 
 	return out, nil
 }
 func (r *fakePostRepo) CountPendingByAccount(context.Context, string) (int, error) { return 0, nil }
+func (r *fakePostRepo) ListLinkedInWindow(context.Context, string, time.Time, time.Time) ([]models.Post, error) {
+	return nil, nil
+}
 func (r *fakePostRepo) ListManualPublishDue(context.Context, time.Time, int) ([]models.Post, error) {
 	return nil, nil
 }
