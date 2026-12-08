@@ -74,6 +74,8 @@ func (p *Publisher) PlatformViews(ctx context.Context) ([]publishers.PlatformVie
 				IsActive:       r.IsActive,
 				ConnectedAt:    r.ConnectedAt,
 				TokenExpiresAt: r.TokenExpiresAt,
+				ChatType:       r.ChatType,
+				PublishIssue:   r.PublishIssue,
 			})
 		}
 	}

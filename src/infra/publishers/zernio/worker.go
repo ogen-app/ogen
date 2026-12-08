@@ -326,6 +326,14 @@ func (w *Worker) sweep(ctx context.Context, full bool) error {
 
 // SyncOnce runs a single sync sweep over every tenant synchronously and
 // returns. Used by tests and available for a synchronous trigger path.
+// SyncTenant mirrors the accounts of the tenant in ctx right away, for a
+// connect that must see its new account in the same request. It runs the
+// same reconcile as the background sweep, so the account-connected event and
+// usage fire once, from whichever run sees the account first.
+func (w *Worker) SyncTenant(ctx context.Context) error {
+	return w.tick(ctx)
+}
+
 func (w *Worker) SyncOnce(ctx context.Context) error {
 	return w.sweep(ctx, true)
 }

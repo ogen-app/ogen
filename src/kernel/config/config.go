@@ -308,6 +308,9 @@ type Config struct {
 	ZernioHTTPTimeout      time.Duration `envconfig:"ZERNIO_HTTP_TIMEOUT"       default:"15s"`
 	ZernioSyncInterval     time.Duration `envconfig:"ZERNIO_SYNC_INTERVAL"      default:"30s"`
 	ZernioSyncIntervalFast time.Duration `envconfig:"ZERNIO_SYNC_INTERVAL_FAST" default:"5s"`
+	// ZernioTelegramBot is the Zernio bot a workspace makes an admin of its
+	// Telegram channel or group, without the @.
+	ZernioTelegramBot string `envconfig:"ZERNIO_TELEGRAM_BOT" default:"LateScheduleBot"`
 
 	// ZernioEnv namespaces each tenant's Zernio profile name,
 	// "Ogen-<ZernioEnv>-<tenant_id>", so profiles created by dev,

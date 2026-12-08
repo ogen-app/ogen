@@ -47,6 +47,7 @@ type repos struct {
 	imageBlockRepo           repository.ImageBlockRepository
 	platformRepo             repository.PlatformRepository
 	tenantGroupRepo          repository.TenantGroupRepository
+	telegramChatRepo         repository.TelegramChatRepository
 	platformGlobalLimitsRepo repository.PlatformGlobalLimitsRepository
 	flowModelConfigRepo      repository.FlowModelConfigRepository
 	campaignTypeRepo         repository.CampaignTypeRepository
@@ -160,6 +161,7 @@ func wireRepositories(db, analyticsDB *bun.DB) *repos {
 		socialAccountRepo:        repository.NewSocialAccountRepository(db),
 		zernioConnectSessionRepo: repository.NewZernioConnectSessionRepository(db),
 		tenantGroupRepo:          repository.NewTenantGroupRepository(db),
+		telegramChatRepo:         repository.NewTelegramChatRepository(db),
 		pluginPairingRepo:        repository.NewPluginPairingRepository(db),
 		pluginTokenRepo:          repository.NewPluginTokenRepository(db),
 		autoPublishAllowlistRepo: repository.NewAutoPublishAllowlistRepository(db),

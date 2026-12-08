@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/connectlink"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 )
 
 // fastPollWindow is the fast-cadence window the worker honours after a
@@ -59,6 +61,12 @@ type ZernioHandler struct {
 	// limiter caps connected accounts (connected_accounts) before a connect
 	// link is issued; nil skips the check.
 	limiter *entitlements.Limiter
+
+	// access limits connects to the platforms the workspace may use;
+	// telegramChats and telegramBot back the Telegram connect endpoints.
+	access        *platformaccess.Checker
+	telegramChats telegramChats
+	telegramBot   string
 
 	// avatars mints the accounts' picture links; the zero value mints none.
 	avatars avatarLinks
@@ -124,6 +132,7 @@ func (h *ZernioHandler) Register(app *fiber.App) {
 	// In-Ogen picker for multi-target connects (LinkedIn orgs, FB pages).
 	g.Get("/connect/pending/:id", h.GetPendingConnection)
 	g.Post("/connect/pending/:id/select", h.SelectPendingConnection)
+	h.registerTelegram(g)
 	g.Get("/accounts", h.ListAccounts)
 	g.Delete("/accounts/:id", h.DisconnectAccount)
 	g.Post("/sync", h.TriggerSync)
@@ -292,6 +301,9 @@ func (h *ZernioHandler) CreateConnectLink(c *fiber.Ctx) error {
 	if zernio.LookupSupportedPlatform(req.Platform) == nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid_platform")
 	}
+	if err := h.linkConnectable(reqCtx(c), req.Platform); err != nil {
+		return err
+	}
 	if !models.ValidZernioConnectReturn(req.ReturnTo) {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid_return_to")
 	}
@@ -338,6 +350,26 @@ func (h *ZernioHandler) CreateConnectLink(c *fiber.Ctx) error {
 	})
 }
 
+// linkConnectable checks the workspace may use the platform and that it
+// connects through a sign-in link: Telegram has its own endpoints.
+func (h *ZernioHandler) linkConnectable(ctx context.Context, platform string) error {
+	p, err := h.platforms.GetByZernioID(ctx, platform)
+	if err != nil {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid_platform")
+	}
+	if p.ConnectMode == models.ConnectModeTelegramBot {
+		return fiber.NewError(fiber.StatusUnprocessableEntity, "connect_mode_unsupported")
+	}
+	ok, err := h.access.Visible(ctx, p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid_platform")
+	}
+	return nil
+}
+
 // connectLinkError maps a connect-link use-case error onto its response.
 func connectLinkError(err error) error {
 	switch {
@@ -367,6 +399,11 @@ type accountInfo struct {
 	IsActive     bool      `json:"isActive"`
 	ConnectedAt  time.Time `json:"connectedAt"`
 	LastSyncedAt time.Time `json:"lastSyncedAt"`
+	// ChatType is a Telegram account's chat: channel, group or supergroup.
+	ChatType string `json:"chatType,omitempty"`
+	// PublishIssue says why posts to the account fail
+	// (telegram_bot_not_admin); absent while publishing works.
+	PublishIssue string `json:"publishIssue,omitempty"`
 }
 
 // ListAccounts godoc
@@ -407,6 +444,8 @@ func (h *ZernioHandler) ListAccounts(c *fiber.Ctx) error {
 				IsActive:     a.IsActive,
 				ConnectedAt:  a.ConnectedAt,
 				LastSyncedAt: a.LastSyncedAt,
+				ChatType:     a.ChatType,
+				PublishIssue: a.PublishIssue,
 			})
 		}
 	}

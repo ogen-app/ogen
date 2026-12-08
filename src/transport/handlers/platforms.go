@@ -118,6 +118,11 @@ type accountView struct {
 	// account: those naming it, and those naming none when it is its
 	// platform's only account. Absent when it can't be counted.
 	WaitingPosts *int `json:"waiting_posts,omitempty"`
+	// ChatType is a Telegram account's chat: channel, group or supergroup.
+	ChatType string `json:"chat_type,omitempty"`
+	// PublishIssue says why posts to the account fail
+	// (telegram_bot_not_admin); absent while publishing works.
+	PublishIssue string `json:"publish_issue,omitempty"`
 }
 
 // platformResponse is the wire shape returned by List / Get. Embedding
@@ -389,6 +394,8 @@ func toAccountViews(ctx context.Context, in []publishers.Account, waiting map[st
 			IsActive:       a.IsActive,
 			ConnectedAt:    a.ConnectedAt,
 			TokenExpiresAt: a.TokenExpiresAt,
+			ChatType:       a.ChatType,
+			PublishIssue:   a.PublishIssue,
 		}
 		if n, ok := waiting[a.ID]; ok {
 			v.WaitingPosts = new(n)
