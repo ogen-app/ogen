@@ -25,8 +25,14 @@ type SocialAccountBoardRepository interface {
 	Replace(ctx context.Context, accountID string, boards []models.SocialAccountBoard, now time.Time) error
 
 	// Upsert adds or updates one board, keeping its is_default and
-	// last_used_at.
+	// last_used_at. A zero RefreshedAt stores the board as unlisted (seen
+	// outside a full listing), which leaves the list stale.
 	Upsert(ctx context.Context, b models.SocialAccountBoard) error
+
+	// WithAccountLock runs fn while holding a lock on the account's boards,
+	// across server instances, so changes made on Zernio and here keep one
+	// order.
+	WithAccountLock(ctx context.Context, accountID string, fn func(context.Context) error) error
 
 	// SetDefault makes boardID the account's only default board. Returns
 	// false when the board isn't stored.
@@ -76,7 +82,8 @@ func upsertBoards(ctx context.Context, db bun.IDB, boards []models.SocialAccount
 		Set("description = EXCLUDED.description").
 		Set("privacy = EXCLUDED.privacy").
 		Set("url = CASE WHEN EXCLUDED.url = '' THEN sab.url ELSE EXCLUDED.url END").
-		Set("refreshed_at = EXCLUDED.refreshed_at").
+		// A single-board write never makes a listed board look older.
+		Set("refreshed_at = GREATEST(sab.refreshed_at, EXCLUDED.refreshed_at)").
 		Exec(ctx)
 	return err
 }
@@ -108,11 +115,23 @@ func (r *socialAccountBoardRepository) Replace(ctx context.Context, accountID st
 	})
 }
 
+// unlistedAt marks a board stored outside a full listing.
+var unlistedAt = time.Unix(0, 0).UTC()
+
 func (r *socialAccountBoardRepository) Upsert(ctx context.Context, b models.SocialAccountBoard) error {
 	if b.RefreshedAt.IsZero() {
-		b.RefreshedAt = time.Now().UTC()
+		b.RefreshedAt = unlistedAt
 	}
 	return upsertBoards(ctx, r.db, []models.SocialAccountBoard{b})
+}
+
+func (r *socialAccountBoardRepository) WithAccountLock(ctx context.Context, accountID string, fn func(context.Context) error) error {
+	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "social_account_boards:"+accountID); err != nil {
+			return err
+		}
+		return fn(ctx)
+	})
 }
 
 func (r *socialAccountBoardRepository) SetDefault(ctx context.Context, accountID, boardID string) (bool, error) {

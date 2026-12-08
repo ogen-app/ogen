@@ -406,8 +406,10 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 
 			It("lists, sets the default and creates boards", func() {
 				seedPinterest("pin1")
+				// Pinterest lists a created board from then on.
+				listed := append([]map[string]string{}, boardsJSON...)
 				stub.handle("GET", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
-					writeJSON(w, http.StatusOK, map[string]any{"boards": boardsJSON})
+					writeJSON(w, http.StatusOK, map[string]any{"boards": listed})
 				})
 				var defaultBody map[string]string
 				stub.handle("PUT", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
@@ -415,7 +417,9 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 					writeJSON(w, http.StatusOK, map[string]string{"message": "ok"})
 				})
 				stub.handle("POST", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
-					writeJSON(w, http.StatusCreated, map[string]any{"board": map[string]string{"id": "b3", "name": "Spring salads", "privacy": "PUBLIC"}})
+					created := map[string]string{"id": "b3", "name": "Spring salads", "privacy": "PUBLIC"}
+					listed = append(listed, created)
+					writeJSON(w, http.StatusCreated, map[string]any{"board": created})
 				})
 
 				resp, out := call("GET", "/api/integrations/zernio/accounts/pin1/boards", nil)

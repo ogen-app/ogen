@@ -99,6 +99,10 @@ func (r *fakeRepo) SetDefault(_ context.Context, accountID, boardID string) (boo
 
 func (r *fakeRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
 
+func (r *fakeRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 var (
 	pinAccount = &models.SocialAccount{ID: "acc", Platform: Platform}
 	now        = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
@@ -178,6 +182,46 @@ func TestRecordConnectDefaultSurvivesRefresh(t *testing.T) {
 		if b.IsDefault != (b.BoardID == "b2") {
 			t.Errorf("board %s default=%v", b.BoardID, b.IsDefault)
 		}
+	}
+}
+
+// A board saved on its own (at connect, or created) doesn't make the list look
+// fresh: the next read still fetches the account's other boards.
+func TestSingleBoardWritesLeaveTheListStale(t *testing.T) {
+	c := &fakeClient{boards: []zernio.PinterestBoard{{ID: "b1", Name: "Recipes"}, {ID: "b2", Name: "Baking"}}}
+	s := newService(c, newFakeRepo())
+	if err := s.RecordConnectDefault(t.Context(), "acc", zernio.ConnectTarget{ID: "b2", Name: "Baking", Kind: zernio.KindBoard}); err != nil {
+		t.Fatal(err)
+	}
+	boards, err := s.List(t.Context(), pinAccount, false)
+	if err != nil || len(boards) != 2 || c.lists != 1 {
+		t.Errorf("after connect: %d boards, %d lists, %v", len(boards), c.lists, err)
+	}
+	if _, err := s.Create(t.Context(), pinAccount, "Spring", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.List(t.Context(), pinAccount, false); err != nil || c.lists != 2 {
+		t.Errorf("after create: %d lists, %v", c.lists, err)
+	}
+}
+
+// A named board missing from the stored list is looked up on Zernio before it
+// is called gone.
+func TestResolveBoardRefreshesBeforeCallingABoardGone(t *testing.T) {
+	c := &fakeClient{boards: []zernio.PinterestBoard{{ID: "b1"}, {ID: "b9"}}}
+	r := newFakeRepo()
+	r.rows["acc"] = []models.SocialAccountBoard{{SocialAccountID: "acc", BoardID: "b1", IsDefault: true, RefreshedAt: now}}
+	s := newService(c, r)
+
+	got, err := s.ResolveBoard(t.Context(), "acc", "b9")
+	if err != nil || got.BoardID != "b9" || c.lists != 1 {
+		t.Fatalf("b9: %+v %v lists=%d", got, err, c.lists)
+	}
+	if _, err := s.ResolveBoard(t.Context(), "acc", "gone"); !errors.Is(err, ErrBoardNotFound) {
+		t.Errorf("gone: %v", err)
+	}
+	if got, err := s.ResolveBoard(t.Context(), "acc", ""); err != nil || got.BoardID != "b1" {
+		t.Errorf("default: %+v %v", got, err)
 	}
 }
 
