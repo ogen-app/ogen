@@ -328,3 +328,19 @@ func adaptInstruction(platform, steer string, shape adaptShape, limit int) strin
 	}
 	return instr
 }
+
+// telegramAdaptRules is what a copy for Telegram must follow: Telegram shows
+// bold, italic, links, quotes and spoilers, but has no headings, lists or
+// hashtag culture, and caps the text far lower once media is attached.
+func telegramAdaptRules(p *models.Platform, src *models.Post) string {
+	rules := "\n\nTelegram shows formatting: keep bold, italic, links and quotes, and open with a bold lead line. " +
+		"Drop hashtags. Telegram has no headings or lists: write a heading as a bold line and list items as lines starting with \"• \"."
+	limit := p.TextConstraints.ContentLimitFor(src.PlatformPostType)
+	if len(src.MediaURLs) > 0 || src.PlatformPostType == "image-post" || src.PlatformPostType == "video" || src.PlatformPostType == "carousel" {
+		limit = p.TextConstraints.ContentLimitFor("image-post")
+	}
+	if limit > 0 {
+		rules += fmt.Sprintf(" Keep it within %d characters.", limit)
+	}
+	return rules
+}

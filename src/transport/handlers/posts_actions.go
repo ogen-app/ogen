@@ -73,9 +73,12 @@ func (h *PostActionsHandler) recordActivity(c *fiber.Ctx, typ string, opts ...ac
 }
 
 type cloneRequest struct {
-	TargetPlatformID string  `json:"target_platform_id"`
-	TargetPostType   string  `json:"target_post_type"`
-	Title            *string `json:"title"`
+	TargetPlatformID string `json:"target_platform_id"`
+	TargetPostType   string `json:"target_post_type"`
+	// TargetSocialAccountID sends the copy through another account, e.g.
+	// another Telegram channel or group; "" leaves the copy without one.
+	TargetSocialAccountID string  `json:"target_social_account_id"`
+	Title                 *string `json:"title"`
 }
 
 // Clone godoc
@@ -122,6 +125,7 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 	opts := clone.DefaultOptions(session.UserID, clone.TriggerAPI)
 	opts.TargetPlatformID = req.TargetPlatformID
 	opts.TargetPostType = req.TargetPostType
+	opts.TargetSocialAccountID = req.TargetSocialAccountID
 	opts.TitleOverride = req.Title
 
 	res, err := h.cloneSvc.Clone(reqCtx(c), c.Params("id"), opts)

@@ -66,6 +66,9 @@ type Options struct {
 	// TargetPostType overrides the post type; "" keeps the source's (or
 	// falls back to the target platform's default when incompatible).
 	TargetPostType string
+	// TargetSocialAccountID is the account the copy goes out through (another
+	// Telegram chat, say); "" leaves it unset, as for every copy before.
+	TargetSocialAccountID string
 	// ContentOverride replaces the cloned content when non-nil. The
 	// assistant sets this to platform-adapted content.
 	ContentOverride *string
@@ -357,7 +360,14 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 	if tgt.platformID == src.PlatformID {
 		clone.FirstComment = src.FirstComment
 		clone.FirstCommentDelayMinutes = src.FirstCommentDelayMinutes
+		// The network switches carry over too, but a forum topic belongs to
+		// the source's chat.
+		clone.PlatformOptions = src.PlatformOptions.WithoutTopic()
+		if opts.TargetSocialAccountID == "" || opts.TargetSocialAccountID == src.SocialAccountID {
+			clone.PlatformOptions = src.PlatformOptions
+		}
 	}
+	clone.SocialAccountID = opts.TargetSocialAccountID
 	if opts.CopyMedia {
 		clone.MediaURLs = append(models.StringSlice{}, src.MediaURLs...)
 	}
