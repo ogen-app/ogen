@@ -296,6 +296,12 @@ type Post struct {
 	// Minted per response by the posts handler and never accepted on writes, so
 	// unlike media_urls it cannot round-trip back into a PUT.
 	CoverURL *string `bun:"-" json:"cover_url,omitempty"`
+	// PublishNotes are things worth knowing before the post goes out that
+	// don't block it (telegram_bot_sender, telegram_formatting_downgraded).
+	PublishNotes []string `bun:"-" json:"publish_notes,omitempty"`
+	// UnpublishUntil is the last moment a published Telegram post can be
+	// deleted from its chat from Ogen; absent once that is no longer possible.
+	UnpublishUntil *time.Time `bun:"-" json:"unpublish_until,omitempty"`
 }
 
 // IsThread reports whether this post publishes as a native thread — an ordered

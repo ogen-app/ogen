@@ -370,7 +370,11 @@ func (p *RefreshZernioAnalyticsProcessor) tenantPosts(ctx context.Context, tenan
 	if err != nil {
 		return nil, fmt.Errorf("refresh: list posts: %w", err)
 	}
-	return posts, nil
+	// Networks that share no stats (Telegram) are never asked for them.
+	return slices.DeleteFunc(posts, func(post models.Post) bool {
+		sp := zernio.LookupSupportedBySqid(post.PlatformID)
+		return sp != nil && !sp.AnalyticsSupported
+	}), nil
 }
 
 func (p *RefreshZernioAnalyticsProcessor) analyticsQuery(st *analyticsTenantState) zernio.AnalyticsQuery {

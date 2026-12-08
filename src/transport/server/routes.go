@@ -24,6 +24,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/withdraw"
 	"github.com/ogen-app/ogen/src/usecase/savedviews"
 	"github.com/ogen-app/ogen/src/usecase/viewresolve"
@@ -269,7 +270,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 		Series:         d.svc.series,
 		Withdraw:       d.svc.withdraw,
 		Quality:        d.qualityAuto,
-	}).Register(app)
+	}).WithLiveEdit(d.liveEditService()).Register(app)
 	handlers.NewPostLogsHandler(r.postLogRepo, r.postRepo, d.auth).Register(app)
 	handlers.NewLinkPreviewHandler(linkpreview.New(netguard.SafeClient(linkPreviewTimeout), netguard.ResolveAllowed), d.auth).Register(app)
 
@@ -377,4 +378,13 @@ func (r postRemover) Delete(ctx context.Context, post *models.Post, actor string
 
 func (r postRemover) Cancel(ctx context.Context, postID, actor string) error {
 	return r.jobs.EnqueueCancel(ctx, postID, queues.CancelTargetReadyForPublish, actor)
+}
+
+// liveEditService edits and deletes live posts through Zernio; nil while the
+// Zernio integration isn't set up.
+func (d *deps) liveEditService() *liveedit.Service {
+	if d.zernio.Integration == nil || d.zernio.Integration.Client == nil {
+		return nil
+	}
+	return &liveedit.Service{Zernio: d.zernio.Integration.Client, Posts: d.r.postRepo, Versions: d.r.postVersionRepo}
 }

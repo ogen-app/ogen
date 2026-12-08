@@ -240,10 +240,20 @@ func checkVideoTitle(post *models.Post, p *models.Platform, rule PostTypeRule, _
 // client bug can't slip an over-length post past the publish gate. Content
 // is counted by VisibleLen (the flattened text that publishes, not the
 // Markdown syntax); a zero limit is unbounded.
+// contentLen counts the post's text the way its platform does: Telegram
+// counts the text left once its HTML is parsed (a link counts its text, not
+// its URL); every other network gets the flattened text plus any appended link.
+func contentLen(post *models.Post, p *models.Platform) int {
+	if p.ZernioID == ZernioTelegram {
+		return TelegramVisibleLen(post.Content)
+	}
+	return OutboundLen(post)
+}
+
 func checkCharLimits(post *models.Post, p *models.Platform, _ PostTypeRule, _ []models.PostAttachment) []ValidationError {
 	var errs []ValidationError
 	if limit := p.TextConstraints.ContentLimitFor(post.PlatformPostType); limit > 0 {
-		if n := OutboundLen(post); n > limit {
+		if n := contentLen(post, p); n > limit {
 			errs = append(errs, ValidationError{
 				Platform: p.ID,
 				Rule:     RuleMaxContentChars,

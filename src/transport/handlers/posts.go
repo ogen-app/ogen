@@ -23,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
@@ -84,6 +85,8 @@ type PostsHandler struct {
 	// schedule endpoint (503) and makes the PUT branch fall back to a
 	// plain status update (test fixtures that don't wire scheduling).
 	scheduleSvc *schedule.Service
+	// liveEdit edits and deletes live Telegram posts; nil answers 503.
+	liveEdit *liveedit.Service
 	// quality queues automatic quality assessments; nil queues none.
 	quality *qualityauto.Service
 	// activity records CON-125 user-activity events (post_created,
@@ -589,6 +592,23 @@ func (h *PostsHandler) decorateCover(c *fiber.Ctx, post *models.Post) {
 	posts := []models.Post{*post}
 	h.decorateCovers(c, posts)
 	post.CoverURL = posts[0].CoverURL
+	decorateTelegram(post, time.Now().UTC())
+}
+
+// decorateTelegram fills a Telegram post's publish notes and, once it is
+// live, how long it can still be deleted from its chat.
+func decorateTelegram(post *models.Post, now time.Time) {
+	if post.Platform == nil || post.Platform.ZernioID != platforms.ZernioTelegram {
+		return
+	}
+	chatType := ""
+	if post.SocialAccount != nil {
+		chatType = post.SocialAccount.ChatType
+	}
+	post.PublishNotes = platforms.TelegramNotes(post.Content, chatType)
+	if post.Status == models.PostStatusPublished && post.UnpublishedAt == nil {
+		post.UnpublishUntil = platforms.TelegramUnpublishUntil(post.PublishedAt, now)
+	}
 }
 
 // postBrandRequest is the body of PUT /api/posts/:id/brand — a targeted set of
@@ -750,7 +770,9 @@ func submittedLockError(status models.PostStatus) error {
 }
 
 func (h *PostsHandler) Register(app *fiber.App) {
+	app.Get("/api/social-accounts/:id/telegram-topics", h.auth, h.TelegramTopics)
 	g := app.Group("/api/posts")
+	h.registerLiveEdit(g)
 	g.Get("/", h.auth, h.List)
 	g.Post("/", h.auth, h.Create)
 	// Static route registered before "/:id/..." so it isn't shadowed by
@@ -837,6 +859,9 @@ type postRequest struct {
 	// ContentFormat: omitted leaves them alone; a null or "" comment clears it.
 	FirstComment             Optional[string] `json:"first_comment" swaggertype:"string" extensions:"x-nullable"`
 	FirstCommentDelayMinutes Optional[int]    `json:"first_comment_delay_minutes" swaggertype:"integer" enums:"0,1,3,5,10"`
+	// PlatformOptions is presence-aware: omitted leaves the stored options
+	// alone (minus the topic when the account changes), null clears them.
+	PlatformOptions Optional[models.PlatformOptions] `json:"platform_options"`
 }
 
 func (r *postRequest) toStatus() models.PostStatus {
@@ -854,6 +879,7 @@ func (r *postRequest) apply(post *models.Post, status models.PostStatus) {
 	post.CampaignID = r.CampaignID
 	post.PlatformID = r.PlatformID
 	post.PlatformPostType = r.PlatformPostType
+	post.PlatformOptions = r.platformOptions(post)
 	post.SocialAccountID = r.SocialAccountID
 	post.Title = r.Title
 	post.Content = r.Content
@@ -915,7 +941,26 @@ func (r *postRequest) mutatesLockedContent(post *models.Post) bool {
 		(r.SeriesID.Present && !equalPtr(r.SeriesID.Value, post.SeriesID)) ||
 		// The first comment goes out with (or right after) the post.
 		(r.FirstComment.Present && r.firstComment() != post.FirstComment) ||
-		(r.FirstCommentDelayMinutes.Present && r.FirstCommentDelayMinutes.orZero() != post.FirstCommentDelayMinutes)
+		(r.FirstCommentDelayMinutes.Present && r.FirstCommentDelayMinutes.orZero() != post.FirstCommentDelayMinutes) ||
+		// The network switches change how the post goes out.
+		!r.platformOptions(post).Equal(post.PlatformOptions)
+}
+
+// platformOptions is what the post's options become: the request's when
+// present, else the stored ones, without the topic when the account changes
+// (a topic belongs to one chat).
+func (r *postRequest) platformOptions(post *models.Post) *models.PlatformOptions {
+	if r.PlatformOptions.Present {
+		if o := r.PlatformOptions.Value; !o.IsZero() {
+			c := *o
+			return &c
+		}
+		return nil
+	}
+	if r.SocialAccountID != post.SocialAccountID {
+		return post.PlatformOptions.WithoutTopic()
+	}
+	return post.PlatformOptions
 }
 
 // firstComment is the comment the request sets, trimmed; null clears it.
@@ -991,8 +1036,9 @@ func (r *postRequest) omitColumns() []string {
 		columnPresence{"first_comment_delay_minutes", r.FirstCommentDelayMinutes.Present},
 	)
 	// The publish workers own the first comment's outcome; a PUT racing the
-	// delayed comment must not write a stale copy back.
-	return append(omit, firstCommentOutcomeColumns...)
+	// delayed comment must not write a stale copy back. unpublished_at is
+	// written only by the unpublish endpoint.
+	return append(append(omit, firstCommentOutcomeColumns...), "unpublished_at")
 }
 
 // firstCommentOutcomeColumns are the worker-written first-comment columns.
@@ -1302,10 +1348,14 @@ func (h *PostsHandler) Create(c *fiber.Ctx) error {
 		ContentFormat:       req.ContentFormat.Value,
 		SeriesID:            req.SeriesID.Value,
 		FirstComment:        req.firstComment(),
+		PlatformOptions:     req.platformOptions(&models.Post{SocialAccountID: req.SocialAccountID}),
 		CreatedBy:           session.UserID,
 		UsedAssets:          []models.Asset{},
 	}
 	req.FirstCommentDelayMinutes.applyToValue(&post.FirstCommentDelayMinutes)
+	if done, err := h.rejectPlatformOptions(c, post.PlatformID, post.SocialAccountID, post.PlatformOptions); done {
+		return err
+	}
 	// Derive the thread's segment list from the canonical body (a
 	// non-thread post gets an empty list). Runs before validateForCreate so the
 	// create-time publish gate sees the same segments submit will publish.
@@ -1404,6 +1454,10 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 		if err := checkPostSeries(c, h.series, seriesID, req.CampaignID); err != nil {
 			return err
 		}
+	}
+
+	if done, err := h.rejectPlatformOptions(c, req.PlatformID, req.SocialAccountID, req.platformOptions(post)); done {
+		return err
 	}
 
 	res, err := h.updater().Update(reqCtx(c), update.Input{

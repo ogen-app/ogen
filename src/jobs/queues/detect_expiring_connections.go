@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -188,7 +189,7 @@ func (p *DetectExpiringConnectionsProcessor) applyHealth(ctx context.Context, te
 		}
 		res.checked++
 
-		stage := classifyHealth(h, now, p.leadDays())
+		stage := accountStage(h, local, now, p.leadDays())
 		since := episodeStart(local.UnhealthySince, stage, now)
 		// The episode start must be stored before notifying: it is part of the
 		// dedupe key, so an unsaved one would re-notify on the next sweep.
@@ -359,6 +360,19 @@ func (p *DetectExpiringConnectionsProcessor) leadDays() int {
 // hours away while the connection is perfectly healthy, so the token date only
 // decides the stage when Zernio sends no recognised status. action_required wins
 // over expiring_soon. leadDays is the heads-up window for that fallback.
+// accountStage is the account's notify stage. A Telegram account has no
+// token, so Zernio's token health says nothing about it; it needs action
+// only while its last publish found the bot no longer an admin.
+func accountStage(h zernio.AccountHealth, local models.SocialAccount, now time.Time, leadDays int) string {
+	if local.Platform == platforms.ZernioTelegram {
+		if local.PublishIssue != "" {
+			return templates.StageActionRequired
+		}
+		return ""
+	}
+	return classifyHealth(h, now, leadDays)
+}
+
 func classifyHealth(h zernio.AccountHealth, now time.Time, leadDays int) string {
 	if h.Status == "error" || h.NeedsReconnect {
 		return templates.StageActionRequired
