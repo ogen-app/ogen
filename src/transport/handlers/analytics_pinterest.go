@@ -25,7 +25,7 @@ import (
 // @Param        to          query  string   false  "End date YYYY-MM-DD (default today)"
 // @Param        series      query  boolean  false  "Include daily values"
 // @Success      200  {object}  handlers.insightEnvelope
-// @Failure      400  {object}  map[string]string
+// @Failure      400  {object}  map[string]string  "range_too_old: the range ends more than 89 days ago"
 // @Failure      404  {object}  map[string]string
 // @Failure      502  {object}  map[string]string
 // @Router       /api/analytics/pinterest/account-insights [get]
@@ -57,6 +57,9 @@ func (h *AnalyticsHandler) PinterestInsights(c *fiber.Ctx) error {
 		}
 	}
 	data, reason, err := h.Service().PinterestInsights(reqCtx(c), accountID, from, to, c.QueryBool("series", false))
+	if errors.Is(err, analytics.ErrRangeTooOld) {
+		return fiber.NewError(fiber.StatusBadRequest, "range_too_old")
+	}
 	if errors.Is(err, analytics.ErrUpstream) {
 		return fiber.NewError(fiber.StatusBadGateway, "analytics upstream unavailable")
 	}

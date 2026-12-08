@@ -376,11 +376,7 @@ func (p *SubmitPostProcessor) resolveBoard(ctx context.Context, post *models.Pos
 		}
 		return nil, pinterestboards.ErrNoBoard
 	}
-	var client pinterestboards.Client
-	if p.Deps.Client != nil {
-		client = p.Deps.Client
-	}
-	return pinterestboards.New(client, p.Deps.BoardRepo).ResolveBoard(ctx, accountID, named)
+	return pinterestboards.NewFromZernio(p.Deps.Client, p.Deps.BoardRepo).ResolveBoard(ctx, accountID, named)
 }
 
 // outboundLink is the destination link as sent: UTM-tagged with the network

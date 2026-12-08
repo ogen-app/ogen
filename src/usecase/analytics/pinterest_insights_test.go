@@ -22,10 +22,15 @@ func TestClampPinterestRange(t *testing.T) {
 		{"never ends before it starts", day(12, 20), day(12, 31), today, today},
 	}
 	for _, tc := range cases {
-		from, to := ClampPinterestRange(tc.from, tc.to, now)
-		if !from.Equal(tc.wantFrom) || !to.Equal(tc.wantTo) {
-			t.Errorf("%s: got %s..%s, want %s..%s", tc.name, from.Format(time.DateOnly), to.Format(time.DateOnly),
+		from, to, ok := ClampPinterestRange(tc.from, tc.to, now)
+		if !ok || !from.Equal(tc.wantFrom) || !to.Equal(tc.wantTo) {
+			t.Errorf("%s: got %s..%s (ok %v), want %s..%s", tc.name, from.Format(time.DateOnly), to.Format(time.DateOnly), ok,
 				tc.wantFrom.Format(time.DateOnly), tc.wantTo.Format(time.DateOnly))
 		}
+	}
+
+	// A range that ends before the kept days can't be served at all.
+	if _, _, ok := ClampPinterestRange(time.Time{}, day(1, 1), now); ok {
+		t.Error("a range ending in January was accepted")
 	}
 }

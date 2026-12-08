@@ -17,6 +17,7 @@ import (
 	_ "golang.org/x/image/webp" // registers WebP decoding for image.Decode
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
@@ -132,10 +133,23 @@ func (h *PostAttachmentsHandler) Crop(c *fiber.Ctx) error {
 	if err := h.storeImage(reqCtx(c), att, cropped, mime, ext, "cropped"+ext); err != nil {
 		return attachmentError(c, err)
 	}
+	// Only growth counts against media_storage_bytes: the old copy goes.
+	quota := quotaHold{}
+	if grown := att.SizeBytes - old.SizeBytes; grown > 0 {
+		quota, err = requireQuotaAmount(c, h.limiter, "media_storage_bytes", grown)
+		if err != nil {
+			h.dropObjects(c, att)
+			return err
+		}
+	}
 	if err := h.repo.Replace(reqCtx(c), old.ID, att); err != nil {
 		h.dropObjects(c, att)
+		if errors.Is(err, repository.ErrPostSubmitted) {
+			return fiber.NewError(fiber.StatusConflict, errPostSubmittedAttachments)
+		}
 		return err
 	}
+	quota.dispatch(reqCtx(c))
 	h.dropObjects(c, old)
 	h.publishAttachmentsChanged(reqCtx(c), post.ID, att.ID, attachmentActionCreated, attachmentSourceEditor)
 	h.hydrateURLs(reqCtx(c), att)

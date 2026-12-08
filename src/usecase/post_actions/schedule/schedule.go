@@ -152,7 +152,7 @@ type Service struct {
 	profileID func(ctx context.Context) (string, error)
 	// boards backs the Pinterest board check of the same gate; nil leaves it
 	// to the submit worker. Wired via SetBoardGate.
-	boards repository.SocialAccountBoardRepository
+	boards *pinterestboards.Service
 
 	// versions snapshots the content Ogen submits to Zernio at schedule time,
 	// so a published post keeps a durable record of "what actually went out"
@@ -207,7 +207,7 @@ func (s *Service) SetAccountGate(accounts repository.SocialAccountRepository, pr
 
 // SetBoardGate makes the account gate also refuse an auto-publish pin with no
 // board to go to (board_required) or whose board is gone (board_missing).
-func (s *Service) SetBoardGate(boards repository.SocialAccountBoardRepository) {
+func (s *Service) SetBoardGate(boards *pinterestboards.Service) {
 	s.boards = boards
 }
 
@@ -493,7 +493,7 @@ func (s *Service) checkBoard(ctx context.Context, post *models.Post, zernioPlatf
 	if s.boards == nil || zernioPlatform != pinterestboards.Platform {
 		return nil
 	}
-	_, err := pinterestboards.Resolve(ctx, s.boards, accountID, pinterestboards.NamedBoard(post, accountID))
+	_, err := s.boards.ResolveBoard(ctx, accountID, pinterestboards.NamedBoard(post, accountID))
 	switch {
 	case errors.Is(err, pinterestboards.ErrNoBoard):
 		return &AccountSelectionError{Reason: "board_required", Platform: zernioPlatform}

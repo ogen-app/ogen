@@ -52,6 +52,15 @@ func New(client Client, boards repository.SocialAccountBoardRepository) *Service
 	return &Service{client: client, boards: boards, now: func() time.Time { return time.Now().UTC() }}
 }
 
+// NewFromZernio is New for a Zernio client that may be nil (the integration
+// off): a nil client leaves the service reading Ogen's stored boards only.
+func NewFromZernio(c *zernio.Client, boards repository.SocialAccountBoardRepository) *Service {
+	if c == nil {
+		return New(nil, boards)
+	}
+	return New(c, boards)
+}
+
 // List returns the account's boards, refreshing them from Zernio first when
 // refresh is set, nothing is stored yet, or the stored list is stale.
 func (s *Service) List(ctx context.Context, account *models.SocialAccount, refresh bool) ([]models.SocialAccountBoard, error) {
