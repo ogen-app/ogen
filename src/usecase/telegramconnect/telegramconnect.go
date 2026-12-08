@@ -58,19 +58,12 @@ type Preparer interface {
 	Prepare(ctx context.Context) (string, error)
 }
 
-// Mirror copies the tenant's Zernio accounts into Ogen right away;
-// zernio.Worker satisfies it.
-type Mirror interface {
-	SyncTenant(ctx context.Context) error
-}
-
 // Service runs both connect paths.
 type Service struct {
 	Zernio   Zernio
 	Prepare  Preparer
-	Mirror   Mirror
 	Chats    repository.TelegramChatRepository
-	Sessions repository.ZernioConnectSessionRepository
+	Sessions repository.TelegramCodeSessionRepository
 	// NewSessionID mints an unguessable session id.
 	NewSessionID func() (string, error)
 	// BotUsername is the bot users add as an admin, without the @.
@@ -105,8 +98,6 @@ type CodeState struct {
 // codeOptions is what a code session keeps in its options.
 type codeOptions struct {
 	Code string `json:"code"`
-	// CheckedAt is when Zernio was last asked about the code.
-	CheckedAt time.Time `json:"checked_at,omitzero"`
 }
 
 func (s *Service) now() time.Time {
@@ -133,8 +124,9 @@ var (
 // what Zernio takes: "@name" or the id.
 func NormalizeChat(in string) (string, error) {
 	s := strings.TrimSpace(in)
-	for _, p := range []string{"https://", "http://"} {
-		s = strings.TrimPrefix(s, p)
+	// Drop any scheme the user pasted with a t.me link; nothing is fetched.
+	if _, rest, ok := strings.Cut(s, "://"); ok {
+		s = rest
 	}
 	for _, p := range []string{"www.t.me/", "t.me/", "telegram.me/"} {
 		if rest, ok := strings.CutPrefix(s, p); ok {
@@ -208,7 +200,9 @@ func (s *Service) StartCode(ctx context.Context) (*Code, error) {
 		Status:    SessionStatusPendingCode,
 		Options:   opts,
 		CreatedAt: now,
-		UpdatedAt: now,
+		// updated_at is when Zernio was last asked about the code; one
+		// interval back lets the first poll ask straight away.
+		UpdatedAt: now.Add(-pollEvery),
 		ExpiresAt: expires,
 	}); err != nil {
 		return nil, err
@@ -224,11 +218,11 @@ func cmpBot(fromZernio, fallback string) string {
 }
 
 // PollCode reports the state of the caller's code session, asking Zernio at
-// most once per pollEvery. A connected code finishes the connect and ends the
-// session; an expired one ends it too.
+// most once per pollEvery however many polls overlap. A connected code
+// finishes the connect and ends the session; an expired one ends it too.
 func (s *Service) PollCode(ctx context.Context, id string) (*CodeState, error) {
 	now := s.now()
-	sess, err := s.Sessions.GetLive(ctx, id, now)
+	sess, err := s.Sessions.Get(ctx, id)
 	if err != nil {
 		return nil, ErrSessionNotFound
 	}
@@ -236,12 +230,20 @@ func (s *Service) PollCode(ctx context.Context, id string) (*CodeState, error) {
 	if !ok || sess.TenantID != tenantID || sess.Status != SessionStatusPendingCode {
 		return nil, ErrSessionNotFound
 	}
-	pending := &CodeState{Status: zernio.TelegramCodePending, ExpiresAt: sess.ExpiresAt}
+	if !sess.ExpiresAt.After(now) {
+		s.end(ctx, id)
+		return nil, ErrCodeExpired
+	}
 	var opts codeOptions
 	if err := json.Unmarshal(sess.Options, &opts); err != nil || opts.Code == "" {
 		return nil, ErrSessionNotFound
 	}
-	if !opts.CheckedAt.IsZero() && now.Sub(opts.CheckedAt) < pollEvery {
+	pending := &CodeState{Status: zernio.TelegramCodePending, ExpiresAt: sess.ExpiresAt}
+	claimed, err := s.Sessions.Claim(ctx, id, now.Add(-pollEvery), now)
+	if err != nil {
+		return nil, err
+	}
+	if !claimed {
 		return pending, nil
 	}
 	st, err := s.Zernio.TelegramConnectStatus(ctx, opts.Code)
@@ -263,14 +265,6 @@ func (s *Service) PollCode(ctx context.Context, id string) (*CodeState, error) {
 		s.end(ctx, id)
 		return nil, ErrCodeExpired
 	}
-	opts.CheckedAt = now
-	if raw, err := json.Marshal(opts); err == nil {
-		sess.Options = raw
-	}
-	sess.UpdatedAt = now
-	if err := s.Sessions.Update(ctx, sess); err != nil {
-		slog.WarnContext(ctx, "telegram connect: session touch failed", logging.AttrComponent, "telegramconnect", logging.AttrError, err)
-	}
 	return pending, nil
 }
 
@@ -280,21 +274,14 @@ func (s *Service) end(ctx context.Context, id string) {
 	}
 }
 
-// finish mirrors the new account at once and stores the chat on it: the chat
-// type only comes back in the connect answer, never in Zernio's account list.
+// finish records the chat Zernio reported for the account. The chat type
+// only comes back in the connect answer, never in Zernio's account list, so it
+// is kept until the sync worker has mirrored the account (which the handler
+// asks for straight away) and copied onto it then.
 func (s *Service) finish(ctx context.Context, chat *zernio.TelegramChat) *Account {
-	if s.Mirror != nil {
-		if err := s.Mirror.SyncTenant(ctx); err != nil {
-			slog.WarnContext(ctx, "telegram connect: mirror failed", logging.AttrComponent, "telegramconnect", logging.AttrError, err)
-		}
-	}
 	if s.Chats != nil {
-		found, err := s.Chats.SetTelegramChat(ctx, chat.AccountID, chat.ChatType, chat.ChatID)
-		switch {
-		case err != nil:
+		if err := s.Chats.RememberChat(ctx, chat.AccountID, chat.ChatType, chat.ChatID); err != nil {
 			slog.WarnContext(ctx, "telegram connect: chat not stored", logging.AttrComponent, "telegramconnect", "account_id", chat.AccountID, logging.AttrError, err)
-		case !found:
-			slog.WarnContext(ctx, "telegram connect: account not mirrored yet, chat type not stored", logging.AttrComponent, "telegramconnect", "account_id", chat.AccountID)
 		}
 	}
 	return &Account{ID: chat.AccountID, Username: chat.Username, DisplayName: chat.DisplayName, ChatType: chat.ChatType}

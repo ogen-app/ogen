@@ -98,6 +98,8 @@ type Worker struct {
 	// sweepLock, when set, must be held for a sweep to run, so only one
 	// replica sweeps at a time. ok=false skips the sweep.
 	sweepLock func(context.Context) (release func(), ok bool)
+	// afterApply runs after a tick has saved the tenant's accounts.
+	afterApply func(context.Context) error
 
 	// lastFull is when the last sweep over every tenant ran. Read and written
 	// only by the Run goroutine.
@@ -140,6 +142,14 @@ func (w *Worker) SetSweepLock(lock func(context.Context) (release func(), ok boo
 // current link has no copy yet. *avatarcopy.Service implements it.
 type AvatarCopier interface {
 	CopyPending(ctx context.Context) error
+}
+
+// SetAfterApply runs fn after every tick has saved the tenant's accounts,
+// with the tenant in ctx: it copies the Telegram chat a connect reported onto
+// the account the tick just mirrored. A failure is logged, never the tick's.
+// Call before Run.
+func (w *Worker) SetAfterApply(fn func(context.Context) error) {
+	w.afterApply = fn
 }
 
 // SetAvatarCopier makes every sync tick copy the tenant's new account
@@ -326,14 +336,6 @@ func (w *Worker) sweep(ctx context.Context, full bool) error {
 
 // SyncOnce runs a single sync sweep over every tenant synchronously and
 // returns. Used by tests and available for a synchronous trigger path.
-// SyncTenant mirrors the accounts of the tenant in ctx right away, for a
-// connect that must see its new account in the same request. It runs the
-// same reconcile as the background sweep, so the account-connected event and
-// usage fire once, from whichever run sees the account first.
-func (w *Worker) SyncTenant(ctx context.Context) error {
-	return w.tick(ctx)
-}
-
 func (w *Worker) SyncOnce(ctx context.Context) error {
 	return w.sweep(ctx, true)
 }
@@ -486,6 +488,14 @@ func (w *Worker) tick(ctx context.Context) error {
 		}
 	}
 
+	if w.afterApply != nil {
+		if err := w.afterApply(ctx); err != nil {
+			slog.WarnContext(ctx, "after-sync step failed",
+				logging.AttrComponent, "zernio.worker",
+				"profile_id", profileID,
+				logging.AttrError, err)
+		}
+	}
 	w.refreshProfileMeta(ctx, profileID)
 	w.copyAvatars(ctx)
 

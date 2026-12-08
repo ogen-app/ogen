@@ -151,7 +151,7 @@ func registerIntegrationRoutes(app *fiber.App, d *deps) {
 	handlers.NewZernioHandler(z.Integration, z.Bootstrapper, z.Settings, r.platformRepo, r.socialAccountRepo, r.postRepo, z.Worker, z.RateLimiter, d.auth, r.zernioConnectSessionRepo, d.cipher, d.cfg.AppBaseURL).
 		WithLimiter(d.entitlements.limiter).WithAvatarLinks(d.store, d.cfg.StoragePublicRead).
 		WithAccess(platformaccess.New(r.tenantGroupRepo)).
-		WithTelegram(r.telegramChatRepo, d.cfg.ZernioTelegramBot).Register(app)
+		WithTelegram(r.telegramChatRepo, repository.NewTelegramCodeSessionRepository(d.db), d.cfg.ZernioTelegramBot).Register(app)
 	handlers.NewFigmaPluginHandler(handlers.FigmaPluginDeps{
 		Pairing:       d.svc.plugins,
 		AppBaseURL:    d.cfg.AppBaseURL,
@@ -386,5 +386,5 @@ func (d *deps) liveEditService() *liveedit.Service {
 	if d.zernio.Integration == nil || d.zernio.Integration.Client == nil {
 		return nil
 	}
-	return &liveedit.Service{Zernio: d.zernio.Integration.Client, Posts: d.r.postRepo, Versions: d.r.postVersionRepo}
+	return &liveedit.Service{Zernio: d.zernio.Integration.Client, Posts: repository.NewLivePostRepository(d.db), Versions: d.r.postVersionRepo}
 }

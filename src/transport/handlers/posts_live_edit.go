@@ -24,7 +24,7 @@ func (h *PostsHandler) registerLiveEdit(g fiber.Router) {
 
 type liveEditRequest struct {
 	// Content is the new text, as the editor's Markdown.
-	Content string `json:"content" validate:"required"`
+	Content string `json:"content"`
 }
 
 // LiveEdit godoc
@@ -99,7 +99,8 @@ func liveEditError(c *fiber.Ctx, err error, upstreamCode string) error {
 			fiber.Map{"limit": e.Limit, "length": e.Length})
 	}
 	switch {
-	case errors.Is(err, liveedit.ErrNotLive), errors.Is(err, liveedit.ErrAlreadyUnpublished), errors.Is(err, liveedit.ErrWindowPassed):
+	case errors.Is(err, liveedit.ErrNotLive), errors.Is(err, liveedit.ErrAlreadyUnpublished), errors.Is(err, liveedit.ErrWindowPassed),
+		errors.Is(err, liveedit.ErrMovedOn):
 		return rejectCoded(c, fiber.StatusConflict, err.Error(), err.Error(), nil)
 	case errors.Is(err, liveedit.ErrUnsupported), errors.Is(err, liveedit.ErrUnchanged), errors.Is(err, liveedit.ErrEmpty):
 		return rejectCoded(c, fiber.StatusUnprocessableEntity, err.Error(), err.Error(), nil)

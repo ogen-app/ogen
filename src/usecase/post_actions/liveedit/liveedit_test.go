@@ -26,11 +26,14 @@ func (f *fakeZernio) UnpublishPost(_ context.Context, postID, platform, accountI
 	return nil
 }
 
-type fakePosts struct{ columns [][]string }
+type fakePosts struct {
+	columns [][]string
+	movedOn bool
+}
 
-func (f *fakePosts) UpdateSubmission(_ context.Context, _ *models.Post, _ string, columns ...string) (bool, error) {
+func (f *fakePosts) UpdateLive(_ context.Context, _ *models.Post, _ string, columns ...string) (bool, error) {
 	f.columns = append(f.columns, columns)
-	return true, nil
+	return !f.movedOn, nil
 }
 
 type fakeVersions struct{ saved []models.PostVersion }
@@ -149,5 +152,16 @@ func TestUnpublishAfterWindow(t *testing.T) {
 	}
 	if len(z.unpublished) != 0 {
 		t.Fatal("a late unpublish must not reach Zernio")
+	}
+}
+
+func TestEditMovedOn(t *testing.T) {
+	svc, _, posts, versions := newService()
+	posts.movedOn = true
+	if err := svc.Edit(t.Context(), livePost(), "new text"); !errors.Is(err, ErrMovedOn) {
+		t.Fatalf("err = %v, want ErrMovedOn", err)
+	}
+	if len(versions.saved) != 1 {
+		t.Fatalf("versions = %d, want only the before version", len(versions.saved))
 	}
 }

@@ -44,6 +44,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/notes"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/plugins"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
@@ -180,7 +181,7 @@ func (d *deps) initMetering(context.Context) error {
 // worker run in the background, so boot never blocks on Zernio.
 func (d *deps) startZernio(ctx context.Context) error {
 	avatars := avatarcopy.New(repository.NewAvatarCopyRepository(d.db), d.store, d.clients.previewRenderer())
-	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey), avatars)
+	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey), avatars, d.r.telegramChatRepo)
 	d.shutdown.add(stageIntegrations, func() error {
 		d.zernio.shutdown()
 		return nil
@@ -270,7 +271,8 @@ func (d *deps) initServices(context.Context) error {
 		activityReport:    activityreport.New(r.postRepo, r.postLogRepo, r.campaignRepo, d.activity.events),
 		// Deep-copies attachments in object storage so a clone and its source
 		// have independent blob lifecycles.
-		clone:   clone.New(d.db, r.postRepo, r.postVersionRepo, r.postAttachmentRepo, r.platformRepo, r.postLogRepo, d.store, d.hub),
+		clone: clone.New(d.db, r.postRepo, r.postVersionRepo, r.postAttachmentRepo, r.platformRepo, r.postLogRepo, d.store, d.hub).
+			WithAccess(platformaccess.New(r.tenantGroupRepo)),
 		restore: restore.New(d.db, r.postRepo, r.postVersionRepo, r.postLogRepo, d.hub),
 		// Breaks a long post into a thread; the post as it was is kept as a
 		// version with its type, so a restore undoes it.

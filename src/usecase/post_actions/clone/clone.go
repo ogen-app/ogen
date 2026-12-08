@@ -28,6 +28,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/storage"
+	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/internal/postaudit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
@@ -121,10 +122,19 @@ type Service struct {
 	logs        repository.PostLogRepository
 	store       storage.Storage
 	hub         eventhub.Hub
+	access      *platformaccess.Checker
 }
 
 // New wires a clone Service. store and hub may be nil (uploads /
 // eventing disabled); logs may be nil (audit disabled).
+// WithAccess refuses copies onto a platform the workspace can't use (disabled,
+// or limited to other tenant groups). Without it every catalog platform is a
+// valid target.
+func (s *Service) WithAccess(access *platformaccess.Checker) *Service {
+	s.access = access
+	return s
+}
+
 func New(
 	db *bun.DB,
 	posts repository.PostRepository,
@@ -285,6 +295,16 @@ func (s *Service) resolveTarget(ctx context.Context, src *models.Post, opts Opti
 	p, err := s.platforms.GetByID(ctx, tgt.platformID)
 	if err != nil {
 		return target{}, postaudit.NotFound(err, fmt.Errorf("%w: %s", ErrInvalidPlatform, tgt.platformID))
+	}
+	// A copy may move onto another platform only if the workspace can use it.
+	if tgt.platformID != src.PlatformID && s.access != nil {
+		ok, err := s.access.Visible(ctx, p)
+		if err != nil {
+			return target{}, err
+		}
+		if !ok {
+			return target{}, fmt.Errorf("%w: %s", ErrInvalidPlatform, tgt.platformID)
+		}
 	}
 	tgt.platform = p
 	tgt.postType = cmp.Or(opts.TargetPostType, src.PlatformPostType)

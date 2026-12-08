@@ -22,6 +22,13 @@ type TelegramChatRepository interface {
 	SetPublishIssue(ctx context.Context, id, issue string, at time.Time) (bool, error)
 	// ClearPublishIssue removes the account's publish issue.
 	ClearPublishIssue(ctx context.Context, id string) error
+	// RememberChat keeps the chat a connect reported until the account is
+	// mirrored, and stores it on the account at once when it already is
+	// (a re-connect).
+	RememberChat(ctx context.Context, id, chatType, chatID string) error
+	// ApplyPendingChats copies the remembered chats onto the mirrored
+	// accounts and forgets them.
+	ApplyPendingChats(ctx context.Context) error
 }
 
 type telegramChatRepository struct {
@@ -72,4 +79,39 @@ func (r *telegramChatRepository) ClearPublishIssue(ctx context.Context, id strin
 		Where("publish_issue IS NOT NULL").
 		Exec(ctx)
 	return err
+}
+
+func (r *telegramChatRepository) RememberChat(ctx context.Context, id, chatType, chatID string) error {
+	found, err := r.SetTelegramChat(ctx, id, chatType, chatID)
+	if err != nil || found {
+		return err
+	}
+	_, err = r.db.NewInsert().Model(&models.TelegramPendingChat{AccountID: id, ChatType: chatType, ChatID: chatID}).
+		On("CONFLICT (account_id) DO UPDATE").
+		Set("chat_type = EXCLUDED.chat_type").
+		Set("chat_id = EXCLUDED.chat_id").
+		Set("created_at = now()").
+		Exec(ctx)
+	return err
+}
+
+func (r *telegramChatRepository) ApplyPendingChats(ctx context.Context) error {
+	var pending []models.TelegramPendingChat
+	if err := r.db.NewSelect().Model(&pending).Scan(ctx); err != nil || len(pending) == 0 {
+		return err
+	}
+	for _, p := range pending {
+		found, err := r.SetTelegramChat(ctx, p.AccountID, p.ChatType, p.ChatID)
+		if err != nil {
+			return err
+		}
+		if !found {
+			continue // not mirrored yet; the next sync applies it
+		}
+		if _, err := r.db.NewDelete().Model((*models.TelegramPendingChat)(nil)).
+			Where("account_id = ?", p.AccountID).Exec(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }

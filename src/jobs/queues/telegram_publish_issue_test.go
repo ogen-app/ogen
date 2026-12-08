@@ -43,6 +43,9 @@ func (f *fakeTelegramChats) ClearPublishIssue(_ context.Context, id string) erro
 	return nil
 }
 
+func (*fakeTelegramChats) RememberChat(context.Context, string, string, string) error { return nil }
+func (*fakeTelegramChats) ApplyPendingChats(context.Context) error                    { return nil }
+
 func TestNoteTelegramOutcomes(t *testing.T) {
 	chats := &fakeTelegramChats{}
 	d := ZernioDeps{TelegramChats: chats}

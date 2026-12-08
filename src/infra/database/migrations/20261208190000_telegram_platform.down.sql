@@ -1,5 +1,7 @@
 DELETE FROM platforms WHERE zernio_id = 'telegram';
 
+DROP TABLE IF EXISTS telegram_pending_chats;
+
 ALTER TABLE posts
     DROP COLUMN IF EXISTS unpublished_at,
     DROP COLUMN IF EXISTS platform_options;

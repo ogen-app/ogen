@@ -70,10 +70,6 @@ type fakePrep struct{}
 
 func (fakePrep) Prepare(context.Context) (string, error) { return "profile-1", nil }
 
-type fakeMirror struct{ calls int }
-
-func (m *fakeMirror) SyncTenant(context.Context) error { m.calls++; return nil }
-
 type fakeChats struct{ set map[string][2]string }
 
 func (f *fakeChats) SetTelegramChat(_ context.Context, id, chatType, chatID string) (bool, error) {
@@ -87,6 +83,11 @@ func (*fakeChats) SetPublishIssue(context.Context, string, string, time.Time) (b
 	return true, nil
 }
 func (*fakeChats) ClearPublishIssue(context.Context, string) error { return nil }
+func (f *fakeChats) RememberChat(ctx context.Context, id, chatType, chatID string) error {
+	_, err := f.SetTelegramChat(ctx, id, chatType, chatID)
+	return err
+}
+func (*fakeChats) ApplyPendingChats(context.Context) error { return nil }
 
 type fakeSessions struct {
 	rows map[string]*models.ZernioConnectSession
@@ -100,42 +101,44 @@ func (f *fakeSessions) Create(_ context.Context, s *models.ZernioConnectSession)
 	f.rows[s.ID] = &c
 	return nil
 }
-func (f *fakeSessions) GetLive(_ context.Context, id string, now time.Time) (*models.ZernioConnectSession, error) {
+func (f *fakeSessions) Get(_ context.Context, id string) (*models.ZernioConnectSession, error) {
 	s, ok := f.rows[id]
-	if !ok || !s.ExpiresAt.After(now) {
+	if !ok {
 		return nil, sql.ErrNoRows
 	}
 	c := *s
 	return &c, nil
 }
-func (f *fakeSessions) Update(_ context.Context, s *models.ZernioConnectSession) error {
-	c := *s
-	f.rows[s.ID] = &c
-	return nil
+func (f *fakeSessions) Claim(_ context.Context, id string, notAfter, now time.Time) (bool, error) {
+	s, ok := f.rows[id]
+	if !ok || s.UpdatedAt.After(notAfter) {
+		return false, nil
+	}
+	s.UpdatedAt = now
+	return true, nil
 }
 func (f *fakeSessions) Delete(_ context.Context, id string) error {
 	delete(f.rows, id)
 	return nil
 }
-func (f *fakeSessions) DeleteExpired(context.Context, time.Time) (int64, error) { return 0, nil }
 
 type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
-func newService(z *fakeZernio) (*Service, *fakeMirror, *fakeChats, *fakeSessions, *clock) {
-	m, ch, ss := &fakeMirror{}, &fakeChats{}, &fakeSessions{}
+func newService(z *fakeZernio) (*Service, *fakeChats, *fakeSessions, *clock) {
+	ch, ss := &fakeChats{}, &fakeSessions{}
 	clk := &clock{t: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)}
 	return &Service{
-		Zernio: z, Prepare: fakePrep{}, Mirror: m, Chats: ch, Sessions: ss,
+		Zernio: z, Prepare: fakePrep{}, Chats: ch, Sessions: ss,
 		NewSessionID: func() (string, error) { return "sess-1", nil },
 		Now:          clk.now,
-	}, m, ch, ss, clk
+	}, ch, ss, clk
 }
 
 func TestDirect(t *testing.T) {
 	z := &fakeZernio{direct: &zernio.TelegramChat{AccountID: "acc-1", Username: "ogen_updates", DisplayName: "Ogen Updates", ChatID: "@ogen_updates", ChatType: "channel"}}
-	svc, mirror, chats, _, _ := newService(z)
+	svc, chats, _, _ := newService(z)
 	got, err := svc.Direct(tenantctx.With(t.Context(), "t1"), "t.me/ogen_updates")
 	if err != nil {
 		t.Fatal(err)
@@ -146,13 +149,13 @@ func TestDirect(t *testing.T) {
 	if got.ID != "acc-1" || got.ChatType != "channel" {
 		t.Fatalf("account = %+v", got)
 	}
-	if mirror.calls != 1 || chats.set["acc-1"] != [2]string{"channel", "@ogen_updates"} {
-		t.Fatalf("mirror calls = %d, chats = %v", mirror.calls, chats.set)
+	if chats.set["acc-1"] != [2]string{"channel", "@ogen_updates"} {
+		t.Fatalf("chats = %v", chats.set)
 	}
 }
 
 func TestDirectBotNotAdmin(t *testing.T) {
-	svc, _, _, _, _ := newService(&fakeZernio{directErr: &zernio.APIError{Status: http.StatusBadRequest, Message: "bot not admin"}})
+	svc, _, _, _ := newService(&fakeZernio{directErr: &zernio.APIError{Status: http.StatusBadRequest, Message: "bot not admin"}})
 	if _, err := svc.Direct(tenantctx.With(t.Context(), "t1"), "@ogen_updates"); !errors.Is(err, ErrBotNotAdmin) {
 		t.Fatalf("err = %v, want ErrBotNotAdmin", err)
 	}
@@ -166,7 +169,7 @@ func TestCodeFlow(t *testing.T) {
 			{Status: zernio.TelegramCodeConnected, Chat: &zernio.TelegramChat{AccountID: "acc-2", ChatID: "-100777", ChatType: "supergroup", DisplayName: "Ogen Beta"}},
 		},
 	}
-	svc, _, chats, sessions, clk := newService(z)
+	svc, chats, sessions, clk := newService(z)
 	ctx := tenantctx.With(t.Context(), "t1")
 
 	code, err := svc.StartCode(ctx)
@@ -204,7 +207,7 @@ func TestPollOtherTenantAndExpired(t *testing.T) {
 		code:     &zernio.TelegramCode{Code: "ZRN-1"},
 		statuses: []*zernio.TelegramCodeStatus{{Status: zernio.TelegramCodeExpired}},
 	}
-	svc, _, _, sessions, _ := newService(z)
+	svc, _, sessions, _ := newService(z)
 	if _, err := svc.StartCode(tenantctx.With(t.Context(), "t1")); err != nil {
 		t.Fatal(err)
 	}
@@ -216,5 +219,21 @@ func TestPollOtherTenantAndExpired(t *testing.T) {
 	}
 	if len(sessions.rows) != 0 {
 		t.Fatal("expired session left behind")
+	}
+}
+
+func TestPollPastExpiryIsExpired(t *testing.T) {
+	z := &fakeZernio{code: &zernio.TelegramCode{Code: "ZRN-2", ExpiresAt: time.Date(2026, 12, 8, 12, 15, 0, 0, time.UTC)}}
+	svc, _, sessions, clk := newService(z)
+	ctx := tenantctx.With(t.Context(), "t1")
+	if _, err := svc.StartCode(ctx); err != nil {
+		t.Fatal(err)
+	}
+	clk.t = clk.t.Add(15 * time.Minute)
+	if _, err := svc.PollCode(ctx, "sess-1"); !errors.Is(err, ErrCodeExpired) {
+		t.Fatalf("err = %v, want ErrCodeExpired", err)
+	}
+	if z.statusHits != 0 || len(sessions.rows) != 0 {
+		t.Fatalf("hits = %d, sessions = %d; want no Zernio call and the session gone", z.statusHits, len(sessions.rows))
 	}
 }
