@@ -22,6 +22,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/linkpreview"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
@@ -151,7 +152,8 @@ func registerIntegrationRoutes(app *fiber.App, d *deps) {
 	handlers.NewZernioHandler(z.Integration, z.Bootstrapper, z.Settings, r.platformRepo, r.socialAccountRepo, r.postRepo, z.Worker, z.RateLimiter, d.auth, r.zernioConnectSessionRepo, d.cipher, d.cfg.AppBaseURL).
 		WithLimiter(d.entitlements.limiter).WithAvatarLinks(d.store, d.cfg.StoragePublicRead).
 		WithAccess(platformaccess.New(r.tenantGroupRepo)).
-		WithTelegram(r.telegramChatRepo, repository.NewTelegramCodeSessionRepository(d.db), d.cfg.ZernioTelegramBot).Register(app)
+		WithTelegram(r.telegramChatRepo, repository.NewTelegramCodeSessionRepository(d.db), d.cfg.ZernioTelegramBot).
+		WithBoards(pinterestboards.New(z.Integration.Client, r.socialAccountBoardRepo)).Register(app)
 	handlers.NewFigmaPluginHandler(handlers.FigmaPluginDeps{
 		Pairing:       d.svc.plugins,
 		AppBaseURL:    d.cfg.AppBaseURL,

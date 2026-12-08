@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/transport/handlers"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 )
 
 // settingStoreFromRepo is a copy of the production adapter that
@@ -208,7 +211,7 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 			repository.NewZernioConnectSessionRepository(db),
 			nil, // cipher: only the 2+-target callback path seals tokens; unused here
 			"http://localhost",
-		).Register(app)
+		).WithBoards(pinterestboards.New(client, repository.NewSocialAccountBoardRepository(db))).Register(app)
 
 		// Seed an auth user and grab a session cookie.
 		seedTenantUser(db, "Admin", "admin@example.com", "admin-password")
@@ -236,6 +239,8 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 		_, _ = db.NewDelete().TableExpr("users").Where("1 = 1").Exec(ctx)
 		_, _ = db.NewDelete().TableExpr("accounts").Where("1 = 1").Exec(ctx)
 		_, _ = db.NewDelete().TableExpr("social_accounts").Where("1 = 1").Exec(ctx)
+		_, _ = db.NewDelete().TableExpr("social_account_boards").Where("1 = 1").Exec(ctx)
+		_, _ = db.NewDelete().TableExpr("zernio_connect_sessions").Where("1 = 1").Exec(ctx)
 		_, _ = db.NewDelete().TableExpr("settings").Where("key LIKE ?", "zernio.%").Exec(ctx)
 	})
 
@@ -372,6 +377,130 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 			resp, err := app.Test(req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(202))
+		})
+
+		Describe("Pinterest boards", func() {
+			seedPinterest := func(id string) {
+				now := time.Now().UTC()
+				Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
+					ID: id, Platform: "pinterest", ProfileID: "p_test", Username: "ogenkitchen", DisplayName: "Ogen Kitchen",
+					IsActive: true, RawJSON: `{"_id":"` + id + `"}`, ConnectedAt: now, LastSyncedAt: now,
+				}}, nil, now)).To(Succeed())
+			}
+			call := func(method, path string, body any) (*http.Response, map[string]any) {
+				var rdr io.Reader
+				if body != nil {
+					raw, _ := json.Marshal(body)
+					rdr = bytes.NewReader(raw)
+				}
+				req := httptest.NewRequest(method, path, rdr)
+				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(authCookie)
+				resp, err := app.Test(req)
+				Expect(err).NotTo(HaveOccurred())
+				out := map[string]any{}
+				_ = json.NewDecoder(resp.Body).Decode(&out)
+				return resp, out
+			}
+			boardsJSON := []map[string]string{{"id": "b1", "name": "Recipes", "privacy": "PUBLIC"}, {"id": "b2", "name": "Baking", "privacy": "SECRET"}}
+
+			It("lists, sets the default and creates boards", func() {
+				seedPinterest("pin1")
+				stub.handle("GET", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusOK, map[string]any{"boards": boardsJSON})
+				})
+				var defaultBody map[string]string
+				stub.handle("PUT", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+					_ = json.NewDecoder(r.Body).Decode(&defaultBody)
+					writeJSON(w, http.StatusOK, map[string]string{"message": "ok"})
+				})
+				stub.handle("POST", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusCreated, map[string]any{"board": map[string]string{"id": "b3", "name": "Spring salads", "privacy": "PUBLIC"}})
+				})
+
+				resp, out := call("GET", "/api/integrations/zernio/accounts/pin1/boards", nil)
+				Expect(resp.StatusCode).To(Equal(200))
+				Expect(out["boards"]).To(HaveLen(2))
+
+				resp, out = call("PUT", "/api/integrations/zernio/accounts/pin1/boards/default", map[string]string{"boardId": "b2"})
+				Expect(resp.StatusCode).To(Equal(200))
+				Expect(out["isDefault"]).To(BeTrue())
+				Expect(defaultBody["defaultBoardId"]).To(Equal("b2"))
+
+				resp, out = call("POST", "/api/integrations/zernio/accounts/pin1/boards", map[string]string{"name": "Spring salads"})
+				Expect(resp.StatusCode).To(Equal(201))
+				Expect(out["id"]).To(Equal("b3"))
+
+				_, out = call("GET", "/api/integrations/zernio/accounts/pin1/boards", nil)
+				Expect(out["defaultBoardId"]).To(Equal("b2"))
+				Expect(out["boards"]).To(HaveLen(3))
+			})
+
+			It("answers 409 board_name_taken and reconnect_required, and 400 for other networks", func() {
+				seedPinterest("pin1")
+				seedAccount := func(id string) {
+					now := time.Now().UTC()
+					Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
+						ID: id, Platform: "linkedin", ProfileID: "p_test", Username: "a", DisplayName: "A",
+						IsActive: true, RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
+					}}, nil, now)).To(Succeed())
+				}
+				seedAccount("li1")
+				stub.handle("POST", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusBadGateway, map[string]string{"error": "duplicate"})
+				})
+				stub.handle("GET", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "reconnect_required"})
+				})
+
+				resp, out := call("POST", "/api/integrations/zernio/accounts/pin1/boards", map[string]string{"name": "Recipes"})
+				Expect(resp.StatusCode).To(Equal(409))
+				Expect(out["error"]).To(Equal("board_name_taken"))
+				resp, out = call("GET", "/api/integrations/zernio/accounts/pin1/boards", nil)
+				Expect(resp.StatusCode).To(Equal(409))
+				Expect(out["error"]).To(Equal("reconnect_required"))
+				resp, _ = call("GET", "/api/integrations/zernio/accounts/li1/boards", nil)
+				Expect(resp.StatusCode).To(Equal(400))
+			})
+
+			It("stores account settings and returns them with the accounts", func() {
+				seedPinterest("pin1")
+				resp, out := call("PUT", "/api/integrations/zernio/accounts/pin1/settings", map[string]bool{"tagLinks": false})
+				Expect(resp.StatusCode).To(Equal(200))
+				Expect(out["tagLinks"]).To(BeFalse())
+
+				_, out = call("GET", "/api/integrations/zernio/accounts", nil)
+				accounts := out["accounts"].([]any)
+				Expect(accounts).To(HaveLen(1))
+				Expect(accounts[0].(map[string]any)["settings"]).To(Equal(map[string]any{"tagLinks": false}))
+			})
+
+			It("connects a one-board account without a picker and records its default board", func() {
+				sessions := repository.NewZernioConnectSessionRepository(db)
+				Expect(sessions.Create(tenantCtx(), &models.ZernioConnectSession{
+					ID: "cn_pin", TenantID: models.DefaultTenantID, ProfileID: "p_test", Platform: "pinterest",
+					Status: models.ZernioConnectStatusPendingAuth, ExpiresAt: time.Now().Add(10 * time.Minute),
+				})).To(Succeed())
+				var selected map[string]any
+				stub.handle("POST", "/connect/pinterest/select-board", func(w http.ResponseWriter, r *http.Request) {
+					_ = json.NewDecoder(r.Body).Decode(&selected)
+					writeJSON(w, http.StatusOK, map[string]any{"account": map[string]string{"accountId": "pin9"}})
+				})
+
+				q := url.Values{
+					"ogen_cn": {"cn_pin"}, "step": {"select_board"}, "profileId": {"p_test"}, "tempToken": {"pina_x"},
+					"connect_token": {"ct"}, "boards": {`[{"id":"b7","name":"Recipes","privacy":"PUBLIC"}]`},
+				}
+				resp, err := app.Test(httptest.NewRequest("GET", "/api/integrations/zernio/connect/callback?"+q.Encode(), nil))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.StatusCode).To(Equal(http.StatusFound))
+				Expect(resp.Header.Get("Location")).To(ContainSubstring("connected=pinterest"))
+				Expect(selected["boardId"]).To(Equal("b7"))
+
+				board, err := repository.NewSocialAccountBoardRepository(db).Get(tenantCtx(), "pin9", "b7")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(board.IsDefault).To(BeTrue())
+			})
 		})
 
 		Describe("DELETE /accounts/:id (CON-133)", func() {

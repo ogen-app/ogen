@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -54,6 +55,10 @@ type SocialAccountRepository interface {
 	// updated, false when the id was unknown or already soft-deleted — so a
 	// repeat disconnect is idempotent. Backs the CON-133 disconnect endpoint.
 	SoftDelete(ctx context.Context, id string, now time.Time) (bool, error)
+
+	// UpdateSettings replaces an active account's settings. Returns false when
+	// the id is unknown or soft-deleted.
+	UpdateSettings(ctx context.Context, id string, s models.SocialAccountSettings) (bool, error)
 
 	// ApplyPlan persists the reconciler's three sets in a single
 	// transaction. Inserts and revives upsert on the primary key
@@ -204,6 +209,26 @@ func (r *socialAccountRepository) SoftDelete(ctx context.Context, id string, now
 	// write both tenant-safe and idempotent. Mirrors the ApplyPlan soft-delete.
 	res, err := r.db.NewUpdate().Model((*models.SocialAccount)(nil)).
 		Set("deleted_at = ?", now).
+		Where("id = ?", id).
+		Where("deleted_at IS NULL").
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (r *socialAccountRepository) UpdateSettings(ctx context.Context, id string, s models.SocialAccountSettings) (bool, error) {
+	raw, err := json.Marshal(s)
+	if err != nil {
+		return false, err
+	}
+	res, err := r.db.NewUpdate().Model((*models.SocialAccount)(nil)).
+		Set("settings = ?::jsonb", string(raw)).
 		Where("id = ?", id).
 		Where("deleted_at IS NULL").
 		Exec(ctx)
