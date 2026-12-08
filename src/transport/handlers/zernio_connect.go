@@ -121,6 +121,7 @@ func (h *ZernioHandler) ConnectCallback(c *fiber.Ctx) error {
 		UserProfile:      rawJSONParam(rawUserProfileParam),
 		PendingDataToken: c.Query("pendingDataToken"),
 		Organizations:    rawJSONParam(c.Query("organizations")),
+		Boards:           rawJSONParam(c.Query("boards")),
 	}
 
 	sel, err := h.integ.Client.ListConnectTargets(ctx, sess.Platform, sess.ProfileID, cb)
@@ -142,7 +143,8 @@ func (h *ZernioHandler) ConnectCallback(c *fiber.Ctx) error {
 		return h.redirectConnectError(c, sess.ReturnTo, sess.Platform, "no_targets")
 
 	case len(targets) == 1:
-		if err := h.integ.Client.SelectConnectTarget(ctx, sess.Platform, sess.ProfileID, tempToken, connectToken, targets[0], userProfile); err != nil {
+		accountID, err := h.integ.Client.SelectConnectTarget(ctx, sess.Platform, sess.ProfileID, tempToken, connectToken, targets[0], userProfile)
+		if err != nil {
 			jobs.ZernioConnectSelectFailed.Add(1)
 			if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
 				code := connectErrorCodeForStatus(apiErr.Status)
@@ -154,6 +156,7 @@ func (h *ZernioHandler) ConnectCallback(c *fiber.Ctx) error {
 			}
 			return err
 		}
+		h.recordConnectDefault(ctx, sess.Platform, accountID, targets[0])
 		_ = h.connectSessions.Delete(ctx, cn)
 		h.finalizeConnect(ctx)
 		jobs.ZernioConnectAutoFinalized.Add(1)
@@ -279,7 +282,8 @@ func (h *ZernioHandler) SelectPendingConnection(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err := h.integ.Client.SelectConnectTarget(reqCtx(c), sess.Platform, sess.ProfileID, secrets.TempToken, secrets.ConnectToken, opts[i], secrets.UserProfile); err != nil {
+	accountID, err := h.integ.Client.SelectConnectTarget(reqCtx(c), sess.Platform, sess.ProfileID, secrets.TempToken, secrets.ConnectToken, opts[i], secrets.UserProfile)
+	if err != nil {
 		jobs.ZernioConnectSelectFailed.Add(1)
 		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
 			slog.WarnContext(reqCtx(c), "connect select target failed (picker)",
@@ -290,6 +294,7 @@ func (h *ZernioHandler) SelectPendingConnection(c *fiber.Ctx) error {
 		return err
 	}
 
+	h.recordConnectDefault(reqCtx(c), sess.Platform, accountID, opts[i])
 	_ = h.connectSessions.Delete(reqCtx(c), sess.ID)
 	h.finalizeConnect(reqCtx(c))
 	jobs.ZernioConnectSelectSucceeded.Add(1)

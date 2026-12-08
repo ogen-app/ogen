@@ -14,14 +14,17 @@ import (
 
 // ConnectTarget is one selectable posting destination surfaced by the headless
 // connect list step: a Facebook Page, a LinkedIn organization (or the
-// personal profile), an Instagram account, etc. Only display fields are kept —
-// the in-Ogen picker never needs Zernio's per-target access tokens.
+// personal profile), an Instagram account, a Pinterest board, etc. Only display
+// fields are kept — the in-Ogen picker never needs Zernio's per-target access
+// tokens. Privacy and Description are set for Pinterest boards only.
 type ConnectTarget struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Username  string `json:"username,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	AvatarURL string `json:"avatarUrl,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Username    string `json:"username,omitempty"`
+	Kind        string `json:"kind,omitempty"`
+	AvatarURL   string `json:"avatarUrl,omitempty"`
+	Privacy     string `json:"privacy,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // The kinds LinkedIn's select step tells apart: the member's own profile, or a
@@ -30,6 +33,10 @@ const (
 	KindPersonal     = "personal"
 	KindOrganization = "organization"
 )
+
+// KindBoard marks a Pinterest board. Pinterest's select step doesn't pick an
+// account (there is one per sign-in); it picks the account's default board.
+const KindBoard = "board"
 
 // linkedInPersonalTargetID is the target id of the member's own profile.
 // Organization ids are LinkedIn's numeric ids, so it never collides with one.
@@ -40,7 +47,8 @@ const linkedInOrgURNPrefix = "urn:li:organization:"
 // connectSelectSpec describes, per platform, the Zernio headless select
 // endpoints and payload field names. Facebook/Instagram list with a GET on
 // `/connect/{platform}/select-page` (list key `pages`) and select with
-// `pageId`. LinkedIn has no list call — its organizations come with the
+// `pageId`; Pinterest does the same on `select-board` with `boardId`. LinkedIn
+// has no list call — its organizations come with the
 // redirect or the pending-data read — and selects with accountType +
 // selectedOrganization (linkedInSelectBody).
 type connectSelectSpec struct {
@@ -60,6 +68,7 @@ var connectSelectSpecs = map[string]connectSelectSpec{
 	"facebook":  {segment: "select-page", idField: "pageId", kind: "page"},
 	"instagram": {segment: "select-page", idField: "pageId", kind: "page"},
 	"linkedin":  {segment: "select-organization", kind: KindOrganization},
+	"pinterest": {segment: "select-board", idField: "boardId", kind: KindBoard},
 }
 
 // SupportsConnectSelect reports whether a platform has a headless secondary
@@ -77,13 +86,14 @@ func SupportsConnectSelect(platform string) bool {
 func usesPendingData(platform string) bool { return platform == "linkedin" }
 
 // ConnectCallback is what Zernio's headless redirect carried for the select
-// step. UserProfile and Organizations are already-decoded JSON, or nil.
+// step. UserProfile, Organizations and Boards are already-decoded JSON, or nil.
 type ConnectCallback struct {
 	TempToken        string
 	ConnectToken     string
 	UserProfile      json.RawMessage
 	PendingDataToken string
 	Organizations    json.RawMessage
+	Boards           json.RawMessage
 }
 
 // ConnectSelection is what the select step needs: the targets to choose from,
@@ -103,7 +113,9 @@ type ConnectSelection struct {
 // (`pages`, …), so we take the first array-valued field and read each
 // element's id/name/username/avatar from any of several known field names.
 //
-// LinkedIn answers that GET with 405; see listLinkedInTargets.
+// LinkedIn answers that GET with 405; see listLinkedInTargets. Pinterest's
+// boards may already be on the redirect or behind its pendingDataToken; see
+// pinterestBoardsFromCallback.
 func (c *Client) ListConnectTargets(ctx context.Context, platform, profileID string, cb ConnectCallback) (ConnectSelection, error) {
 	if c == nil {
 		return ConnectSelection{}, errors.New("zernio: client is disabled")
@@ -115,6 +127,15 @@ func (c *Client) ListConnectTargets(ctx context.Context, platform, profileID str
 	if platform == "linkedin" {
 		return c.listLinkedInTargets(ctx, cb)
 	}
+	if platform == "pinterest" {
+		items, ok, err := c.pinterestBoardsFromCallback(ctx, cb)
+		if err != nil {
+			return ConnectSelection{}, err
+		}
+		if ok {
+			return ConnectSelection{TempToken: cb.TempToken, UserProfile: cb.UserProfile, Targets: decodeTargets(items, spec.kind)}, nil
+		}
+	}
 	q := url.Values{"profileId": {profileID}, "tempToken": {cb.TempToken}}
 	headers := map[string]string{"X-Connect-Token": cb.ConnectToken}
 	path := "/connect/" + url.PathEscape(platform) + "/" + spec.segment
@@ -122,18 +143,45 @@ func (c *Client) ListConnectTargets(ctx context.Context, platform, profileID str
 	if err := c.doHeaders(ctx, http.MethodGet, path, q, headers, nil, &raw); err != nil {
 		return ConnectSelection{}, err
 	}
-	items := firstJSONArray(raw)
+	return ConnectSelection{TempToken: cb.TempToken, UserProfile: cb.UserProfile, Targets: decodeTargets(firstJSONArray(raw), spec.kind)}, nil
+}
+
+// decodeTargets decodes list items into targets, stamping kind where the item
+// carries none and dropping items without an id.
+func decodeTargets(items []json.RawMessage, kind string) []ConnectTarget {
 	out := make([]ConnectTarget, 0, len(items))
 	for _, it := range items {
 		t := decodeConnectTarget(it)
 		if t.Kind == "" {
-			t.Kind = spec.kind
+			t.Kind = kind
 		}
 		if t.ID != "" {
 			out = append(out, t)
 		}
 	}
-	return ConnectSelection{TempToken: cb.TempToken, UserProfile: cb.UserProfile, Targets: out}, nil
+	return out
+}
+
+// pinterestBoardsFromCallback returns the boards the redirect carried, or the
+// ones behind its pendingDataToken (Zernio uses one when the list doesn't fit
+// in the URL). ok is false when neither is there, and the caller lists them
+// with the select-board GET instead.
+func (c *Client) pinterestBoardsFromCallback(ctx context.Context, cb ConnectCallback) ([]json.RawMessage, bool, error) {
+	if items, ok := asJSONArray(cb.Boards); ok {
+		return items, true, nil
+	}
+	if cb.PendingDataToken == "" {
+		return nil, false, nil
+	}
+	var pd struct {
+		Boards json.RawMessage `json:"boards"`
+	}
+	q := url.Values{"token": {cb.PendingDataToken}}
+	if err := c.doHeaders(ctx, http.MethodGet, "/connect/pending-data", q, nil, nil, &pd); err != nil {
+		return nil, false, err
+	}
+	items, ok := asJSONArray(pd.Boards)
+	return items, ok, nil
 }
 
 // pendingConnectData is the part of GET /connect/pending-data that LinkedIn's
@@ -193,14 +241,15 @@ func (c *Client) listLinkedInTargets(ctx context.Context, cb ConnectCallback) (C
 // SelectConnectTarget finalizes the connection by choosing one target.
 // userProfile is the opaque JSON Zernio handed back on the callback (or the
 // pending-data read); it is forwarded verbatim. On success the account is
-// created upstream and surfaces locally via the existing account sync.
-func (c *Client) SelectConnectTarget(ctx context.Context, platform, profileID, tempToken, connectToken string, target ConnectTarget, userProfile json.RawMessage) error {
+// created upstream and surfaces locally via the existing account sync. The
+// returned account id is the one Zernio created, when its answer names it.
+func (c *Client) SelectConnectTarget(ctx context.Context, platform, profileID, tempToken, connectToken string, target ConnectTarget, userProfile json.RawMessage) (string, error) {
 	if c == nil {
-		return errors.New("zernio: client is disabled")
+		return "", errors.New("zernio: client is disabled")
 	}
 	spec, ok := connectSelectSpecs[platform]
 	if !ok {
-		return errors.New("zernio: platform has no connect-select step: " + platform)
+		return "", errors.New("zernio: platform has no connect-select step: " + platform)
 	}
 	body := map[string]any{
 		"profileId": profileID,
@@ -211,12 +260,24 @@ func (c *Client) SelectConnectTarget(ctx context.Context, platform, profileID, t
 	} else {
 		body[spec.idField] = target.ID
 	}
+	if platform == "pinterest" && target.Name != "" {
+		body["boardName"] = target.Name
+	}
 	if len(userProfile) > 0 {
 		body["userProfile"] = userProfile
 	}
 	headers := map[string]string{"X-Connect-Token": connectToken}
 	path := "/connect/" + url.PathEscape(platform) + "/" + spec.segment
-	return c.doHeaders(ctx, http.MethodPost, path, nil, headers, body, nil)
+	var resp struct {
+		Account struct {
+			AccountID string `json:"accountId"`
+			ID        string `json:"_id"`
+		} `json:"account"`
+	}
+	if err := c.doHeaders(ctx, http.MethodPost, path, nil, headers, body, &resp); err != nil {
+		return "", err
+	}
+	return cmp.Or(resp.Account.AccountID, resp.Account.ID), nil
 }
 
 // linkedInSelectBody is the account part of POST
@@ -282,10 +343,12 @@ func decodeConnectTarget(raw json.RawMessage) ConnectTarget {
 		return ConnectTarget{}
 	}
 	return ConnectTarget{
-		ID:        firstString(m, "id", "_id", "pageId", "organizationId", "organizationUrn", "urn"),
-		Name:      firstString(m, "name", "displayName", "localizedName", "title"),
-		Username:  firstString(m, "username", "handle", "vanityName", "slug"),
-		AvatarURL: firstString(m, "avatarUrl", "avatar_url", "picture", "profilePicture", "logoUrl", "imageUrl"),
+		ID:          firstString(m, "id", "_id", "pageId", "organizationId", "organizationUrn", "urn"),
+		Name:        firstString(m, "name", "displayName", "localizedName", "title"),
+		Username:    firstString(m, "username", "handle", "vanityName", "slug"),
+		AvatarURL:   firstString(m, "avatarUrl", "avatar_url", "picture", "profilePicture", "logoUrl", "imageUrl"),
+		Privacy:     strings.ToLower(firstString(m, "privacy")),
+		Description: firstString(m, "description"),
 	}
 }
 

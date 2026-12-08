@@ -29,6 +29,10 @@ type SocialAccount struct {
 	LastSyncedAt time.Time  `bun:"last_synced_at,notnull" json:"last_synced_at"`
 	DeletedAt    *time.Time `bun:"deleted_at,nullzero"   json:"deleted_at,omitempty"`
 
+	// Settings are the account's own options. They are kept out of the
+	// reconciler's upsert set so a sync never resets them.
+	Settings SocialAccountSettings `bun:"settings,type:jsonb,notnull" json:"settings"`
+
 	// Picture. SourceAvatarURL is the link Zernio reports; it points at the
 	// platform's CDN and expires (Zernio keeps the link it got at connect), so
 	// it is never sent to a client. AvatarKey is our stored copy, made from the

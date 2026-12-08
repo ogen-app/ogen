@@ -111,8 +111,9 @@ func buildCatalog(sps []SupportedPlatform) *catalog {
 //   - tests: packages that exercise the publish/connect lookups without booting
 //     server.New (jobs, handlers, usecases) see the known platforms.
 //
-// Keep it in sync with the seed migration's 6 backfilled rows. Operator-added
-// platforms and limit edits only ever live in the DB.
+// Keep it in sync with the seed migration's 6 backfilled rows, plus Pinterest,
+// seeded disabled. Operator-added platforms and limit edits only ever live in
+// the DB.
 func builtinPlatforms() []SupportedPlatform {
 	return []SupportedPlatform{
 		{ZernioID: "twitter", Label: "X (Twitter)", OgenID: "81mUCmc2xsKd", SupportedPostTypes: []string{"text-post", "image-post", "video", "thread"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
@@ -121,6 +122,7 @@ func builtinPlatforms() []SupportedPlatform {
 		{ZernioID: "instagram", Label: "Instagram", OgenID: "rzgpTkARLH0L", SupportedPostTypes: []string{"image-post", "carousel", "reel", "story"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
 		{ZernioID: "youtube", Label: "YouTube", OgenID: "8S8bWQTG6qD", SupportedPostTypes: []string{"video", "short"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
 		{ZernioID: "threads", Label: "Threads", OgenID: "pQ4yxT3SuE57", SupportedPostTypes: []string{"text-post", "image-post", "carousel", "video", "thread"}, Enabled: true, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
+		{ZernioID: "pinterest", Label: "Pinterest", OgenID: "Pn4vK8mWz1Bc", SupportedPostTypes: []string{"image-post", "video"}, ConnectMode: models.ConnectModeOAuth, AnalyticsSupported: true},
 	}
 }
 

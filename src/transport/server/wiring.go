@@ -79,6 +79,7 @@ type repos struct {
 	postAnalyticsRepo        repository.PostAnalyticsRepository
 	followerStatsRepo        repository.FollowerStatsRepository
 	socialAccountRepo        repository.SocialAccountRepository
+	socialAccountBoardRepo   repository.SocialAccountBoardRepository
 	zernioConnectSessionRepo repository.ZernioConnectSessionRepository
 	pluginPairingRepo        repository.PluginPairingRepository
 	pluginTokenRepo          repository.PluginTokenRepository
@@ -159,6 +160,7 @@ func wireRepositories(db, analyticsDB *bun.DB) *repos {
 		postEvaluationRepo:       repository.NewPostEvaluationRepository(db),
 		postQualityQueueRepo:     repository.NewPostQualityQueueRepository(db),
 		socialAccountRepo:        repository.NewSocialAccountRepository(db),
+		socialAccountBoardRepo:   repository.NewSocialAccountBoardRepository(db),
 		zernioConnectSessionRepo: repository.NewZernioConnectSessionRepository(db),
 		tenantGroupRepo:          repository.NewTenantGroupRepository(db),
 		telegramChatRepo:         repository.NewTelegramChatRepository(db),

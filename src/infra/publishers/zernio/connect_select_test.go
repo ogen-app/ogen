@@ -93,7 +93,7 @@ func TestSelectConnectTarget(t *testing.T) {
 
 	c := NewClient(StaticKey("test-key"), stub.URL, ClientOpts{Timeout: time.Second})
 	up := json.RawMessage(`{"id":"u1"}`)
-	if err := c.SelectConnectTarget(t.Context(), "facebook", "p_test", "temp-xyz", "ct-secret", ConnectTarget{ID: "111", Kind: "page"}, up); err != nil {
+	if _, err := c.SelectConnectTarget(t.Context(), "facebook", "p_test", "temp-xyz", "ct-secret", ConnectTarget{ID: "111", Kind: "page"}, up); err != nil {
 		t.Fatalf("SelectConnectTarget: %v", err)
 	}
 	if sawToken != "ct-secret" {
@@ -246,7 +246,7 @@ func TestSelectConnectTargetLinkedIn(t *testing.T) {
 			})
 
 			c := NewClient(StaticKey("test-key"), stub.URL, ClientOpts{Timeout: time.Second})
-			if err := c.SelectConnectTarget(t.Context(), "linkedin", "p_test", "temp", "ct", tc.target, json.RawMessage(`{"id":"m1"}`)); err != nil {
+			if _, err := c.SelectConnectTarget(t.Context(), "linkedin", "p_test", "temp", "ct", tc.target, json.RawMessage(`{"id":"m1"}`)); err != nil {
 				t.Fatalf("SelectConnectTarget: %v", err)
 			}
 			if body["accountType"] != tc.want["accountType"] {

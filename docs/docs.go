@@ -8974,6 +8974,299 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/integrations/zernio/accounts/{id}/boards": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Returns the boards of a connected Pinterest account, most\nrecently used first. The stored list is refreshed from Zernio\nwhen it is older than 15 minutes, or when refresh=true.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "List a Pinterest account's boards",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Social account id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Refresh from Zernio first",
+                        "name": "refresh",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.boardsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "not_pinterest",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "account_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "integration_disabled | reconnect_required",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "integration_degraded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Creates a board on a connected Pinterest account and returns it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Create a Pinterest board",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Social account id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Board",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.createBoardRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.SocialAccountBoard"
+                        }
+                    },
+                    "400": {
+                        "description": "not_pinterest",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "account_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "board_name_taken | reconnect_required",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "integration_degraded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/integrations/zernio/accounts/{id}/boards/default": {
+            "put": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Pins from this account go to the default board unless the post\nor its campaign names another.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Set a Pinterest account's default board",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Social account id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Board",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.setDefaultBoardRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.SocialAccountBoard"
+                        }
+                    },
+                    "400": {
+                        "description": "not_pinterest",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "account_not_found | board_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "reconnect_required",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "integration_degraded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/integrations/zernio/accounts/{id}/settings": {
+            "put": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "tagLinks adds UTM parameters to the destination links sent with\nthis account's posts. Fields left out keep their value.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Update a social account's settings",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Social account id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Settings",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.accountSettingsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.accountSettingsResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "account_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/integrations/zernio/connect-links": {
             "post": {
                 "security": [
@@ -16314,8 +16607,27 @@ const docTemplate = `{
                 "platform": {
                     "type": "string"
                 },
+                "settings": {
+                    "$ref": "#/definitions/handlers.accountSettingsResponse"
+                },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.accountSettingsRequest": {
+            "type": "object",
+            "properties": {
+                "tagLinks": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.accountSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "tagLinks": {
+                    "type": "boolean"
                 }
             }
         },
@@ -16876,6 +17188,23 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "handlers.boardsResponse": {
+            "type": "object",
+            "properties": {
+                "accountId": {
+                    "type": "string"
+                },
+                "boards": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.SocialAccountBoard"
+                    }
+                },
+                "defaultBoardId": {
+                    "type": "string"
                 }
             }
         },
@@ -17941,6 +18270,29 @@ const docTemplate = `{
                 },
                 "title": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.createBoardRequest": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 180
+                },
+                "privacy": {
+                    "type": "string",
+                    "enum": [
+                        "public",
+                        "secret"
+                    ]
                 }
             }
         },
@@ -20032,6 +20384,17 @@ const docTemplate = `{
                         }
                     ],
                     "x-nullable": true
+                }
+            }
+        },
+        "handlers.setDefaultBoardRequest": {
+            "type": "object",
+            "required": [
+                "boardId"
+            ],
+            "properties": {
+                "boardId": {
+                    "type": "string"
                 }
             }
         },
@@ -24223,6 +24586,14 @@ const docTemplate = `{
                 "profile_id": {
                     "type": "string"
                 },
+                "settings": {
+                    "description": "Settings are the account's own options. They are kept out of the\nreconciler's upsert set so a sync never resets them.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.SocialAccountSettings"
+                        }
+                    ]
+                },
                 "token_expires_at": {
                     "description": "Health snapshot. Populated by the detect_expiring_connections\nsweep from Zernio's GET /v1/accounts/health; all nullable and NULL until\nthe first sweep. TokenExpiresAt is the forward-looking token expiry that\ndrives the \"connection expiring\" owner notification; HealthStatus is\nZernio's healthy/warning/error verdict. Kept out of the reconciler's\nupsert set so a sync never overwrites them. UnhealthySince marks the start\nof the current unhealthy episode (NULL while healthy) and anchors the\nnotify-once dedupe.",
                     "type": "string"
@@ -24235,6 +24606,41 @@ const docTemplate = `{
                 },
                 "username": {
                     "type": "string"
+                }
+            }
+        },
+        "models.SocialAccountBoard": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "isDefault": {
+                    "type": "boolean"
+                },
+                "lastUsedAt": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "privacy": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.SocialAccountSettings": {
+            "type": "object",
+            "properties": {
+                "tag_links": {
+                    "description": "TagLinks adds UTM parameters to the destination links sent with this\naccount's posts. On by default.",
+                    "type": "boolean"
                 }
             }
         },
@@ -25611,6 +26017,9 @@ const docTemplate = `{
                 "avatarUrl": {
                     "type": "string"
                 },
+                "description": {
+                    "type": "string"
+                },
                 "id": {
                     "type": "string"
                 },
@@ -25618,6 +26027,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
+                    "type": "string"
+                },
+                "privacy": {
                     "type": "string"
                 },
                 "username": {

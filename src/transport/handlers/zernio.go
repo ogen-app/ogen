@@ -23,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/connectlink"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 )
 
@@ -71,6 +72,9 @@ type ZernioHandler struct {
 
 	// avatars mints the accounts' picture links; the zero value mints none.
 	avatars avatarLinks
+
+	// boards serves the Pinterest board endpoints; nil turns them off.
+	boards *pinterestboards.Service
 }
 
 // WithLimiter enforces the connected_accounts entitlement on connect links.
@@ -136,6 +140,7 @@ func (h *ZernioHandler) Register(app *fiber.App) {
 	h.registerTelegram(g)
 	g.Get("/accounts", h.ListAccounts)
 	g.Delete("/accounts/:id", h.DisconnectAccount)
+	h.registerBoards(g)
 	g.Post("/sync", h.TriggerSync)
 	g.Post("/profile/repair", h.RepairProfile)
 }
@@ -405,6 +410,8 @@ type accountInfo struct {
 	// PublishIssue says why posts to the account fail
 	// (telegram_bot_not_admin); absent while publishing works.
 	PublishIssue string `json:"publishIssue,omitempty"`
+
+	Settings accountSettingsResponse `json:"settings"`
 }
 
 // ListAccounts godoc
@@ -447,6 +454,7 @@ func (h *ZernioHandler) ListAccounts(c *fiber.Ctx) error {
 				LastSyncedAt: a.LastSyncedAt,
 				ChatType:     a.ChatType,
 				PublishIssue: a.PublishIssue,
+				Settings:     settingsResponse(a.Settings),
 			})
 		}
 	}
