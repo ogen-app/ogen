@@ -195,8 +195,9 @@ func (s *platformAdminService) UpdatePlatform(ctx context.Context, req *platform
 			return !ok
 		})
 	}
-	// Nor the first-comment limits.
-	m.TextConstraints = m.TextConstraints.WithFirstCommentOf(existing.TextConstraints)
+	// Nor the first-comment limits, or the title and destination-link rules.
+	m.TextConstraints = m.TextConstraints.WithFirstCommentOf(existing.TextConstraints).
+		WithPublishRulesOf(existing.TextConstraints)
 	// Nor the capabilities or the audience.
 	if pb.GetCapabilities() == nil {
 		m.ConnectMode = existing.ConnectMode

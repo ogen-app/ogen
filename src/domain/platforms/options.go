@@ -6,8 +6,11 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 )
 
-// ZernioTelegram is Telegram's Zernio slug.
-const ZernioTelegram = "telegram"
+// Zernio slugs of the networks that take platform options.
+const (
+	ZernioTelegram  = "telegram"
+	ZernioPinterest = "pinterest"
+)
 
 var (
 	// ErrOptionUnsupported: the post sets an option its platform doesn't take.
@@ -21,6 +24,14 @@ var (
 // the post names no account yet: the topic is checked once it does).
 func ValidateOptions(zernioID, chatType string, o *models.PlatformOptions) error {
 	if o.IsZero() {
+		return nil
+	}
+	if pin := o.Pinterest; pin != nil {
+		if zernioID != ZernioPinterest || pin.CoverKeyFrameMS != nil && *pin.CoverKeyFrameMS < 0 {
+			return ErrOptionUnsupported
+		}
+	}
+	if !o.HasTelegram() {
 		return nil
 	}
 	if zernioID != ZernioTelegram {

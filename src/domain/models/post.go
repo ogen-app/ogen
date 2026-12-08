@@ -265,8 +265,9 @@ type Post struct {
 	FirstCommentID       string              `bun:"first_comment_id,nullzero"                json:"first_comment_id,omitempty"`
 	FirstCommentPostedAt *time.Time          `bun:"first_comment_posted_at"                  json:"first_comment_posted_at,omitempty"`
 	FirstCommentError    string              `bun:"first_comment_error,nullzero"             json:"first_comment_error,omitempty"`
-	// PlatformOptions holds the network-specific switches of the post (today
-	// Telegram's). Nil when the post sets none.
+	// PlatformOptions holds the network-specific switches of the post
+	// (Telegram's, a Pinterest pin's board and cover). Nil when the post sets
+	// none.
 	PlatformOptions *PlatformOptions `bun:"platform_options,type:jsonb" json:"platform_options"`
 	// UnpublishedAt is when the live post was deleted from the network from
 	// Ogen. The post stays published for history and analytics.

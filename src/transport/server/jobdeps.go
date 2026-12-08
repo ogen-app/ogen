@@ -139,6 +139,7 @@ func zernioQueueDeps(d *deps) queues.ZernioDeps {
 		PostAttachmentRepo: r.postAttachmentRepo,
 		SocialAccountRepo:  r.socialAccountRepo,
 		TelegramChats:      r.telegramChatRepo,
+		BoardRepo:          r.socialAccountBoardRepo,
 		Storage:            d.store,
 		SettingRepo:        r.settingRepo,
 		AnalyticsRepo:      r.postAnalyticsRepo,

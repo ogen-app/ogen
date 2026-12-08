@@ -1,6 +1,7 @@
 package queues
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/accountselect"
 	"github.com/ogen-app/ogen/src/usecase/notify"
+	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
 	"github.com/ogen-app/ogen/src/usecase/settings"
 )
@@ -127,6 +129,10 @@ type submitState struct {
 	TenantID  string         `json:"tenant_id,omitempty"`
 	AccountID string         `json:"account_id,omitempty"`
 	Uploads   []submitUpload `json:"uploads,omitempty"`
+	// BoardID is the Pinterest board the pin goes to, and Link the destination
+	// link as sent (UTM-tagged when the account tags links).
+	BoardID string `json:"board_id,omitempty"`
+	Link    string `json:"link,omitempty"`
 	// Next is the upload in progress; UploadURL and PublicURL its presign.
 	Next      int    `json:"next,omitzero"`
 	UploadURL string `json:"upload_url,omitempty"`
@@ -315,11 +321,68 @@ func (p *SubmitPostProcessor) create(ctx context.Context, post *models.Post) (St
 		// retry) or hit a transient error River should retry.
 		return settled(aerr)
 	}
+	st := &submitState{TenantID: post.TenantID, AccountID: accountID}
+	if out, stop, err := p.resolveDestination(ctx, post, profileID, supported.ZernioID, st); stop {
+		return out, err
+	}
 	uploads, err := p.planUploads(ctx, post)
 	if err != nil {
 		return settled(p.transient(ctx, post, "transient error uploading media to Zernio; River will retry", err))
 	}
-	return p.nextUpload(ctx, post, &submitState{TenantID: post.TenantID, AccountID: accountID, Uploads: uploads})
+	st.Uploads = uploads
+	return p.nextUpload(ctx, post, st)
+}
+
+// resolveDestination fills in where the post points besides its account: a
+// Pinterest board, and the destination link of a network that takes one in
+// its own field. stop is true when the post can't be submitted and the
+// outcome is already recorded.
+func (p *SubmitPostProcessor) resolveDestination(ctx context.Context, post *models.Post, profileID, zernioPlatform string, st *submitState) (StepOutput, bool, error) {
+	if zernioPlatform == pinterestboards.Platform {
+		board, err := p.resolveBoard(ctx, post, st.AccountID)
+		switch {
+		case errors.Is(err, pinterestboards.ErrNoBoard):
+			out, err := settled(p.terminal(ctx, post, "board_required", "no board chosen and the account has no default board"))
+			return out, true, err
+		case errors.Is(err, pinterestboards.ErrBoardNotFound):
+			out, err := settled(p.terminal(ctx, post, "board_missing",
+				fmt.Sprintf("board %s no longer exists on the Pinterest account", post.PlatformOptions.PinterestBoardID())))
+			return out, true, err
+		case err != nil:
+			out, err := settled(p.transient(ctx, post, "transient error resolving the Pinterest board; River will retry", err))
+			return out, true, err
+		}
+		st.BoardID = board.BoardID
+	}
+	if link := strings.TrimSpace(post.CTAUrl); link != "" && post.Platform.TextConstraints.DestinationLink {
+		st.Link = p.outboundLink(ctx, post, profileID, zernioPlatform, st.AccountID, link)
+	}
+	return StepOutput{}, false, nil
+}
+
+// resolveBoard picks a pin's board: the post's, else the account's default.
+func (p *SubmitPostProcessor) resolveBoard(ctx context.Context, post *models.Post, accountID string) (*models.SocialAccountBoard, error) {
+	if p.Deps.BoardRepo == nil {
+		if id := post.PlatformOptions.PinterestBoardID(); id != "" {
+			return &models.SocialAccountBoard{BoardID: id}, nil
+		}
+		return nil, pinterestboards.ErrNoBoard
+	}
+	return pinterestboards.Resolve(ctx, p.Deps.BoardRepo, accountID, post.PlatformOptions.PinterestBoardID())
+}
+
+// outboundLink is the destination link as sent: UTM-tagged with the network
+// and the campaign unless the account turned tagging off.
+func (p *SubmitPostProcessor) outboundLink(ctx context.Context, post *models.Post, profileID, zernioPlatform, accountID, link string) string {
+	account, err := p.Deps.SocialAccountRepo.GetActive(ctx, profileID, accountID)
+	if err == nil && !account.Settings.TagsLinks() {
+		return link
+	}
+	campaign := post.CampaignID
+	if post.Campaign != nil && post.Campaign.Name != "" {
+		campaign = post.Campaign.Name
+	}
+	return platforms.TagLink(link, zernioPlatform, campaign)
 }
 
 // planUploads lists the attachments the post carries, in position order, each
@@ -500,7 +563,7 @@ func (p *SubmitPostProcessor) submitted(ctx context.Context, post *models.Post, 
 		if post.Platform != nil && post.Platform.ZernioID == platforms.ZernioTelegram {
 			p.Deps.noteTelegramFailure(ctx, st.AccountID, err.Error())
 		}
-		return settled(p.terminal(ctx, post, "zernio_rejected", err.Error()))
+		return settled(p.terminal(ctx, post, cmp.Or(zernio.FailureCode(err.Error()), "zernio_rejected"), err.Error()))
 	default:
 		return settled(p.transient(ctx, post, "transient Zernio error; River will retry", err))
 	}
@@ -529,7 +592,15 @@ func (p *SubmitPostProcessor) buildVariant(post *models.Post, st *submitState) z
 	if variant.Platform == platforms.ZernioTelegram {
 		telegramData(&data, post.PlatformOptions)
 	}
-	if data.Title != "" || len(data.ThreadItems) > 0 || data.FirstComment != "" || data.ParseMode != "" {
+	data.BoardID, data.Link = st.BoardID, st.Link
+	if opts := post.PlatformOptions.PinterestOptions(); opts != nil && st.BoardID != "" {
+		data.IsAIGenerated = opts.IsAIGenerated
+		data.CoverImageURL = strings.TrimSpace(opts.CoverURL)
+		if opts.CoverKeyFrameMS != nil && data.CoverImageURL == "" {
+			data.CoverImageKeyFrameTime = new((*opts.CoverKeyFrameMS + 500) / 1000)
+		}
+	}
+	if !data.IsZero() {
 		variant.PlatformSpecificData = &data
 	}
 	return variant

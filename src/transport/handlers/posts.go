@@ -863,9 +863,11 @@ type postRequest struct {
 	// ContentFormat: omitted leaves them alone; a null or "" comment clears it.
 	FirstComment             Optional[string] `json:"first_comment" swaggertype:"string" extensions:"x-nullable"`
 	FirstCommentDelayMinutes Optional[int]    `json:"first_comment_delay_minutes" swaggertype:"integer" enums:"0,1,3,5,10"`
-	// PlatformOptions is presence-aware: omitted leaves the stored options
-	// alone (minus the topic when the account changes), null clears them.
-	PlatformOptions Optional[models.PlatformOptions] `json:"platform_options"`
+	// PlatformOptions is presence-aware: omitted keeps the stored options
+	// (minus the forum topic and the Pinterest board when the account changes,
+	// and none at all when the platform changes), null clears them. The value
+	// is a models.PlatformOptions object, sent as is.
+	PlatformOptions Optional[models.PlatformOptions] `json:"platform_options" swaggertype:"object" extensions:"x-nullable"`
 }
 
 func (r *postRequest) toStatus() models.PostStatus {
@@ -880,10 +882,11 @@ func (r *postRequest) toStatus() models.PostStatus {
 // it's already normalized by toStatus and re-validated by the caller) and a
 // fresh UpdatedAt.
 func (r *postRequest) apply(post *models.Post, status models.PostStatus) {
+	// Before platform_id and social_account_id change: the options follow them.
+	post.PlatformOptions = r.platformOptions(post)
 	post.CampaignID = r.CampaignID
 	post.PlatformID = r.PlatformID
 	post.PlatformPostType = r.PlatformPostType
-	post.PlatformOptions = r.platformOptions(post)
 	post.SocialAccountID = r.SocialAccountID
 	post.Title = r.Title
 	post.Content = r.Content
@@ -946,23 +949,27 @@ func (r *postRequest) mutatesLockedContent(post *models.Post) bool {
 		// The first comment goes out with (or right after) the post.
 		(r.FirstComment.Present && r.firstComment() != post.FirstComment) ||
 		(r.FirstCommentDelayMinutes.Present && r.FirstCommentDelayMinutes.orZero() != post.FirstCommentDelayMinutes) ||
-		// The network switches change how the post goes out.
+		// The network switches, a pin's board, cover and label change how the
+		// post goes out.
 		!r.platformOptions(post).Equal(post.PlatformOptions)
 }
 
 // platformOptions is what the post's options become: the request's when
-// present, else the stored ones, without the topic when the account changes
-// (a topic belongs to one chat).
+// present; else none when the platform changes (options belong to the
+// platform they were set for); else the stored ones, without the topic and
+// board when the account changes (both belong to one account).
 func (r *postRequest) platformOptions(post *models.Post) *models.PlatformOptions {
 	if r.PlatformOptions.Present {
 		if o := r.PlatformOptions.Value; !o.IsZero() {
-			c := *o
-			return &c
+			return o.Clone()
 		}
 		return nil
 	}
+	if r.PlatformID != post.PlatformID {
+		return nil
+	}
 	if r.SocialAccountID != post.SocialAccountID {
-		return post.PlatformOptions.WithoutTopic()
+		return post.PlatformOptions.ForAnotherAccount()
 	}
 	return post.PlatformOptions
 }
@@ -1352,7 +1359,7 @@ func (h *PostsHandler) Create(c *fiber.Ctx) error {
 		ContentFormat:       req.ContentFormat.Value,
 		SeriesID:            req.SeriesID.Value,
 		FirstComment:        req.firstComment(),
-		PlatformOptions:     req.platformOptions(&models.Post{SocialAccountID: req.SocialAccountID}),
+		PlatformOptions:     req.platformOptions(&models.Post{PlatformID: req.PlatformID, SocialAccountID: req.SocialAccountID}),
 		CreatedBy:           session.UserID,
 		UsedAssets:          []models.Asset{},
 	}
@@ -1478,8 +1485,10 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 		PhaseID:                  req.CampaignTypePhaseID,
 		PlatformID:               req.PlatformID,
 		PlatformPostType:         req.PlatformPostType,
+		Title:                    req.Title,
 		Content:                  req.Content,
 		CTAUrl:                   req.CTAUrl,
+		PlatformOptions:          req.platformOptions(post),
 		ScheduledAt:              req.ScheduledAt,
 		SocialAccountID:          req.SocialAccountID,
 		FirstComment:             req.incomingFirstComment(),

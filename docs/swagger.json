@@ -16517,6 +16517,23 @@
                 }
             }
         },
+        "handlers.Optional-models_PlatformOptions": {
+            "type": "object",
+            "properties": {
+                "present": {
+                    "description": "the key appeared in the request body",
+                    "type": "boolean"
+                },
+                "value": {
+                    "description": "nil when the value was explicit null",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PlatformOptions"
+                        }
+                    ]
+                }
+            }
+        },
         "handlers.Optional-models_StringSlice": {
             "type": "object",
             "properties": {
@@ -19938,6 +19955,14 @@
                 "platform_id": {
                     "description": "PlatformID + PlatformPostType are required only when status is not\n\"planned\" or \"draft\" — see update.RequirePlatformIfNotDraft. Those can be saved\nbefore the user has picked a platform.",
                     "type": "string"
+                },
+                "platform_options": {
+                    "description": "PlatformOptions is presence-aware: omitted keeps the stored options\n(minus the board when the account changes), null clears them. Only the\npost's own platform's key is accepted.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handlers.Optional-models_PlatformOptions"
+                        }
+                    ]
                 },
                 "platform_post_type": {
                     "type": "string"
@@ -23523,6 +23548,29 @@
                 }
             }
         },
+        "models.PinterestOptions": {
+            "type": "object",
+            "properties": {
+                "board_id": {
+                    "description": "BoardID is the board the pin goes to; empty uses the campaign's default\nboard for the account, then the account's. BoardName is kept for display\nwhen the board list isn't loaded.",
+                    "type": "string"
+                },
+                "board_name": {
+                    "type": "string"
+                },
+                "cover_key_frame_ms": {
+                    "description": "A video pin's cover: a frame of the video (milliseconds in) or an image\nURL. CoverURL wins when both are set.",
+                    "type": "integer"
+                },
+                "cover_url": {
+                    "type": "string"
+                },
+                "is_ai_generated": {
+                    "description": "IsAIGenerated adds Pinterest's AI-modified label to the pin.",
+                    "type": "boolean"
+                }
+            }
+        },
         "models.Platform": {
             "type": "object",
             "properties": {
@@ -23589,6 +23637,14 @@
                 "zernio_id": {
                     "description": "ZernioID is the Zernio wire slug (\"twitter\", \"linkedin\", …). It replaces\nthe retired Go registry's sqidToZernioID map: the publish path\nand connect flow resolve this off the row. \"\" means the operator has not\nyet assigned a slug (the row is not publishable until they do).",
                     "type": "string"
+                }
+            }
+        },
+        "models.PlatformOptions": {
+            "type": "object",
+            "properties": {
+                "pinterest": {
+                    "$ref": "#/definitions/models.PinterestOptions"
                 }
             }
         },
@@ -23705,6 +23761,14 @@
                 "platform_id": {
                     "description": "platform_id and platform_post_type are nullable so draft posts can\nexist without a platform chosen up front. They become\nrequired when the post moves out of \"draft\" — enforced by the\nposts handler, not by the schema.\n\n`nullzero` makes bun send NULL (not \"\") for empty values, which is\nrequired for platform_id because the FK to platforms can't match\nan empty string. We use it on platform_post_type too for symmetry.",
                     "type": "string"
+                },
+                "platform_options": {
+                    "description": "PlatformOptions are the post's settings that only its network has\n(a Pinterest board, …).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PlatformOptions"
+                        }
+                    ]
                 },
                 "platform_post_type": {
                     "type": "string"
@@ -24823,6 +24887,10 @@
         "models.TextConstraints": {
             "type": "object",
             "properties": {
+                "destination_link": {
+                    "description": "DestinationLink: the network takes the post's link (cta_url) in a field\nof its own, so it is sent there instead of appended to the text.",
+                    "type": "boolean"
+                },
                 "first_comment_per_post_type": {
                     "description": "FirstCommentPerPostType overrides MaxFirstCommentChars per slug; 0\nturns the first comment off for that type (e.g. stories).",
                     "type": "object",
@@ -24848,6 +24916,10 @@
                     "additionalProperties": {
                         "type": "integer"
                     }
+                },
+                "requires_title": {
+                    "description": "RequiresTitle: the network publishes the title (Pinterest's pin title)\nand a post can't go out without one.",
+                    "type": "boolean"
                 }
             }
         },
