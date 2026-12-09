@@ -33,12 +33,25 @@ func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(c
 	return fn(ctx, r)
 }
 
+type fakeCampaigns map[string]*models.Campaign
+
+func (f fakeCampaigns) GetByID(_ context.Context, id string) (*models.Campaign, error) {
+	if c, ok := f[id]; ok {
+		return c, nil
+	}
+	return nil, sql.ErrNoRows
+}
+
 func TestCheckBoard(t *testing.T) {
 	ctx := t.Context()
 	pin := map[string][]models.SocialAccount{"p_test": {{ID: "pin-1", Platform: "pinterest"}}}
 	service := func(boards ...models.SocialAccountBoard) *Service {
 		s := gateService(pin)
-		s.SetBoardGate(pinterestboards.New(nil, &fakeBoardRepo{boards: boards}))
+		s.SetBoardGate(pinterestboards.New(nil, &fakeBoardRepo{boards: boards}), fakeCampaigns{
+			"camp-new": {ID: "camp-new", TargetPlatforms: models.CampaignPlatforms{
+				{ID: "pin", Options: &models.CampaignPlatformOptions{DefaultBoards: map[string]string{"pin-1": "b2"}}},
+			}},
+		})
 		return s
 	}
 	withBoard := func(id string) *models.Post {
@@ -60,6 +73,13 @@ func TestCheckBoard(t *testing.T) {
 	if err := service(models.SocialAccountBoard{BoardID: "b2"}).checkAccountSelection(ctx, campaign, "pinterest"); err != nil {
 		t.Errorf("the campaign default should do: %v", err)
 	}
+	// Moved to another campaign in the same save: its default counts, not the
+	// one the loaded post still carries.
+	moved := &models.Post{PlatformID: "pin", CampaignID: "camp-new", Campaign: &models.Campaign{ID: "camp-old"}}
+	if err := service(models.SocialAccountBoard{BoardID: "b2"}).checkAccountSelection(ctx, moved, "pinterest"); err != nil {
+		t.Errorf("the new campaign's default should do: %v", err)
+	}
+
 	if err := gateService(pin).checkAccountSelection(ctx, &models.Post{}, "pinterest"); err != nil {
 		t.Errorf("without the board gate the worker decides: %v", err)
 	}
