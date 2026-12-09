@@ -1221,7 +1221,7 @@ func revisePost(ctx context.Context, d Deps, in RevisePostInput) (*RevisePostOut
 		}
 	}
 	out.Length = &Lengths{Before: utf8.RuneCountInString(was.Content), After: utf8.RuneCountInString(rev.Content)}
-	out.Lines = textdiff.Lines(was.Content, rev.Content)
+	out.Lines = textdiff.Targeted(was.Content, rev.Content)
 	return out, nil
 }
 

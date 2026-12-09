@@ -101,7 +101,8 @@ type assistantTurnRequest struct {
 // @Description  thread to draw. A key no review there has, or a finding about another post, is a 400 on from.key.
 // @Description  An edit in a post thread returns, in its pack result, lines [{before, after}]: the runs of lines it
 // @Description  rewrote, each side an array of lines (before [] for lines added, after [] for lines removed, a blank
-// @Description  line ""); revisePost's result has the same.
+// @Description  line ""); revisePost's result has the same. lines is left out when the edit rewrote too much to read
+// @Description  struck above the new: over 10 non-blank lines shown, or over 4 when it rewrote most of the post.
 // @Description  Events, in order: "explanation_delta" {"delta"} as the reply streams; "tool_call" {"name","input","ref"}
 // @Description  and "tool_result" {"name","ref","ok","code"} for each tool, "ok" false when it refused or hit a conflict, "code" naming a refusal
 // @Description  the client draws its own card for (editIdea's "idea_read_only": an analysed idea's title and note can't change); "pack_loaded" {"pack"} when the turn restarted

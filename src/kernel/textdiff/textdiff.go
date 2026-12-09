@@ -69,6 +69,47 @@ func Lines(before, after string) []Change {
 	return slices.Clip(out)
 }
 
+// MaxShown is the most non-blank lines, struck and new together, an edit's
+// runs show; MaxRewriteShown is the most when the edit rewrote over half of
+// the text.
+const (
+	MaxShown        = 10
+	MaxRewriteShown = 4
+)
+
+// Targeted is Lines for a reader to check an edit by: nil when its runs
+// show more than MaxShown lines, or more than MaxRewriteShown when it
+// rewrote over half of before's non-blank lines. A change that large reads
+// in the text itself, not struck above it.
+func Targeted(before, after string) []Change {
+	changes := Lines(before, after)
+	struck, shown := 0, 0
+	for _, c := range changes {
+		n := nonBlank(c.Before)
+		struck += n
+		shown += n + nonBlank(c.After)
+	}
+	limit := MaxShown
+	if 2*struck > nonBlank(split(before)) {
+		limit = MaxRewriteShown
+	}
+	if shown > limit {
+		return nil
+	}
+	return changes
+}
+
+// nonBlank is how many of l hold more than whitespace.
+func nonBlank(l []string) int {
+	n := 0
+	for _, line := range l {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
 // lines is l as a change's side: empty, never nil, so it reads [] and not
 // null.
 func lines(l []string) []string {

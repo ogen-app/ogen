@@ -43,3 +43,26 @@ func TestLines_TooLong(t *testing.T) {
 		t.Fatalf("Lines = %d changes", len(got))
 	}
 }
+
+func TestTargeted(t *testing.T) {
+	post := "Hook\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nCTA"
+	tests := []struct {
+		name          string
+		before, after string
+		want          int
+	}{
+		{"same", post, post, 0},
+		{"one line of many", post, strings.Replace(post, "Two.", "Second.", 1), 1},
+		{"a short post rewritten", "Old claim.", "New claim.", 1},
+		{"most lines rewritten", post, "Hook\n\n1.\n\n2.\n\n3.\n\n4.\n\nCTA", 0},
+		{"too many lines added", "a", "a\n" + strings.Repeat("new\n", MaxShown+1), 0},
+		{"a few lines added", "a\nb\nc", "a\nb\nc\nd\ne", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Targeted(tt.before, tt.after); len(got) != tt.want {
+				t.Fatalf("Targeted = %#v, want %d changes", got, tt.want)
+			}
+		})
+	}
+}
