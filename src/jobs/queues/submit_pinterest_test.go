@@ -12,6 +12,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/jobs/queues"
 )
 
@@ -41,8 +42,8 @@ func (r *fakeBoardRepo) SetDefault(context.Context, string, string) (bool, error
 	return false, nil
 }
 func (r *fakeBoardRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
-func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
-	return fn(ctx)
+func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context, repository.SocialAccountBoardRepository) error) error {
+	return fn(ctx, r)
 }
 
 // pinterestSubmit runs one pin through the submit worker and returns what was
@@ -183,7 +184,7 @@ func TestSubmitPinterestLooksUpABoardMissingFromTheStoredList(t *testing.T) {
 		ID: "pin-new", PlatformID: pinterestSqid, PlatformPostType: "image-post", Title: "T", Content: "c",
 		Status: models.PostStatusScheduled, ScheduledAt: &now,
 		Platform:        &models.Platform{ID: pinterestSqid, Name: "Pinterest", TextConstraints: models.TextConstraints{MaxTitleChars: 100}},
-		PlatformOptions: models.PlatformOptions{Pinterest: &models.PinterestOptions{BoardID: "b-new"}},
+		PlatformOptions: &models.PlatformOptions{Pinterest: &models.PinterestOptions{BoardID: "b-new"}},
 	}
 	postRepo.put(post)
 	if err := (&queues.SubmitPostProcessor{Deps: deps}).Process(t.Context(), queues.SubmitPostTask{PostID: post.ID}); err != nil {
@@ -231,11 +232,14 @@ func (f *failingGetActive) GetActive(context.Context, string, string) (*models.S
 	return nil, errors.New("db down")
 }
 
-func TestSubmitPinterestTrustsTheBoardBeforeTheListIsLoaded(t *testing.T) {
-	sent, _ := pinterestSubmit(t, models.SocialAccount{ID: "pin-acc"}, nil, func(p *models.Post) {
+// With nothing stored, the board is checked on Zernio: a Pinterest account
+// listing no boards at all holds the pin instead of publishing to a deleted
+// board.
+func TestSubmitPinterestHoldsAPinWhenPinterestListsNoBoards(t *testing.T) {
+	sent, got := pinterestSubmit(t, models.SocialAccount{ID: "pin-acc"}, nil, func(p *models.Post) {
 		p.PlatformOptions = &models.PlatformOptions{Pinterest: &models.PinterestOptions{BoardID: "b7"}}
 	})
-	if got := sent.Platforms[0].PlatformSpecificData.BoardID; got != "b7" {
-		t.Errorf("board: %q", got)
+	if len(sent.Platforms) != 0 || !strings.HasPrefix(got.FailureReason, "board_missing:") {
+		t.Errorf("sent %+v, reason %q", sent.Platforms, got.FailureReason)
 	}
 }
