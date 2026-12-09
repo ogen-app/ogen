@@ -236,7 +236,7 @@ func (st *requestState) result() *PostAssistantResponse {
 		if len(e.Problems) > 0 {
 			r.Explanation = "Updated the post, but it still needs a hand: " + strings.Join(e.Problems, "; ") + "."
 		}
-		r.Lines = textdiff.Lines(st.original, st.content)
+		r.Lines = textdiff.Targeted(st.original, st.content)
 	}
 	if n := len(st.noteResults); n > 0 {
 		for _, note := range st.noteResults {

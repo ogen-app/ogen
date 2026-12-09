@@ -261,6 +261,18 @@ func TestResult_EditLines(t *testing.T) {
 	}
 }
 
+// A rewrite of most of the post reads in the editor, so it says no lines.
+func TestResult_RewriteNoLines(t *testing.T) {
+	st := &requestState{
+		editResult: &editResult{Content: "Hook, sharper.\n\nOne claim.\n\nAnother claim.\n\nCTA, kinder."},
+		content:    "Hook, sharper.\n\nOne claim.\n\nAnother claim.\n\nCTA, kinder.",
+		original:   "Hook\n\nFirst claim.\n\nSecond claim.\n\nCTA",
+	}
+	if r := st.result(); r.Lines != nil {
+		t.Fatalf("lines = %+v", r.Lines)
+	}
+}
+
 // toolOutput is the JSON of the last result of tool the model was given.
 func toolOutput(t *testing.T, m *fakemodel.Model, tool string) string {
 	t.Helper()
