@@ -64,18 +64,24 @@ func (r *postVersionRepository) CreateNext(ctx context.Context, version *models.
 			Scan(ctx, &locked); err != nil {
 			return err
 		}
-		var latest int
-		if err := tx.NewSelect().
-			Model((*models.PostVersion)(nil)).
-			ColumnExpr("COALESCE(MAX(pv.version_number), 0)").
-			Where("pv.post_id = ?", version.PostID).
-			Scan(ctx, &latest); err != nil {
-			return err
-		}
-		version.VersionNumber = latest + 1
-		_, err := tx.NewInsert().Model(version).Exec(ctx)
-		return err
+		return insertNextVersion(ctx, tx, version)
 	})
+}
+
+// insertNextVersion inserts version with the next free version_number for its
+// post. The caller holds the post's row lock in tx, so the number can't race.
+func insertNextVersion(ctx context.Context, tx bun.Tx, version *models.PostVersion) error {
+	var latest int
+	if err := tx.NewSelect().
+		Model((*models.PostVersion)(nil)).
+		ColumnExpr("COALESCE(MAX(pv.version_number), 0)").
+		Where("pv.post_id = ?", version.PostID).
+		Scan(ctx, &latest); err != nil {
+		return err
+	}
+	version.VersionNumber = latest + 1
+	_, err := tx.NewInsert().Model(version).Exec(ctx)
+	return err
 }
 
 func (r *postVersionRepository) ListByPostID(ctx context.Context, postID string) ([]models.PostVersion, error) {
