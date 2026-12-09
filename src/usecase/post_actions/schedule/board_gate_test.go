@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 )
 
@@ -28,8 +29,8 @@ func (r *fakeBoardRepo) SetDefault(context.Context, string, string) (bool, error
 	return false, nil
 }
 func (r *fakeBoardRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
-func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
-	return fn(ctx)
+func (r *fakeBoardRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context, repository.SocialAccountBoardRepository) error) error {
+	return fn(ctx, r)
 }
 
 func TestCheckBoard(t *testing.T) {
