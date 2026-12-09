@@ -12,6 +12,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
+	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
 type fakeClient struct {
@@ -99,8 +100,8 @@ func (r *fakeRepo) SetDefault(_ context.Context, accountID, boardID string) (boo
 
 func (r *fakeRepo) TouchUsed(context.Context, string, string, time.Time) error { return nil }
 
-func (r *fakeRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context) error) error {
-	return fn(ctx)
+func (r *fakeRepo) WithAccountLock(ctx context.Context, _ string, fn func(context.Context, repository.SocialAccountBoardRepository) error) error {
+	return fn(ctx, r)
 }
 
 var (
@@ -222,6 +223,16 @@ func TestResolveBoardRefreshesBeforeCallingABoardGone(t *testing.T) {
 	}
 	if got, err := s.ResolveBoard(t.Context(), "acc", ""); err != nil || got.BoardID != "b1" {
 		t.Errorf("default: %+v %v", got, err)
+	}
+
+	// Every board deleted on Pinterest: the fresh, empty list is believed,
+	// also on the next resolve, when nothing is stored any more.
+	c.boards = nil
+	if _, err := s.ResolveBoard(t.Context(), "acc", "b7"); !errors.Is(err, ErrBoardNotFound) {
+		t.Errorf("all boards gone: %v", err)
+	}
+	if _, err := s.ResolveBoard(t.Context(), "acc", "b7"); !errors.Is(err, ErrBoardNotFound) {
+		t.Errorf("all boards gone, list empty: %v", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -105,11 +106,11 @@ func (s *Service) SetDefault(ctx context.Context, account *models.SocialAccount,
 	if err != nil {
 		return nil, err
 	}
-	err = s.boards.WithAccountLock(ctx, account.ID, func(ctx context.Context) error {
+	err = s.boards.WithAccountLock(ctx, account.ID, func(ctx context.Context, locked repository.SocialAccountBoardRepository) error {
 		if err := s.client.SetDefaultPinterestBoard(ctx, account.ID, zernio.PinterestBoard{ID: board.BoardID, Name: board.Name}); err != nil {
 			return mapErr(err)
 		}
-		_, err := s.boards.SetDefault(ctx, account.ID, board.BoardID)
+		_, err := locked.SetDefault(ctx, account.ID, board.BoardID)
 		return err
 	})
 	if err != nil {
@@ -190,6 +191,12 @@ func Resolve(ctx context.Context, boards repository.SocialAccountBoardRepository
 	if err != nil {
 		return nil, err
 	}
+	return pick(stored, accountID, named, false)
+}
+
+// pick finds the board in stored. listed says stored is Zernio's current
+// list, so a named board missing from it is gone even when the list is empty.
+func pick(stored []models.SocialAccountBoard, accountID, named string, listed bool) (*models.SocialAccountBoard, error) {
 	for _, b := range stored {
 		if named == "" && b.IsDefault || named != "" && b.BoardID == named {
 			return &b, nil
@@ -198,25 +205,35 @@ func Resolve(ctx context.Context, boards repository.SocialAccountBoardRepository
 	switch {
 	case named == "":
 		return nil, ErrNoBoard
-	case len(stored) == 0:
+	case len(stored) == 0 && !listed:
 		return &models.SocialAccountBoard{SocialAccountID: accountID, BoardID: named}, nil
 	default:
 		return nil, ErrBoardNotFound
 	}
 }
 
-// ResolveBoard is Resolve with a refresh before a named board is called gone:
-// the stored list may be partial or old, so a board missing from it is looked
-// up on Zernio once.
+// ResolveBoard is Resolve with Zernio's word on a named board Ogen doesn't
+// have stored: the stored list may be partial, old or empty, so the board is
+// looked up once, and a fresh list without it means it is gone.
 func (s *Service) ResolveBoard(ctx context.Context, accountID, named string) (*models.SocialAccountBoard, error) {
-	board, err := Resolve(ctx, s.boards, accountID, named)
-	if !errors.Is(err, ErrBoardNotFound) || s.client == nil {
+	stored, err := s.boards.List(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	board, err := pick(stored, accountID, named, false)
+	// Only a named board that isn't in the stored list (or an empty one) is
+	// worth asking Zernio about; without a client the stored list decides.
+	if named == "" || s.client == nil || slices.ContainsFunc(stored, func(b models.SocialAccountBoard) bool { return b.BoardID == named }) {
 		return board, err
 	}
 	if err := s.Refresh(ctx, accountID); err != nil {
 		return nil, err
 	}
-	return Resolve(ctx, s.boards, accountID, named)
+	stored, err = s.boards.List(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return pick(stored, accountID, named, true)
 }
 
 func fromZernio(accountID string, b zernio.PinterestBoard) models.SocialAccountBoard {

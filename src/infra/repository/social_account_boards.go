@@ -31,8 +31,9 @@ type SocialAccountBoardRepository interface {
 
 	// WithAccountLock runs fn while holding a lock on the account's boards,
 	// across server instances, so changes made on Zernio and here keep one
-	// order.
-	WithAccountLock(ctx context.Context, accountID string, fn func(context.Context) error) error
+	// order. fn gets a repository on the lock's own transaction: writes
+	// through it need no second connection while the lock is held.
+	WithAccountLock(ctx context.Context, accountID string, fn func(context.Context, SocialAccountBoardRepository) error) error
 
 	// SetDefault makes boardID the account's only default board. Returns
 	// false when the board isn't stored.
@@ -43,7 +44,7 @@ type SocialAccountBoardRepository interface {
 }
 
 type socialAccountBoardRepository struct {
-	db *bun.DB
+	db bun.IDB
 }
 
 func NewSocialAccountBoardRepository(db *bun.DB) SocialAccountBoardRepository {
@@ -125,12 +126,12 @@ func (r *socialAccountBoardRepository) Upsert(ctx context.Context, b models.Soci
 	return upsertBoards(ctx, r.db, []models.SocialAccountBoard{b})
 }
 
-func (r *socialAccountBoardRepository) WithAccountLock(ctx context.Context, accountID string, fn func(context.Context) error) error {
+func (r *socialAccountBoardRepository) WithAccountLock(ctx context.Context, accountID string, fn func(context.Context, SocialAccountBoardRepository) error) error {
 	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "social_account_boards:"+accountID); err != nil {
 			return err
 		}
-		return fn(ctx)
+		return fn(ctx, &socialAccountBoardRepository{db: tx})
 	})
 }
 

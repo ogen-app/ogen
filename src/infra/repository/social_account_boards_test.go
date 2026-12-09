@@ -80,10 +80,28 @@ func TestSocialAccountBoards(t *testing.T) {
 		t.Fatalf("unlisted board looks fresh: %v", b.RefreshedAt)
 	}
 
-	// The account lock runs its function and keeps its error.
-	ran := false
-	if err := repo.WithAccountLock(ctx, "acc", func(context.Context) error { ran = true; return nil }); err != nil || !ran {
-		t.Fatalf("WithAccountLock = %v, ran %v", err, ran)
+	// The account lock writes through its own transaction, and a failure in
+	// the function rolls the write back.
+	if err := repo.WithAccountLock(ctx, "acc", func(ctx context.Context, locked repository.SocialAccountBoardRepository) error {
+		_, err := locked.SetDefault(ctx, "acc", "b2")
+		return err
+	}); err != nil {
+		t.Fatalf("WithAccountLock: %v", err)
+	}
+	if b, _ := repo.Get(ctx, "acc", "b2"); !b.IsDefault {
+		t.Fatal("default set under the lock didn't stick")
+	}
+	boom := errors.New("zernio refused")
+	if err := repo.WithAccountLock(ctx, "acc", func(ctx context.Context, locked repository.SocialAccountBoardRepository) error {
+		if _, err := locked.SetDefault(ctx, "acc", "b3"); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("WithAccountLock error = %v", err)
+	}
+	if b, _ := repo.Get(ctx, "acc", "b2"); !b.IsDefault {
+		t.Fatal("a failed locked change wasn't rolled back")
 	}
 
 	// Another tenant sees nothing.
