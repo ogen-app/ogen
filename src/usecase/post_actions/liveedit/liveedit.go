@@ -42,14 +42,14 @@ type Zernio interface {
 	UnpublishPost(ctx context.Context, postID, platform, accountID string) error
 }
 
-// Posts writes the changed columns of a post still live under the same Zernio
-// post; repository.LivePostRepository satisfies it.
+// Posts runs a change of a live post under its row lock;
+// repository.LivePostRepository satisfies it.
 type Posts interface {
-	UpdateLive(ctx context.Context, post *models.Post, heldID string, columns ...string) (bool, error)
+	LockLive(ctx context.Context, postID, heldID string, fn func(ctx context.Context, current *models.Post, save func(columns ...string) error) error) (bool, error)
 }
 
-// ErrMovedOn: the post changed while the network was being updated (deleted,
-// or deleted from the chat by another request), so Ogen didn't save over it.
+// ErrMovedOn: the post stopped being live before the change could start
+// (deleted, or deleted from the chat by another request).
 var ErrMovedOn = errors.New("post_changed")
 
 // Versions saves post versions; repository.PostVersionRepository satisfies it.
@@ -94,7 +94,9 @@ func check(post *models.Post) (*models.Platform, error) {
 }
 
 // Edit replaces the live post's text with content (the editor's Markdown)
-// and keeps it as the post's text. Media can't change on Telegram.
+// and keeps it as the post's text. Media can't change on Telegram. The
+// Telegram edit and the save run under the post's lock, so two edits of one
+// post land in the same order on Telegram and in Ogen.
 func (s *Service) Edit(ctx context.Context, post *models.Post, content string) error {
 	p, err := check(post)
 	if err != nil {
@@ -103,38 +105,49 @@ func (s *Service) Edit(ctx context.Context, post *models.Post, content string) e
 	if strings.TrimSpace(content) == "" {
 		return ErrEmpty
 	}
-	if content == post.Content {
-		return ErrUnchanged
-	}
 	if limit := p.TextConstraints.ContentLimitFor(post.PlatformPostType); limit > 0 {
 		if n := platforms.TelegramVisibleLen(content); n > limit {
 			return &TooLongError{Limit: limit, Length: n}
 		}
 	}
-	if err := s.version(ctx, post, post.Content, NoteBeforeLiveEdit); err != nil {
-		return err
-	}
-	err = s.Zernio.EditPost(ctx, post.PublisherPostID, p.ZernioID, accountOf(post, p.ZernioID), platforms.TelegramHTML(content))
-	if errors.Is(err, zernio.ErrNotModified) {
-		return ErrUnchanged
-	}
+	var before string
+	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, save func(...string) error) error {
+		// Compared with the text as stored now, not as the caller loaded it:
+		// another edit may have landed meanwhile.
+		if content == cur.Content {
+			return ErrUnchanged
+		}
+		before = cur.Content
+		err := s.Zernio.EditPost(ctx, cur.PublisherPostID, p.ZernioID, accountOf(cur, p.ZernioID), platforms.TelegramHTML(content))
+		if errors.Is(err, zernio.ErrNotModified) {
+			return ErrUnchanged
+		}
+		if err != nil {
+			return err
+		}
+		cur.Content = content
+		cur.UpdatedAt = s.now()
+		return save("content", "updated_at")
+	})
 	if err != nil {
 		return err
+	}
+	if !live {
+		return ErrMovedOn
 	}
 	post.Content = content
 	post.UpdatedAt = s.now()
-	ok, err := s.Posts.UpdateLive(ctx, post, post.PublisherPostID, "content", "updated_at")
-	if err != nil {
+	// Versions are saved once the lock is released: saving one takes the
+	// same post row lock.
+	if err := s.version(ctx, post, before, NoteBeforeLiveEdit); err != nil {
 		return err
-	}
-	if !ok {
-		return ErrMovedOn
 	}
 	return s.version(ctx, post, content, NoteLiveEdited)
 }
 
 // Unpublish deletes the live post from its chat. The post stays published in
-// Ogen, marked with when it was deleted.
+// Ogen, marked with when it was deleted. It runs under the post's lock, so it
+// can't interleave with an edit of the same post.
 func (s *Service) Unpublish(ctx context.Context, post *models.Post) error {
 	p, err := check(post)
 	if err != nil {
@@ -144,18 +157,22 @@ func (s *Service) Unpublish(ctx context.Context, post *models.Post) error {
 	if platforms.TelegramUnpublishUntil(post.PublishedAt, now) == nil {
 		return ErrWindowPassed
 	}
-	if err := s.Zernio.UnpublishPost(ctx, post.PublisherPostID, p.ZernioID, accountOf(post, p.ZernioID)); err != nil {
-		return err
-	}
-	post.UnpublishedAt = &now
-	post.UpdatedAt = now
-	ok, err := s.Posts.UpdateLive(ctx, post, post.PublisherPostID, "unpublished_at", "updated_at")
+	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, save func(...string) error) error {
+		if err := s.Zernio.UnpublishPost(ctx, cur.PublisherPostID, p.ZernioID, accountOf(cur, p.ZernioID)); err != nil {
+			return err
+		}
+		cur.UnpublishedAt = &now
+		cur.UpdatedAt = now
+		return save("unpublished_at", "updated_at")
+	})
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return ErrMovedOn
+	if !live {
+		return ErrAlreadyUnpublished
 	}
+	post.UnpublishedAt = &now
+	post.UpdatedAt = now
 	return nil
 }
 
