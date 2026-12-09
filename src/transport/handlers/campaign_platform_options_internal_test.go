@@ -14,8 +14,10 @@ func TestValidateCampaignPlatformOptions(t *testing.T) {
 	if err := validateCampaignPlatformOptions(ok); err != nil {
 		t.Errorf("valid options: %v", err)
 	}
-	bad := models.CampaignPlatforms{{ID: "pin", Options: &models.CampaignPlatformOptions{DefaultLink: "ogen spring"}}}
-	if err := validateCampaignPlatformOptions(bad); err == nil {
-		t.Error("an invalid default link passed")
+	for _, link := range []string{"ogen spring", "http://ogen.app/spring", "https://bit.ly/spring"} {
+		bad := models.CampaignPlatforms{{ID: "pin", Options: &models.CampaignPlatformOptions{DefaultLink: link}}}
+		if err := validateCampaignPlatformOptions(bad); err == nil {
+			t.Errorf("default link %q passed, but a pin couldn't publish it", link)
+		}
 	}
 }

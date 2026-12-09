@@ -254,15 +254,17 @@ type campaignSchedule struct {
 	goalCadence    string
 }
 
-// validateCampaignPlatformOptions checks the campaign's per-platform defaults:
-// a default link must be a valid web address.
+// validateCampaignPlatformOptions checks the campaign's per-platform defaults.
+// A default link only goes to networks that take a destination link, so it
+// passes their publish check: https, and not a URL shortener. Refusing it here
+// spares fixing every copy that inherited it.
 func validateCampaignPlatformOptions(targets models.CampaignPlatforms) error {
 	for _, tp := range targets {
 		if tp.Options == nil || tp.Options.DefaultLink == "" {
 			continue
 		}
-		if err := platforms.ValidateLink(tp.Options.DefaultLink); err != nil {
-			return fmt.Errorf("target_platforms options default_link: %w", err)
+		if e := platforms.DestinationLinkError(tp.Options.DefaultLink); e != nil {
+			return fmt.Errorf("target_platforms options default_link (%s): %s", e.Rule, e.Message)
 		}
 	}
 	return nil

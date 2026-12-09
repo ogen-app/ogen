@@ -151,8 +151,10 @@ type Service struct {
 	accounts  repository.SocialAccountRepository
 	profileID func(ctx context.Context) (string, error)
 	// boards backs the Pinterest board check of the same gate; nil leaves it
-	// to the submit worker. Wired via SetBoardGate.
-	boards *pinterestboards.Service
+	// to the submit worker. campaigns loads the post's campaign when the one
+	// it carries isn't the one it now belongs to. Wired via SetBoardGate.
+	boards    *pinterestboards.Service
+	campaigns CampaignGetter
 
 	// versions snapshots the content Ogen submits to Zernio at schedule time,
 	// so a published post keeps a durable record of "what actually went out"
@@ -207,8 +209,13 @@ func (s *Service) SetAccountGate(accounts repository.SocialAccountRepository, pr
 
 // SetBoardGate makes the account gate also refuse an auto-publish pin with no
 // board to go to (board_required) or whose board is gone (board_missing).
-func (s *Service) SetBoardGate(boards *pinterestboards.Service) {
-	s.boards = boards
+func (s *Service) SetBoardGate(boards *pinterestboards.Service, campaigns CampaignGetter) {
+	s.boards, s.campaigns = boards, campaigns
+}
+
+// CampaignGetter loads a campaign by id.
+type CampaignGetter interface {
+	GetByID(ctx context.Context, id string) (*models.Campaign, error)
 }
 
 // SetVersionSnapshot wires the CON-251 "what went out" recorder: when a post
@@ -492,6 +499,17 @@ const ReasonTelegramChatUnreachable = "telegram_chat_unreachable"
 func (s *Service) checkBoard(ctx context.Context, post *models.Post, zernioPlatform, accountID string) error {
 	if s.boards == nil || zernioPlatform != pinterestboards.Platform {
 		return nil
+	}
+	// The campaign default is the post's current campaign's, also when the
+	// same save moved it to another campaign.
+	if s.campaigns != nil && post.CampaignID != "" && (post.Campaign == nil || post.Campaign.ID != post.CampaignID) {
+		campaign, err := s.campaigns.GetByID(ctx, post.CampaignID)
+		if err != nil {
+			return err
+		}
+		moved := *post
+		moved.Campaign = campaign
+		post = &moved
 	}
 	_, err := s.boards.ResolveBoard(ctx, accountID, pinterestboards.NamedBoard(post, accountID))
 	switch {
