@@ -26,14 +26,24 @@ func (f *fakeZernio) UnpublishPost(_ context.Context, postID, platform, accountI
 	return nil
 }
 
+// fakePosts runs LockLive against stored, the post as the database holds it.
 type fakePosts struct {
+	stored  *models.Post
 	columns [][]string
 	movedOn bool
 }
 
-func (f *fakePosts) UpdateLive(_ context.Context, _ *models.Post, _ string, columns ...string) (bool, error) {
-	f.columns = append(f.columns, columns)
-	return !f.movedOn, nil
+func (f *fakePosts) LockLive(ctx context.Context, _, _ string, fn func(context.Context, *models.Post, func(...string) error) error) (bool, error) {
+	if f.movedOn {
+		return false, nil
+	}
+	cur := *f.stored
+	err := fn(ctx, &cur, func(columns ...string) error {
+		f.columns = append(f.columns, columns)
+		*f.stored = cur
+		return nil
+	})
+	return true, err
 }
 
 type fakeVersions struct{ saved []models.PostVersion }
@@ -59,7 +69,7 @@ func livePost() *models.Post {
 }
 
 func newService() (*Service, *fakeZernio, *fakePosts, *fakeVersions) {
-	z, p, v := &fakeZernio{}, &fakePosts{}, &fakeVersions{}
+	z, p, v := &fakeZernio{}, &fakePosts{stored: livePost()}, &fakeVersions{}
 	return &Service{Zernio: z, Posts: p, Versions: v, Now: func() time.Time { return now }}, z, p, v
 }
 
@@ -156,12 +166,26 @@ func TestUnpublishAfterWindow(t *testing.T) {
 }
 
 func TestEditMovedOn(t *testing.T) {
-	svc, _, posts, versions := newService()
+	svc, z, posts, versions := newService()
 	posts.movedOn = true
 	if err := svc.Edit(t.Context(), livePost(), "new text"); !errors.Is(err, ErrMovedOn) {
 		t.Fatalf("err = %v, want ErrMovedOn", err)
 	}
-	if len(versions.saved) != 1 {
-		t.Fatalf("versions = %d, want only the before version", len(versions.saved))
+	if len(z.edited) != 0 || len(versions.saved) != 0 {
+		t.Fatalf("edited = %v, versions = %d; a post no longer live must not be touched", z.edited, len(versions.saved))
+	}
+}
+
+// An edit compares with the text stored now, not the copy the caller loaded:
+// a second edit to the same new text, made after the first saved, is a no-op.
+func TestEditComparesWithStoredText(t *testing.T) {
+	svc, z, posts, _ := newService()
+	stale := livePost()
+	posts.stored.Content = "already the new text"
+	if err := svc.Edit(t.Context(), stale, "already the new text"); !errors.Is(err, ErrUnchanged) {
+		t.Fatalf("err = %v, want ErrUnchanged", err)
+	}
+	if len(z.edited) != 0 {
+		t.Fatal("an unchanged edit must not reach Zernio")
 	}
 }
