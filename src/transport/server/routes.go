@@ -386,5 +386,5 @@ func (d *deps) liveEditService() *liveedit.Service {
 	if d.zernio.Integration == nil || d.zernio.Integration.Client == nil {
 		return nil
 	}
-	return &liveedit.Service{Zernio: d.zernio.Integration.Client, Posts: repository.NewLivePostRepository(d.db), Versions: d.r.postVersionRepo}
+	return &liveedit.Service{Zernio: d.zernio.Integration.Client, Posts: repository.NewLivePostRepository(d.db)}
 }

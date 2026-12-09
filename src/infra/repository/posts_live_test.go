@@ -2,6 +2,7 @@ package repository_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -16,10 +17,21 @@ func TestPostLockLive(t *testing.T) {
 	posts := repository.NewPostRepository(db)
 	live := repository.NewLivePostRepository(db)
 
+	versions := repository.NewPostVersionRepository(db)
 	published := seedSubmissionPost(t, posts, "camp-1", models.PostStatusPublished, "z-live")
-	ok, err := live.LockLive(ctx, published.ID, "z-live", func(_ context.Context, cur *models.Post, save func(...string) error) error {
+	version := func(content, note string) *models.PostVersion {
+		id, _ := models.NewID()
+		return &models.PostVersion{ID: id, PostID: published.ID, Content: content, Note: note, Creator: models.PostVersionCreatorUser}
+	}
+	ok, err := live.LockLive(ctx, published.ID, "z-live", func(_ context.Context, cur *models.Post, tx repository.LiveTx) error {
+		if err := tx.AddVersion(version(cur.Content, "before")); err != nil {
+			return err
+		}
 		cur.Content = "edited on Telegram"
-		return save("content")
+		if err := tx.Save("content"); err != nil {
+			return err
+		}
+		return tx.AddVersion(version(cur.Content, "after"))
 	})
 	if err != nil || !ok {
 		t.Fatalf("edit: ok=%v err=%v", ok, err)
@@ -27,11 +39,29 @@ func TestPostLockLive(t *testing.T) {
 	if got, _ := posts.GetByID(ctx, published.ID); got.Content != "edited on Telegram" {
 		t.Fatalf("content = %q, want the live edit saved", got.Content)
 	}
+	saved, err := versions.ListByPostID(ctx, published.ID)
+	if err != nil || len(saved) != 2 || saved[0].Content != "body" || saved[1].VersionNumber != saved[0].VersionNumber+1 {
+		t.Fatalf("versions = %+v, %v; want before and after, numbered in order", saved, err)
+	}
+
+	// A failed change keeps neither the text nor its versions.
+	_, err = live.LockLive(ctx, published.ID, "z-live", func(_ context.Context, cur *models.Post, tx repository.LiveTx) error {
+		if err := tx.AddVersion(version(cur.Content, "before")); err != nil {
+			return err
+		}
+		return errors.New("telegram down")
+	})
+	if err == nil {
+		t.Fatal("want the change's error")
+	}
+	if n, _ := versions.CountByPostID(ctx, published.ID); n != 2 {
+		t.Fatalf("versions = %d after a failed change, want 2", n)
+	}
 
 	notLive := func(postID, held string) {
 		t.Helper()
 		ran := false
-		ok, err := live.LockLive(ctx, postID, held, func(context.Context, *models.Post, func(...string) error) error {
+		ok, err := live.LockLive(ctx, postID, held, func(context.Context, *models.Post, repository.LiveTx) error {
 			ran = true
 			return nil
 		})
@@ -44,9 +74,9 @@ func TestPostLockLive(t *testing.T) {
 	notLive(published.ID, "z-other")
 
 	now := time.Now().UTC()
-	if _, err := live.LockLive(ctx, published.ID, "z-live", func(_ context.Context, cur *models.Post, save func(...string) error) error {
+	if _, err := live.LockLive(ctx, published.ID, "z-live", func(_ context.Context, cur *models.Post, tx repository.LiveTx) error {
 		cur.UnpublishedAt = &now
-		return save("unpublished_at")
+		return tx.Save("unpublished_at")
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +99,7 @@ func TestPostLockLiveSerializes(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	edit := func(text string, hold bool) {
-		_, err := live.LockLive(ctx, post.ID, "z-order", func(_ context.Context, cur *models.Post, save func(...string) error) error {
+		_, err := live.LockLive(ctx, post.ID, "z-order", func(_ context.Context, cur *models.Post, tx repository.LiveTx) error {
 			mu.Lock()
 			order = append(order, text) // the "Telegram" call
 			mu.Unlock()
@@ -78,7 +108,7 @@ func TestPostLockLiveSerializes(t *testing.T) {
 				<-release
 			}
 			cur.Content = text
-			return save("content")
+			return tx.Save("content")
 		})
 		if err != nil {
 			t.Errorf("%s: %v", text, err)

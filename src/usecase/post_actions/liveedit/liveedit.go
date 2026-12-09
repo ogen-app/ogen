@@ -14,6 +14,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
+	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
 var (
@@ -45,17 +46,12 @@ type Zernio interface {
 // Posts runs a change of a live post under its row lock;
 // repository.LivePostRepository satisfies it.
 type Posts interface {
-	LockLive(ctx context.Context, postID, heldID string, fn func(ctx context.Context, current *models.Post, save func(columns ...string) error) error) (bool, error)
+	LockLive(ctx context.Context, postID, heldID string, fn func(ctx context.Context, current *models.Post, tx repository.LiveTx) error) (bool, error)
 }
 
 // ErrMovedOn: the post stopped being live before the change could start
 // (deleted, or deleted from the chat by another request).
 var ErrMovedOn = errors.New("post_changed")
-
-// Versions saves post versions; repository.PostVersionRepository satisfies it.
-type Versions interface {
-	CreateNext(ctx context.Context, version *models.PostVersion) error
-}
 
 // Version notes of the live changes.
 const (
@@ -65,9 +61,8 @@ const (
 
 // Service edits and deletes live posts.
 type Service struct {
-	Zernio   Zernio
-	Posts    Posts
-	Versions Versions
+	Zernio Zernio
+	Posts  Posts
 	// Now is the clock; nil means time.Now.
 	Now func() time.Time
 }
@@ -110,14 +105,18 @@ func (s *Service) Edit(ctx context.Context, post *models.Post, content string) e
 			return &TooLongError{Limit: limit, Length: n}
 		}
 	}
-	var before string
-	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, save func(...string) error) error {
+	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, tx repository.LiveTx) error {
 		// Compared with the text as stored now, not as the caller loaded it:
 		// another edit may have landed meanwhile.
 		if content == cur.Content {
 			return ErrUnchanged
 		}
-		before = cur.Content
+		// The old text is kept before Telegram changes, in the same
+		// transaction as the new text, so a failure anywhere leaves both or
+		// neither.
+		if err := addVersion(tx, cur.ID, cur.Content, NoteBeforeLiveEdit); err != nil {
+			return err
+		}
 		err := s.Zernio.EditPost(ctx, cur.PublisherPostID, p.ZernioID, accountOf(cur, p.ZernioID), platforms.TelegramHTML(content))
 		if errors.Is(err, zernio.ErrNotModified) {
 			return ErrUnchanged
@@ -127,7 +126,10 @@ func (s *Service) Edit(ctx context.Context, post *models.Post, content string) e
 		}
 		cur.Content = content
 		cur.UpdatedAt = s.now()
-		return save("content", "updated_at")
+		if err := tx.Save("content", "updated_at"); err != nil {
+			return err
+		}
+		return addVersion(tx, cur.ID, content, NoteLiveEdited)
 	})
 	if err != nil {
 		return err
@@ -137,12 +139,7 @@ func (s *Service) Edit(ctx context.Context, post *models.Post, content string) e
 	}
 	post.Content = content
 	post.UpdatedAt = s.now()
-	// Versions are saved once the lock is released: saving one takes the
-	// same post row lock.
-	if err := s.version(ctx, post, before, NoteBeforeLiveEdit); err != nil {
-		return err
-	}
-	return s.version(ctx, post, content, NoteLiveEdited)
+	return nil
 }
 
 // Unpublish deletes the live post from its chat. The post stays published in
@@ -157,13 +154,13 @@ func (s *Service) Unpublish(ctx context.Context, post *models.Post) error {
 	if platforms.TelegramUnpublishUntil(post.PublishedAt, now) == nil {
 		return ErrWindowPassed
 	}
-	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, save func(...string) error) error {
+	live, err := s.Posts.LockLive(ctx, post.ID, post.PublisherPostID, func(ctx context.Context, cur *models.Post, tx repository.LiveTx) error {
 		if err := s.Zernio.UnpublishPost(ctx, cur.PublisherPostID, p.ZernioID, accountOf(cur, p.ZernioID)); err != nil {
 			return err
 		}
 		cur.UnpublishedAt = &now
 		cur.UpdatedAt = now
-		return save("unpublished_at", "updated_at")
+		return tx.Save("unpublished_at", "updated_at")
 	})
 	if err != nil {
 		return err
@@ -176,14 +173,16 @@ func (s *Service) Unpublish(ctx context.Context, post *models.Post) error {
 	return nil
 }
 
-func (s *Service) version(ctx context.Context, post *models.Post, content, note string) error {
+// addVersion saves a version of the live post's text, by the person editing
+// it, in the change's transaction.
+func addVersion(tx repository.LiveTx, postID, content, note string) error {
 	id, err := models.NewID()
 	if err != nil {
 		return err
 	}
-	return s.Versions.CreateNext(ctx, &models.PostVersion{
+	return tx.AddVersion(&models.PostVersion{
 		ID:      id,
-		PostID:  post.ID,
+		PostID:  postID,
 		Content: content,
 		Note:    note,
 		Creator: models.PostVersionCreatorUser,
