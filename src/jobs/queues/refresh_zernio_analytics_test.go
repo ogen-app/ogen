@@ -29,6 +29,8 @@ type fakeAnalyticsRepo struct {
 	mu        sync.Mutex
 	upserted  map[string]*models.PostAnalytics
 	snapshots int // total history points appended across all ticks
+	// lastSnapshot is the newest history point appended.
+	lastSnapshot *models.PostAnalyticsSnapshot
 }
 
 func newFakeAnalyticsRepo() *fakeAnalyticsRepo {
@@ -52,18 +54,20 @@ func (r *fakeAnalyticsRepo) TouchChecked(_ context.Context, postID string, at ti
 	}
 	return nil
 }
-func (r *fakeAnalyticsRepo) AppendSnapshot(context.Context, *models.PostAnalyticsSnapshot) error {
+func (r *fakeAnalyticsRepo) AppendSnapshot(_ context.Context, s *models.PostAnalyticsSnapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.snapshots++
+	r.lastSnapshot = s
 	return nil
 }
-func (r *fakeAnalyticsRepo) UpsertWithSnapshot(_ context.Context, a *models.PostAnalytics, _ *models.PostAnalyticsSnapshot) error {
+func (r *fakeAnalyticsRepo) UpsertWithSnapshot(_ context.Context, a *models.PostAnalytics, s *models.PostAnalyticsSnapshot) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cp := *a
 	r.upserted[a.PostID] = &cp
 	r.snapshots++
+	r.lastSnapshot = s
 	return nil
 }
 func (r *fakeAnalyticsRepo) GetByPostID(_ context.Context, postID string) (*models.PostAnalytics, error) {
@@ -186,10 +190,12 @@ func TestRefreshMatchesAndUpsertsOnlyKnownPosts(t *testing.T) {
 				map[string]any{
 					"postId":     "z-1",
 					"syncStatus": "synced",
-					"analytics":  map[string]any{"impressions": 1234, "likes": 56, "engagementRate": 0.07},
+					// Zernio's engagementRate is a percentage of impressions
+					// (33 / 2685 * 100); the stored rate must be 33 / 1817.
+					"analytics": map[string]any{"impressions": 2685, "reach": 1817, "likes": 30, "comments": 2, "shares": 1, "engagementRate": 1.229},
 					"platformAnalytics": []any{
 						map[string]any{"platform": "linkedin", "status": "published", "syncStatus": "synced",
-							"analytics": map[string]any{"impressions": 1234, "likes": 56}},
+							"analytics": map[string]any{"impressions": 2685, "reach": 1817, "likes": 30, "comments": 2, "shares": 1, "engagementRate": 1.229}},
 					},
 				},
 				// Not owned by Ogen → must be ignored.
@@ -217,14 +223,20 @@ func TestRefreshMatchesAndUpsertsOnlyKnownPosts(t *testing.T) {
 	if got == nil {
 		t.Fatalf("post-1 not upserted")
 	}
-	if got.PublisherPostID != "z-1" || got.Impressions != 1234 || got.Likes != 56 {
+	if got.PublisherPostID != "z-1" || got.Impressions != 2685 || got.Likes != 30 {
 		t.Errorf("snapshot wrong: %+v", got)
 	}
-	if got.EngagementRate != 0.07 {
-		t.Errorf("engagement_rate: got %v", got.EngagementRate)
+	const wantRate = 33.0 / 1817
+	if got.EngagementRate != wantRate {
+		t.Errorf("engagement_rate: got %v want %v (interactions / reach, not Zernio's figure)", got.EngagementRate, wantRate)
 	}
 	if len(got.PlatformAnalytics) != 1 || got.PlatformAnalytics[0].Platform != "linkedin" {
 		t.Errorf("platform breakdown not mapped: %+v", got.PlatformAnalytics)
+	} else if pr := got.PlatformAnalytics[0].Analytics.EngagementRate; pr != wantRate {
+		t.Errorf("platform engagement_rate: got %v want %v", pr, wantRate)
+	}
+	if s := analyticsRepo.lastSnapshot; s == nil || s.EngagementRate != wantRate {
+		t.Errorf("history snapshot engagement_rate: got %+v want %v", s, wantRate)
 	}
 	if got.SyncStatus != "synced" {
 		t.Errorf("sync_status: got %q", got.SyncStatus)

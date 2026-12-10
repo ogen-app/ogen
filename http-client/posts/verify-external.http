@@ -20,6 +20,8 @@
 #   200 { found: true, post: { id, publisher_post_id, sync_status: "synced" },
 #         analytics: { impressions, reach, likes, comments, shares, saves,
 #                      clicks, views, engagement_rate } }
+#                        engagement_rate = (likes + comments + shares) ÷ reach,
+#                        a fraction; 0 while reach is still 0
 #   200 { found: false }                 platform has no such post (upstream 404)
 #   400 url or post_id required          empty body
 #   404 post not found                   unknown Ogen post id

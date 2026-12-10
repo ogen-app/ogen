@@ -39,6 +39,11 @@
 #                  account_username, platform_post_url, sync_status,
 #                  error_message, analytics{...} } ]
 #   }
+# engagement_rate, here and on every analytics read, is interactions
+# (likes + comments + shares) ÷ reach as a fraction (0.031 is 3.1%), 0 when
+# reach is 0. The server computes it from the counts; it is not Zernio's figure.
+#   e.g. analytics: { impressions: 2685, reach: 1817, likes: 30, comments: 2,
+#                     shares: 1, engagement_rate: 0.0182, ... }
 # Per-platform rows that lack analytics scope (Zernio 412 / reauthorizeUrl)
 # carry their own sync_status/error_message without failing the whole response;
 # platforms that do report still return metrics.
@@ -83,7 +88,8 @@ Accept: application/json
 # ── Overview — GET /api/analytics/posts (FR5) ─────────────────────────────────
 ###
 # Restricted to Zernio-published posts that have a snapshot. Returns items +
-# pagination + an overview block of summed totals and average engagement_rate.
+# pagination + an overview block of summed totals and engagement_rate_avg, the
+# mean of the posts' engagement rates (each interactions ÷ reach, a fraction).
 #   sort_by ∈ engagement | impressions | reach | likes | comments | shares |
 #            saves | clicks | views | published_at        (default engagement)
 #   order   ∈ asc | desc                                   (default desc)
@@ -292,7 +298,7 @@ GET {{baseUrl}}/api/analytics/performers?by=reach
 Accept: application/json
 
 ###
-# By engagement rate, longer window, bigger lists.
+# By engagement rate (interactions ÷ reach, a fraction), longer window, bigger lists.
 GET {{baseUrl}}/api/analytics/performers?by=engagement_rate&window=90d&limit=10
 Accept: application/json
 
@@ -348,6 +354,8 @@ Accept: application/json
 # each age-day up to the post's age (last point = cards[].typical; flow metrics
 # anchored at 0, engagement_rate not), and lifespan carries this post's reach
 # half-life so far next to the workspace's half-life and settling time.
+# engagement_rate's value, series and usual range are all interactions ÷ reach
+# as a fraction, e.g. value 0.0182 against typical { p50: 0.021 }.
 #
 # States:
 #   - ready              → data.overview.state = "ready", six cards + series

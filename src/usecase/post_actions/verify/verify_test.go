@@ -94,3 +94,27 @@ func TestBuildCurrentUsesExternalIDAndPlatformName(t *testing.T) {
 		t.Fatalf("built = %+v", got)
 	}
 }
+
+func TestBuildCurrentComputesEngagementRateFromCounts(t *testing.T) {
+	post := &models.Post{ID: "p"}
+	ext := &zernio.ExternalPost{Platform: "linkedin", Analytics: zernio.ExternalPostAnalytics{
+		Impressions: 2685, Reach: 1817, Likes: 30, Comments: 2, Shares: 1, Saves: 4,
+	}}
+	got := buildCurrent(post, ext)
+	const want = 33.0 / 1817
+	if got.EngagementRate != want {
+		t.Fatalf("engagement_rate = %v, want %v", got.EngagementRate, want)
+	}
+	if pr := got.PlatformAnalytics[0].Analytics.EngagementRate; pr != want {
+		t.Fatalf("platform engagement_rate = %v, want %v", pr, want)
+	}
+	if snap := got.NewSnapshot("s", got.LastCheckedAt); snap.EngagementRate != want {
+		t.Fatalf("snapshot engagement_rate = %v, want %v", snap.EngagementRate, want)
+	}
+
+	// No reach yet (a just-synced external post): 0, not a fall back to impressions.
+	ext.Analytics.Reach = 0
+	if got := buildCurrent(post, ext); got.EngagementRate != 0 {
+		t.Fatalf("engagement_rate with no reach = %v, want 0", got.EngagementRate)
+	}
+}

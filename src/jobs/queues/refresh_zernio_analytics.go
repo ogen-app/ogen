@@ -636,7 +636,7 @@ func buildCurrent(post models.Post, publisherPostID, platformName string, item *
 		Saves:              item.Analytics.Saves,
 		Clicks:             item.Analytics.Clicks,
 		Views:              item.Analytics.Views,
-		EngagementRate:     item.Analytics.EngagementRate,
+		EngagementRate:     models.EngagementRate(item.Analytics.Likes, item.Analytics.Comments, item.Analytics.Shares, item.Analytics.Reach),
 		PlatformAnalytics:  mapPlatformAnalytics(item.PlatformAnalytics),
 		SyncStatus:         item.SyncStatus,
 		MetricsLastUpdated: item.Analytics.LastUpdatedTime(),
@@ -665,7 +665,7 @@ func mapPlatformAnalytics(in []zernio.PlatformAnalytics) models.PlatformAnalytic
 				Saves:          pa.Analytics.Saves,
 				Clicks:         pa.Analytics.Clicks,
 				Views:          pa.Analytics.Views,
-				EngagementRate: pa.Analytics.EngagementRate,
+				EngagementRate: models.EngagementRate(pa.Analytics.Likes, pa.Analytics.Comments, pa.Analytics.Shares, pa.Analytics.Reach),
 			},
 		})
 	}

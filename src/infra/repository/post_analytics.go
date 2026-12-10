@@ -45,16 +45,19 @@ type PostAnalyticsListItem struct {
 // PostAnalyticsOverview is the summed/averaged headline block over the
 // full filtered set (not just the current page), per §7.
 type PostAnalyticsOverview struct {
-	PostCount         int     `json:"post_count"`
-	Impressions       int     `json:"impressions"`
-	Reach             int     `json:"reach"`
-	Likes             int     `json:"likes"`
-	Comments          int     `json:"comments"`
-	Shares            int     `json:"shares"`
-	Saves             int     `json:"saves"`
-	Clicks            int     `json:"clicks"`
-	Views             int     `json:"views"`
-	EngagementRateAvg float64 `json:"engagement_rate_avg"`
+	PostCount   int `json:"post_count"`
+	Impressions int `json:"impressions"`
+	Reach       int `json:"reach"`
+	Likes       int `json:"likes"`
+	Comments    int `json:"comments"`
+	Shares      int `json:"shares"`
+	Saves       int `json:"saves"`
+	Clicks      int `json:"clicks"`
+	Views       int `json:"views"`
+	// EngagementRateAvg is the mean of each post's engagement rate
+	// (interactions (likes + comments + shares) ÷ reach, a fraction: 0.031 is
+	// 3.1%).
+	EngagementRateAvg float64 `json:"engagement_rate_avg" example:"0.0182"`
 }
 
 // PostAnalyticsRepository persists analytics for Posts published through a

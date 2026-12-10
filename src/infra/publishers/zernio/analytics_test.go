@@ -86,8 +86,8 @@ func TestListAnalyticsHappyPath(t *testing.T) {
 	if it.PostID != "665f-abc" || it.LatePostID != "late-665f" {
 		t.Errorf("ids: got postId=%q latePostId=%q", it.PostID, it.LatePostID)
 	}
-	if it.Analytics.Impressions != 1234 || it.Analytics.EngagementRate != 0.07 {
-		t.Errorf("metrics: got impressions=%d rate=%v", it.Analytics.Impressions, it.Analytics.EngagementRate)
+	if it.Analytics.Impressions != 1234 || it.Analytics.Likes != 56 {
+		t.Errorf("metrics: got impressions=%d likes=%d", it.Analytics.Impressions, it.Analytics.Likes)
 	}
 	if it.Analytics.LastUpdated == nil {
 		t.Errorf("lastUpdated should decode")

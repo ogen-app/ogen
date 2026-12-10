@@ -106,17 +106,16 @@ type SyncExternalRequest struct {
 // (likes/comments), not the delayed platform insights (reach/impressions
 // may lag ~24h); those fields are present but may be zero.
 type ExternalPostAnalytics struct {
-	Likes          int       `json:"likes"`
-	Comments       int       `json:"comments"`
-	Shares         int       `json:"shares"`
-	Saves          int       `json:"saves"`
-	Sends          int       `json:"sends"`
-	Clicks         int       `json:"clicks"`
-	Views          int       `json:"views"`
-	Reach          int       `json:"reach"`
-	Impressions    int       `json:"impressions"`
-	EngagementRate float64   `json:"engagementRate"`
-	LastUpdated    *flexTime `json:"lastUpdated,omitempty"`
+	Likes       int       `json:"likes"`
+	Comments    int       `json:"comments"`
+	Shares      int       `json:"shares"`
+	Saves       int       `json:"saves"`
+	Sends       int       `json:"sends"`
+	Clicks      int       `json:"clicks"`
+	Views       int       `json:"views"`
+	Reach       int       `json:"reach"`
+	Impressions int       `json:"impressions"`
+	LastUpdated *flexTime `json:"lastUpdated,omitempty"`
 }
 
 // LastUpdatedTime returns the analytics lastUpdated as a plain *time.Time
