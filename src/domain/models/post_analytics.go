@@ -15,15 +15,28 @@ import (
 // aggregates live in their own columns (for sortable list/overview
 // queries); this struct is the assembled JSON representation.
 type PostAnalyticsMetrics struct {
-	Impressions    int     `json:"impressions"`
-	Reach          int     `json:"reach"`
-	Likes          int     `json:"likes"`
-	Comments       int     `json:"comments"`
-	Shares         int     `json:"shares"`
-	Saves          int     `json:"saves"`
-	Clicks         int     `json:"clicks"`
-	Views          int     `json:"views"`
-	EngagementRate float64 `json:"engagement_rate"`
+	Impressions int `json:"impressions"`
+	Reach       int `json:"reach"`
+	Likes       int `json:"likes"`
+	Comments    int `json:"comments"`
+	Shares      int `json:"shares"`
+	Saves       int `json:"saves"`
+	Clicks      int `json:"clicks"`
+	Views       int `json:"views"`
+	// EngagementRate is interactions (likes + comments + shares) ÷ reach, a
+	// fraction: 0.031 is 3.1%. 0 when reach is 0.
+	EngagementRate float64 `json:"engagement_rate" example:"0.0182"`
+}
+
+// EngagementRate is interactions (likes + comments + shares) ÷ reach as a
+// fraction, 0 when reach is 0. It is never clamped: interactions can exceed
+// reach on some platforms. The server computes it from the counts rather than
+// taking the publisher's own figure, whose unit and basis vary.
+func EngagementRate(likes, comments, shares, reach int) float64 {
+	if reach <= 0 {
+		return 0
+	}
+	return float64(likes+comments+shares) / float64(reach)
 }
 
 // PostPlatformAnalytics is one per-platform row of the breakdown stored

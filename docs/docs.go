@@ -1166,7 +1166,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Sends a message to the assistant from any screen and streams the reply. viewContext\n(version 1) is the screen: screen, scope ({kind: workspace|campaign|post, id}), focus,\nselection ({kind, ids | allMatching}), filter, savedViewId, sort, window and visible. It holds\nreferences only; the server reloads them in the caller's workspace and drops ids that no\nlonger exist. The scope names the thread: the conversation continues across the screens of\none workspace, campaign or post. A malformed viewContext is a 400 that names the field; a\ncampaign or post scope that doesn't exist is a 404; an instruction over 8000 characters is a 400.\nA post thread opened from a campaign review's finding (FIX WITH ASSISTANT) sends\nfrom {kind: finding, campaignId, key}: the server finds that post finding in the latest review of\nthe campaign's thread and gives it to the assistant; the stored user message's view_context.from\nthen carries it as finding {key, postId, title, severity, issue, quote, suggestion}, for the\nthread to draw. A key no review there has, or a finding about another post, is a 400 on from.key.\nAn edit in a post thread returns, in its pack result, lines [{before, after}]: the runs of lines it\nrewrote, each side an array of lines (before [] for lines added, after [] for lines removed, a blank\nline \"\"); revisePost's result has the same.\nEvents, in order: \"explanation_delta\" {\"delta\"} as the reply streams; \"tool_call\" {\"name\",\"input\",\"ref\"}\nand \"tool_result\" {\"name\",\"ref\",\"ok\",\"code\"} for each tool, \"ok\" false when it refused or hit a conflict, \"code\" naming a refusal\nthe client draws its own card for (editIdea's \"idea_read_only\": an analysed idea's title and note can't change); \"pack_loaded\" {\"pack\"} when the turn restarted\nwith another domain's tools (deltas before it are void); one \"ui_action\" per change to the screen,\nonce the reply is final: {\"type\": navigate|set_filter|select|open_saved_view|set_window|open_connect|open_add_source, \"screen\", \"campaignId\",\n\"focus\" {kind,id}, \"filter\", \"selection\" {kind,ids}, \"savedViewId\", \"window\" {from,to,platforms,campaignId},\n\"connect\" {platform,accountId,reconnect}}, every reference already checked; open_connect opens the settings\nscreen's connect flow (reconnect for an account), which the client runs; open_add_source opens the\ncampaign's Assets tab ready to upload a document or import a link, by \"via\" when set: upload opens the\nupload, page the import of a page; opened from an offer's add-a-source option, its \"waiting\"\n{proposalId,tool,count,noun} is the request that waits until the source is read, e.g. 6 \"post ideas\"\n(count absent when the request doesn't say how many, e.g. a \"content plan\");\nthen \"complete\" with {\"explanation\",\"action\",\"uiActions\",\"touched\":[{\"kind\",\"id\"}],\"packs\",\"results\"}, where\ntouched names what changed (no id: every entity of the kind) for the client to refresh, and results\n(omitted when empty) holds each pack's tools' last successful output, by pack then tool name. The\nworkspace pack's: activityReport {from,to,tz,published,failed,created,deleted,campaigns_created,days,\nweeks[{from,to,published,scheduled,failed,deleted,ideas_decided}] (Monday-first, clipped to the range; only\non a range over 14 days)}; workspaceSetup {timezone,campaign{id,name} (when narrowed to a campaign's\nplatforms),autoPublish,autoPublishNote,accounts[{id,platform,username,needsReconnect,\nhealth,tokenExpiresAt,autoPublish,waitingPosts}],note}; weeklyDigest {from,to,empty,report} (report.publishing\nhas published_by_platform[{platform,count}], Zernio slugs, largest first);\nemailWeeklyDigest {done,from,to}; postHistory {postId,title,entries[{at,kind: version|event,what,version,\nby,byId,source}],more,note}; setAutoPublish {done,autoPublish,undoId}; openConnect {done,note}.\nThe ideas pack's, where an idea is {id,title,verdict,remindAt,origin,campaignId,fitScore,plan,posts} (remindAt: when a\nlater idea comes back; once past, it is woken and counts as undecided though its verdict stays later) and grounding\n{mode: grounded|exploratory,sources[{id,title}]}: findIdeas {ideas,total,pileTotal (the filter's pile with no other filter; absent without a pile),\nnamed{sourceAssets[{id,title,type,excluded}],campaigns[{id,title,excluded}],authors[{id,title,excluded}]} (what the filter's source_asset,\ncampaign_id and author values are called, kept ones first, excluded (a _not value) after; none and gone ids left out; absent when it names none)}; setIdeaVerdict {idea,undoId};\nsetIdeaVerdicts, moveIdeas and deleteIdeas {done,failed,stopped,ideas,verdict,remindAt,undoId}: ideas are the ideas a\ntriage or move changed, as they are now (none for a delete); verdict (yes|later|no|none), remindAt and undoId are a triage's;\ncompileIdeas {postId,title,status,campaignId,platformId,postType,date,dateFrom,posts,ideas,builtFrom,theses,grounding,undoId} (posts: each\n{postId,title,status,platformId,postType,date,dateFrom}, one per platform; the flat fields are the first; date empty when undated;\ndateFrom says where a date came from: asked, the day the call named, or plan, the ideas' plan date;\nideas the count, builtFrom [{id,title}] the ideas in their theses' order, theses [{title,points}] every post's, one per idea); draftIdeas\n{posts[{postId,title,platformId,postType,publishDate (none when unscheduled),dateFrom (asked|plan, none when unscheduled),excerpt,campaignId,ideaIds,usedAssetIds,grounding}],warnings}; getIdea {idea,note,angle,\nrationale,sources,fit{score,lens,campaignId,criteria[{key,question,weight,level,means,why,phase,campaign}],\ncaps[{cap,meaning}]},sourceAsset{id,title,type (PDF|DOC|MD|URL|IMG|AUDIO),chunkId,label,page,pageEnd,slide,startMs,endMs},analysis{id,lens,gist,summary},posts,author,createdAt,explain};\nideasInCommon {ideas[{id,title,angle}],missing,theme,angle,assets,campaigns,origins,lenses,platforms,postTypes,phases,\nterms,splits}, each list [{value,label,ideaIds}]; theme (a few words) and angle (a sentence) word the thread they share,\nabsent when none could be worded; lenses are the analysis lens each idea was read and scored in (\"workspace\" or a campaign);\nsplits [{field: campaign|lens|platform|postType|phase, values[{value,label,ideaIds}]}] are where they differ; editIdea {idea,note,before{title,note,plan},changed,undoId}; similarIdeas {ideaId,title,\nsimilar[{idea,score,why}]}; findDuplicateIdeas {groups[{keepId,similarity,ideas}],total,truncated};\nmergeIdeas {idea,deleted,groups[{idea,deleted}],stopped} (one per group merged; idea and deleted are the first's;\nstopped says why later groups weren't merged).\nPlus \"unsaved\": true when the turn ran but could not be stored in the thread. \"error\"\ncarries {\"message\":\"...\",\"code\":\u003chttp_code\u003e} and ends the stream.\nOffers: runContentPlan, redistributePosts, updateCampaignPlatforms, moveIdeas, deleteIdeas, schedulePost,\napplyCalendarMoves, setAutoPublish and emailWeeklyDigest are always held back as an offer; generatePosts, draftPost, draftIdeas, moreLikeThese,\nsetIdeaVerdicts and tagAssets only above a few items. Smaller batches and other tools (distillMoreIdeas\namong them) run straight away, so a client can't rely on an offer before every write. \"proposal_created\" {\"id\",\"tool\",\"summary\",\n\"expiresAt\",\"options\",\"card\",\"replaces\",\"retryOf\"} streams once the reply is final; \"options\" is an array of\n{\"id\",\"title\"} with optional \"description\", \"recommended\" and \"why\" (at most one option is recommended:\nthe card leads with it, and its \"why\" says in a line why it's the one to pick) and \"input\" {\"kind\": url,\"label\"}\nfor an option that asks for a value, sent with its confirm. \"proposal_resolved\" {\"id\",\"status\",\"chosen\",\"reasons\",\"changes\",\"replacedBy\",\"rechecked\"} streams when one is\nanswered in chat; \"complete\" lists them again as \"resolved\". Cards answer through POST\n/api/assistant/proposals/{id}/confirm or /dismiss. A confirmed offer re-checks first: when what it was made on\nchanged, nothing runs, the offer stays open and resolves \"stale\" with \"reasons\", and what still holds\nmay come back as a fresh offer (\"replacedBy\"; its card's \"replaces\"), the only one then confirmable. A\nyes after an offer's expiry resolves it \"expired\". A run that can\ndo part of the job (setIdeaVerdicts, moveIdeas, draftIdeas, editBrand, unschedulePosts, deletePosts) has, in\nits result (complete.results and a card's answer alike), \"made\" of \"total\" items and, when some weren't,\n\"notMade\" [{id,title?,platform?,reason}] (platform: the platform id of an idea's post that wasn't written)\nand, only when some items are worth retrying and the offer could be stored, \"retryProposalId\": a fresh\noffer of just those, whose card has \"retryOf\". The thread records such an answer as \"Confirmed: \u003csummary\u003e\n· \u003cmade\u003e of \u003ctotal\u003e made\", a stale one as \"Stale: \u003csummary\u003e\", an expired one as \"Expired: \u003csummary\u003e\".\nPacks stream their own progress between: the campaign pack forwards the campaign assistant's events\n(content_plan_idea, generate_posts_idea, draft_post_*, …), and draftIdeas sends \"idea_draft_post\" per post,\nshaped as one of its result's posts plus done (posts written so far) and total (posts planned), each\nafter an \"idea_draft_started\" {ideas:[{ideaId,title}],platformId,postType,count,done,total} naming the\npost about to be written (with together, all of its ideas) and how many are written before it.",
+                "description": "Sends a message to the assistant from any screen and streams the reply. viewContext\n(version 1) is the screen: screen, scope ({kind: workspace|campaign|post, id}), focus,\nselection ({kind, ids | allMatching}), filter, savedViewId, sort, window and visible. It holds\nreferences only; the server reloads them in the caller's workspace and drops ids that no\nlonger exist. The scope names the thread: the conversation continues across the screens of\none workspace, campaign or post. A malformed viewContext is a 400 that names the field; a\ncampaign or post scope that doesn't exist is a 404; an instruction over 8000 characters is a 400.\nA post thread opened from a campaign review's finding (FIX WITH ASSISTANT) sends\nfrom {kind: finding, campaignId, key}: the server finds that post finding in the latest review of\nthe campaign's thread and gives it to the assistant; the stored user message's view_context.from\nthen carries it as finding {key, postId, title, severity, issue, quote, suggestion}, for the\nthread to draw. A key no review there has, or a finding about another post, is a 400 on from.key.\nAn edit in a post thread returns, in its pack result, lines [{before, after}]: the runs of lines it\nrewrote, each side an array of lines (before [] for lines added, after [] for lines removed, a blank\nline \"\"); revisePost's result has the same. lines is left out when the edit rewrote too much to read\nstruck above the new: over 10 non-blank lines shown, or over 4 when it rewrote most of the post.\nEvents, in order: \"explanation_delta\" {\"delta\"} as the reply streams; \"tool_call\" {\"name\",\"input\",\"ref\"}\nand \"tool_result\" {\"name\",\"ref\",\"ok\",\"code\"} for each tool, \"ok\" false when it refused or hit a conflict, \"code\" naming a refusal\nthe client draws its own card for (editIdea's \"idea_read_only\": an analysed idea's title and note can't change); \"pack_loaded\" {\"pack\"} when the turn restarted\nwith another domain's tools (deltas before it are void); one \"ui_action\" per change to the screen,\nonce the reply is final: {\"type\": navigate|set_filter|select|open_saved_view|set_window|open_connect|open_add_source, \"screen\", \"campaignId\",\n\"focus\" {kind,id}, \"filter\", \"selection\" {kind,ids}, \"savedViewId\", \"window\" {from,to,platforms,campaignId},\n\"connect\" {platform,accountId,reconnect}}, every reference already checked; open_connect opens the settings\nscreen's connect flow (reconnect for an account), which the client runs; open_add_source opens the\ncampaign's Assets tab ready to upload a document or import a link, by \"via\" when set: upload opens the\nupload, page the import of a page; opened from an offer's add-a-source option, its \"waiting\"\n{proposalId,tool,count,noun} is the request that waits until the source is read, e.g. 6 \"post ideas\"\n(count absent when the request doesn't say how many, e.g. a \"content plan\");\nthen \"complete\" with {\"explanation\",\"action\",\"uiActions\",\"touched\":[{\"kind\",\"id\"}],\"packs\",\"results\"}, where\ntouched names what changed (no id: every entity of the kind) for the client to refresh, and results\n(omitted when empty) holds each pack's tools' last successful output, by pack then tool name. The\nworkspace pack's: activityReport {from,to,tz,published,failed,created,deleted,campaigns_created,days,\nweeks[{from,to,published,scheduled,failed,deleted,ideas_decided}] (Monday-first, clipped to the range; only\non a range over 14 days)}; workspaceSetup {timezone,campaign{id,name} (when narrowed to a campaign's\nplatforms),autoPublish,autoPublishNote,accounts[{id,platform,username,needsReconnect,\nhealth,tokenExpiresAt,autoPublish,waitingPosts}],note}; weeklyDigest {from,to,empty,report} (report.publishing\nhas published_by_platform[{platform,count}], Zernio slugs, largest first);\nemailWeeklyDigest {done,from,to}; postHistory {postId,title,entries[{at,kind: version|event,what,version,\nby,byId,source}],more,note}; setAutoPublish {done,autoPublish,undoId}; openConnect {done,note}.\nThe ideas pack's, where an idea is {id,title,verdict,remindAt,origin,campaignId,fitScore,plan,posts} (remindAt: when a\nlater idea comes back; once past, it is woken and counts as undecided though its verdict stays later) and grounding\n{mode: grounded|exploratory,sources[{id,title}]}: findIdeas {ideas,total,pileTotal (the filter's pile with no other filter; absent without a pile),\nnamed{sourceAssets[{id,title,type,excluded}],campaigns[{id,title,excluded}],authors[{id,title,excluded}]} (what the filter's source_asset,\ncampaign_id and author values are called, kept ones first, excluded (a _not value) after; none and gone ids left out; absent when it names none)}; setIdeaVerdict {idea,undoId};\nsetIdeaVerdicts, moveIdeas and deleteIdeas {done,failed,stopped,ideas,verdict,remindAt,undoId}: ideas are the ideas a\ntriage or move changed, as they are now (none for a delete); verdict (yes|later|no|none), remindAt and undoId are a triage's;\ncompileIdeas {postId,title,status,campaignId,platformId,postType,date,dateFrom,posts,ideas,builtFrom,theses,grounding,undoId} (posts: each\n{postId,title,status,platformId,postType,date,dateFrom}, one per platform; the flat fields are the first; date empty when undated;\ndateFrom says where a date came from: asked, the day the call named, or plan, the ideas' plan date;\nideas the count, builtFrom [{id,title}] the ideas in their theses' order, theses [{title,points}] every post's, one per idea); draftIdeas\n{posts[{postId,title,platformId,postType,publishDate (none when unscheduled),dateFrom (asked|plan, none when unscheduled),excerpt,campaignId,ideaIds,usedAssetIds,grounding}],warnings}; getIdea {idea,note,angle,\nrationale,sources,fit{score,lens,campaignId,criteria[{key,question,weight,level,means,why,phase,campaign}],\ncaps[{cap,meaning}]},sourceAsset{id,title,type (PDF|DOC|MD|URL|IMG|AUDIO),chunkId,label,page,pageEnd,slide,startMs,endMs},analysis{id,lens,gist,summary},posts,author,createdAt,explain};\nideasInCommon {ideas[{id,title,angle}],missing,theme,angle,assets,campaigns,origins,lenses,platforms,postTypes,phases,\nterms,splits}, each list [{value,label,ideaIds}]; theme (a few words) and angle (a sentence) word the thread they share,\nabsent when none could be worded; lenses are the analysis lens each idea was read and scored in (\"workspace\" or a campaign);\nsplits [{field: campaign|lens|platform|postType|phase, values[{value,label,ideaIds}]}] are where they differ; editIdea {idea,note,before{title,note,plan},changed,undoId}; similarIdeas {ideaId,title,\nsimilar[{idea,score,why}]}; findDuplicateIdeas {groups[{keepId,similarity,ideas}],total,truncated};\nmergeIdeas {idea,deleted,groups[{idea,deleted}],stopped} (one per group merged; idea and deleted are the first's;\nstopped says why later groups weren't merged).\nPlus \"unsaved\": true when the turn ran but could not be stored in the thread. \"error\"\ncarries {\"message\":\"...\",\"code\":\u003chttp_code\u003e} and ends the stream.\nOffers: runContentPlan, redistributePosts, updateCampaignPlatforms, moveIdeas, deleteIdeas, schedulePost,\napplyCalendarMoves, setAutoPublish and emailWeeklyDigest are always held back as an offer; generatePosts, draftPost, draftIdeas, moreLikeThese,\nsetIdeaVerdicts and tagAssets only above a few items. Smaller batches and other tools (distillMoreIdeas\namong them) run straight away, so a client can't rely on an offer before every write. \"proposal_created\" {\"id\",\"tool\",\"summary\",\n\"expiresAt\",\"options\",\"card\",\"replaces\",\"retryOf\"} streams once the reply is final; \"options\" is an array of\n{\"id\",\"title\"} with optional \"description\", \"recommended\" and \"why\" (at most one option is recommended:\nthe card leads with it, and its \"why\" says in a line why it's the one to pick) and \"input\" {\"kind\": url,\"label\"}\nfor an option that asks for a value, sent with its confirm. \"proposal_resolved\" {\"id\",\"status\",\"chosen\",\"reasons\",\"changes\",\"replacedBy\",\"rechecked\"} streams when one is\nanswered in chat; \"complete\" lists them again as \"resolved\". Cards answer through POST\n/api/assistant/proposals/{id}/confirm or /dismiss. A confirmed offer re-checks first: when what it was made on\nchanged, nothing runs, the offer stays open and resolves \"stale\" with \"reasons\", and what still holds\nmay come back as a fresh offer (\"replacedBy\"; its card's \"replaces\"), the only one then confirmable. A\nyes after an offer's expiry resolves it \"expired\". A run that can\ndo part of the job (setIdeaVerdicts, moveIdeas, draftIdeas, editBrand, unschedulePosts, deletePosts) has, in\nits result (complete.results and a card's answer alike), \"made\" of \"total\" items and, when some weren't,\n\"notMade\" [{id,title?,platform?,reason}] (platform: the platform id of an idea's post that wasn't written)\nand, only when some items are worth retrying and the offer could be stored, \"retryProposalId\": a fresh\noffer of just those, whose card has \"retryOf\". The thread records such an answer as \"Confirmed: \u003csummary\u003e\n· \u003cmade\u003e of \u003ctotal\u003e made\", a stale one as \"Stale: \u003csummary\u003e\", an expired one as \"Expired: \u003csummary\u003e\".\nPacks stream their own progress between: the campaign pack forwards the campaign assistant's events\n(content_plan_idea, generate_posts_idea, draft_post_*, …), and draftIdeas sends \"idea_draft_post\" per post,\nshaped as one of its result's posts plus done (posts written so far) and total (posts planned), each\nafter an \"idea_draft_started\" {ideas:[{ideaId,title}],platformId,postType,count,done,total} naming the\npost about to be written (with together, all of its ideas) and how many are written before it.",
                 "consumes": [
                     "application/json"
                 ],
@@ -9608,6 +9608,199 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/integrations/zernio/connect/telegram": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "The bot a workspace makes an admin of its channel or group.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Telegram connect details",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.telegramInfoResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_platform",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Connects a channel or group the bot is already an admin of.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Connect a Telegram chat by username",
+                "parameters": [
+                    {
+                        "description": "Chat",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.telegramDirectRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.telegramAccountResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_platform or invalid_chat",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "telegram_bot_not_admin",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/integrations/zernio/connect/telegram/code": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Mints a 15-minute code the user sends to the bot from Telegram.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Start a Telegram connect with a one-time code",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/telegramconnect.Code"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_platform",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/integrations/zernio/connect/telegram/code/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "pending until the bot gets the code; connected carries the account.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "zernio"
+                ],
+                "summary": "Telegram connect code status",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Code session id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/telegramconnect.CodeState"
+                        }
+                    },
+                    "404": {
+                        "description": "connection_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "telegram_code_expired",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/integrations/zernio/health": {
             "get": {
                 "description": "Public endpoint suitable for inclusion in monitoring\ndashboards. Reports the app-wide enabled flag and state\n(disabled / degraded / ok). Per-tenant profile and sync\ndetail is included only when the caller carries a tenant.",
@@ -12629,6 +12822,79 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/posts/{id}/live-edit": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Changes the text of a published Telegram post in its chat\n(the caption, for a media post) and keeps it as the post's\ntext. Saves a version before and after.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Edit a live post",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "New text",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.liveEditRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.Post"
+                        }
+                    },
+                    "409": {
+                        "description": "post_not_live or already_unpublished",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "live_edit_unsupported, live_edit_unchanged, live_edit_empty or max_content_chars",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "live_edit_failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/restore": {
             "post": {
                 "security": [
@@ -12869,6 +13135,67 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{id}/unpublish": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Deletes a published Telegram post from its chat, within 48\nhours of sending. The post stays published in Ogen, with\nunpublished_at set.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Delete a live post from its chat",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.Post"
+                        }
+                    },
+                    "409": {
+                        "description": "post_not_live, already_unpublished or unpublish_window_passed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "live_edit_unsupported",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "unpublish_failed",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -14838,6 +15165,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/social-accounts/{id}/telegram-topics": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "The topics this workspace's posts on the account have used,\nnewest first. Telegram doesn't let apps list a group's topics.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Forum topics used with a Telegram account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Social account id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/handlers.telegramTopic"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tags": {
             "get": {
                 "security": [
@@ -16791,6 +17155,10 @@ const docTemplate = `{
                 "avatarUrl": {
                     "type": "string"
                 },
+                "chatType": {
+                    "description": "ChatType is a Telegram account's chat: channel, group or supergroup.",
+                    "type": "string"
+                },
                 "connectedAt": {
                     "type": "string"
                 },
@@ -16807,6 +17175,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "platform": {
+                    "type": "string"
+                },
+                "publishIssue": {
+                    "description": "PublishIssue says why posts to the account fail\n(telegram_bot_not_admin); absent while publishing works.",
                     "type": "string"
                 },
                 "settings": {
@@ -16839,6 +17211,10 @@ const docTemplate = `{
                 "avatar_url": {
                     "type": "string"
                 },
+                "chat_type": {
+                    "description": "ChatType is a Telegram account's chat: channel, group or supergroup.",
+                    "type": "string"
+                },
                 "connected_at": {
                     "type": "string"
                 },
@@ -16850,6 +17226,10 @@ const docTemplate = `{
                 },
                 "is_active": {
                     "type": "boolean"
+                },
+                "publish_issue": {
+                    "description": "PublishIssue says why posts to the account fail\n(telegram_bot_not_admin); absent while publishing works.",
+                    "type": "string"
                 },
                 "token_expires_at": {
                     "description": "TokenExpiresAt is when the account's token lapses; absent when the\npublisher refreshes it itself or hasn't checked it yet.",
@@ -18128,6 +18508,10 @@ const docTemplate = `{
                 "target_post_type": {
                     "type": "string"
                 },
+                "target_social_account_id": {
+                    "description": "TargetSocialAccountID sends the copy through another account, e.g.\nanother Telegram channel or group; \"\" leaves the copy without one.",
+                    "type": "string"
+                },
                 "title": {
                     "type": "string"
                 }
@@ -19174,6 +19558,15 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.liveEditRequest": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "Content is the new text, as the editor's Markdown.",
+                    "type": "string"
+                }
+            }
+        },
         "handlers.markAllReadRequest": {
             "type": "object",
             "properties": {
@@ -19420,7 +19813,15 @@ const docTemplate = `{
         "handlers.platformResponse": {
             "type": "object",
             "properties": {
+                "analytics_supported": {
+                    "description": "AnalyticsSupported is false for networks that share no post or\nfollower stats; Ogen then never asks Zernio for them.",
+                    "type": "boolean"
+                },
                 "cadence": {
+                    "type": "string"
+                },
+                "connect_mode": {
+                    "description": "ConnectMode is how a workspace connects an account: ConnectModeOAuth\n(Zernio's sign-in redirect) or ConnectModeTelegramBot (Zernio's bot made\nan admin of a chat). No bun default: an INSERT must write it as given.",
                     "type": "string"
                 },
                 "connect_supported": {
@@ -19442,6 +19843,10 @@ const docTemplate = `{
                 },
                 "image_constraints": {
                     "$ref": "#/definitions/models.ImageConstraints"
+                },
+                "live_edit_supported": {
+                    "description": "LiveEditSupported marks networks whose published posts can still be\nedited from Ogen.",
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"
@@ -20180,7 +20585,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "platform_options": {
-                    "description": "PlatformOptions is presence-aware: omitted keeps the stored options\n(minus the board when the account or platform changes), null clears\nthem. The value is a models.PlatformOptions object, sent as is; only the\npost's own platform's key is accepted.",
+                    "description": "PlatformOptions is presence-aware: omitted keeps the stored options\n(minus the forum topic and the Pinterest board when the account changes,\nand none at all when the platform changes), null clears them. The value\nis a models.PlatformOptions object, sent as is.",
                     "type": "object",
                     "x-nullable": true
                 },
@@ -20777,6 +21182,49 @@ const docTemplate = `{
             ],
             "properties": {
                 "color": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.telegramAccountResponse": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/telegramconnect.Account"
+                }
+            }
+        },
+        "handlers.telegramDirectRequest": {
+            "type": "object",
+            "required": [
+                "chat"
+            ],
+            "properties": {
+                "chat": {
+                    "description": "Chat is \"@username\", \"username\", \"t.me/username\" or a numeric chat id.",
+                    "type": "string",
+                    "maxLength": 200
+                }
+            }
+        },
+        "handlers.telegramInfoResponse": {
+            "type": "object",
+            "properties": {
+                "bot_username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.telegramTopic": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "last_used_at": {
                     "type": "string"
                 },
                 "name": {
@@ -23813,7 +24261,15 @@ const docTemplate = `{
         "models.Platform": {
             "type": "object",
             "properties": {
+                "analytics_supported": {
+                    "description": "AnalyticsSupported is false for networks that share no post or\nfollower stats; Ogen then never asks Zernio for them.",
+                    "type": "boolean"
+                },
                 "cadence": {
+                    "type": "string"
+                },
+                "connect_mode": {
+                    "description": "ConnectMode is how a workspace connects an account: ConnectModeOAuth\n(Zernio's sign-in redirect) or ConnectModeTelegramBot (Zernio's bot made\nan admin of a chat). No bun default: an INSERT must write it as given.",
                     "type": "string"
                 },
                 "connect_supported": {
@@ -23835,6 +24291,10 @@ const docTemplate = `{
                 },
                 "image_constraints": {
                     "$ref": "#/definitions/models.ImageConstraints"
+                },
+                "live_edit_supported": {
+                    "description": "LiveEditSupported marks networks whose published posts can still be\nedited from Ogen.",
+                    "type": "boolean"
                 },
                 "name": {
                     "type": "string"
@@ -23882,8 +24342,33 @@ const docTemplate = `{
         "models.PlatformOptions": {
             "type": "object",
             "properties": {
+                "disable_notification": {
+                    "description": "DisableNotification sends the post without a sound.",
+                    "type": "boolean"
+                },
+                "link_preview": {
+                    "description": "LinkPreview shows a card for the first link; nil means on.",
+                    "type": "boolean"
+                },
+                "message_thread_id": {
+                    "description": "MessageThreadID is the forum topic of a supergroup; 0 is General.",
+                    "type": "integer"
+                },
+                "message_thread_name": {
+                    "description": "MessageThreadName is Ogen's label for the topic (Telegram can't list\ntopics, so the name is whatever the author called it).",
+                    "type": "string"
+                },
                 "pinterest": {
-                    "$ref": "#/definitions/models.PinterestOptions"
+                    "description": "Pinterest is a pin's own settings.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PinterestOptions"
+                        }
+                    ]
+                },
+                "protect_content": {
+                    "description": "ProtectContent stops subscribers forwarding or saving the post.",
+                    "type": "boolean"
                 }
             }
         },
@@ -24002,7 +24487,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "platform_options": {
-                    "description": "PlatformOptions are the post's settings that only its network has\n(a Pinterest board, …).",
+                    "description": "PlatformOptions holds the network-specific switches of the post\n(Telegram's, a Pinterest pin's board and cover). Nil when the post sets\nnone.",
                     "allOf": [
                         {
                             "$ref": "#/definitions/models.PlatformOptions"
@@ -24011,6 +24496,13 @@ const docTemplate = `{
                 },
                 "platform_post_type": {
                     "type": "string"
+                },
+                "publish_notes": {
+                    "description": "PublishNotes are things worth knowing before the post goes out that\ndon't block it (telegram_bot_sender, telegram_formatting_downgraded).",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "published_at": {
                     "type": "string"
@@ -24063,6 +24555,14 @@ const docTemplate = `{
                 "title": {
                     "type": "string"
                 },
+                "unpublish_until": {
+                    "description": "UnpublishUntil is the last moment a published Telegram post can be\ndeleted from its chat from Ogen; absent once that is no longer possible.",
+                    "type": "string"
+                },
+                "unpublished_at": {
+                    "description": "UnpublishedAt is when the live post was deleted from the network from\nOgen. The post stays published for history and analytics.",
+                    "type": "string"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -24094,7 +24594,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "engagement_rate": {
-                    "type": "number"
+                    "description": "EngagementRate is interactions (likes + comments + shares) ÷ reach, a\nfraction: 0.031 is 3.1%. 0 when reach is 0.",
+                    "type": "number",
+                    "example": 0.0182
                 },
                 "impressions": {
                     "type": "integer"
@@ -24850,6 +25352,10 @@ const docTemplate = `{
                 "avatar_url": {
                     "type": "string"
                 },
+                "chat_type": {
+                    "description": "Telegram chat the account posts to: ChatType is channel, group or\nsupergroup and ChatID Telegram's id. Set at connect and kept out of the\nreconciler's upsert set; empty for every other network.",
+                    "type": "string"
+                },
                 "connected_at": {
                     "type": "string"
                 },
@@ -24881,6 +25387,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "profile_id": {
+                    "type": "string"
+                },
+                "publish_issue": {
+                    "description": "PublishIssue names why publishing through the account stopped working\n(PublishIssueBotNotAdmin), from the last failed publish. The next\nsuccessful publish or a re-connect clears it; the health sweep leaves it.",
+                    "type": "string"
+                },
+                "publish_issue_at": {
                     "type": "string"
                 },
                 "settings": {
@@ -25960,7 +26473,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "engagement_rate_avg": {
-                    "type": "number"
+                    "description": "EngagementRateAvg is the mean of each post's engagement rate\n(interactions (likes + comments + shares) ÷ reach, a fraction: 0.031 is\n3.1%).",
+                    "type": "number",
+                    "example": 0.0182
                 },
                 "impressions": {
                     "type": "integer"
@@ -26331,6 +26846,54 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/summaries.CampaignSummary"
                     }
+                }
+            }
+        },
+        "telegramconnect.Account": {
+            "type": "object",
+            "properties": {
+                "chat_type": {
+                    "type": "string"
+                },
+                "display_name": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "telegramconnect.Code": {
+            "type": "object",
+            "properties": {
+                "bot_username": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                }
+            }
+        },
+        "telegramconnect.CodeState": {
+            "type": "object",
+            "properties": {
+                "account": {
+                    "$ref": "#/definitions/telegramconnect.Account"
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string"
                 }
             }
         },

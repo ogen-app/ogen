@@ -144,6 +144,9 @@ func (m Metrics) LastUpdatedTime() *time.Time { return m.LastUpdated.ptr() }
 // by the post-level rollup and each per-platform breakdown. Field names
 // mirror Zernio's exactly. IGReels* are Instagram-only and zero
 // elsewhere. LastUpdated is when Zernio last refreshed these numbers.
+// Zernio's own engagementRate is not decoded: it is a percentage over
+// a basis that varies by post, so the server computes the rate itself
+// (models.EngagementRate).
 type Metrics struct {
 	Impressions               int       `json:"impressions"`
 	Reach                     int       `json:"reach"`
@@ -156,7 +159,6 @@ type Metrics struct {
 	Follows                   int       `json:"follows"`
 	IGReelsAvgWatchTime       float64   `json:"igReelsAvgWatchTime,omitzero"`
 	IGReelsVideoViewTotalTime float64   `json:"igReelsVideoViewTotalTime,omitzero"`
-	EngagementRate            float64   `json:"engagementRate"`
 	LastUpdated               *flexTime `json:"lastUpdated,omitempty"`
 }
 

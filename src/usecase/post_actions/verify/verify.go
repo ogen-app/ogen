@@ -81,7 +81,8 @@ func (s *Service) recordAnalytics(ctx context.Context, post *models.Post, ext *z
 }
 
 // ExternalMetrics maps a synced external post's analytics onto the shared
-// metrics block.
+// metrics block. The engagement rate is computed from the counts, not taken
+// from Zernio.
 func ExternalMetrics(a zernio.ExternalPostAnalytics) models.PostAnalyticsMetrics {
 	return models.PostAnalyticsMetrics{
 		Impressions:    a.Impressions,
@@ -92,7 +93,7 @@ func ExternalMetrics(a zernio.ExternalPostAnalytics) models.PostAnalyticsMetrics
 		Saves:          a.Saves,
 		Clicks:         a.Clicks,
 		Views:          a.Views,
-		EngagementRate: a.EngagementRate,
+		EngagementRate: models.EngagementRate(a.Likes, a.Comments, a.Shares, a.Reach),
 	}
 }
 

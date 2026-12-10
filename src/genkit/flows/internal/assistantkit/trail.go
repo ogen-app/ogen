@@ -50,8 +50,8 @@ type TrailIdea struct {
 type TrailStep struct {
 	PostID string `json:"postId"`
 	Title  string `json:"title"`
-	// Rate is the post's engagement rate as the publisher reports it, the
-	// posts list's engagement_rate, when it has figures.
+	// Rate is the post's engagement rate, interactions ÷ reach as a
+	// fraction (the posts list's engagement_rate), when it has figures.
 	Rate   *float64     `json:"rate,omitempty"`
 	Ideas  []TrailIdea  `json:"ideas"`
 	Assets []TrailAsset `json:"assets"`

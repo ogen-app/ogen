@@ -107,10 +107,12 @@ type Options struct {
 
 // Metrics is the per-row metric block.
 type Metrics struct {
-	Impressions    int     `json:"impressions"`
-	Likes          int     `json:"likes"`
-	Comments       int     `json:"comments"`
-	Shares         int     `json:"shares"`
+	Impressions int `json:"impressions"`
+	Likes       int `json:"likes"`
+	Comments    int `json:"comments"`
+	Shares      int `json:"shares"`
+	// EngagementRate is interactions (likes + comments + shares) ÷ reach, a
+	// fraction: 0.031 is 3.1%.
 	EngagementRate float64 `json:"engagement_rate"`
 }
 

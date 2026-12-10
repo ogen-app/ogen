@@ -275,6 +275,42 @@ func TestBuild_CardTypical(t *testing.T) {
 	}
 }
 
+// TestBuild_EngagementRateMatchesItsUsualRange: a normal post's stored rate is
+// interactions ÷ reach, the unit its usual range is built in, so the card's
+// value sits in the same order of magnitude as typical.p50 and its multiplier
+// reads like the other measures'.
+func TestBuild_EngagementRateMatchesItsUsualRange(t *testing.T) {
+	cur := Metrics{Reach: 950, Impressions: 1425, Interactions: 46, Saves: 9, Clicks: 19}
+	cur.EngagementRate = float64(cur.Interactions) / float64(cur.Reach)
+	resp := Build(Inputs{
+		Now:      time.Unix(1_700_000_000, 0).UTC(),
+		Header:   PostHeader{PostID: "target"},
+		Age:      50 * time.Hour,
+		Platform: "linkedin",
+		Current:  &cur,
+		Samples:  multiDaySamples(),
+		Snapshots: []Snapshot{
+			{AgeHours: 24, Metrics: Metrics{Reach: 600, Interactions: 30, EngagementRate: 0.05}},
+			{AgeHours: 50, Metrics: cur},
+		},
+	})
+	er, ok := cardByMetric(resp.Overview.Cards, MetricEngagementRate)
+	if !ok || er.Typical == nil || er.AgainstTypical == nil {
+		t.Fatalf("want an engagement-rate card with a usual range, got %+v", er)
+	}
+	if ratio := er.Value / er.Typical.P50; ratio < 0.1 || ratio > 10 {
+		t.Errorf("value %v and typical.p50 %v are not the same order of magnitude", er.Value, er.Typical.P50)
+	}
+	reach, _ := cardByMetric(resp.Overview.Cards, MetricReach)
+	if math.Abs(*er.AgainstTypical-*reach.AgainstTypical) > 0.5 {
+		t.Errorf("against_typical: engagement rate %v, reach %v; want the same range for a typical post", *er.AgainstTypical, *reach.AgainstTypical)
+	}
+	pts := resp.Series[MetricEngagementRate]
+	if len(pts) == 0 || pts[len(pts)-1].Value != er.Value {
+		t.Errorf("series.engagement_rate's last point should be the card value %v, got %+v", er.Value, pts)
+	}
+}
+
 // TestBuild_TypicalSeries covers the series shape: end-of-day points, the last
 // point at the post's age equal to the card, no duplicate ages, the flat tail
 // past the baseline, skipped thin days, and the flow-only anchor.
