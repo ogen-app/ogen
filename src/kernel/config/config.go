@@ -564,6 +564,11 @@ type Config struct {
 
 	NotificationsRetentionDays int `envconfig:"NOTIFICATIONS_RETENTION_DAYS" default:"90"`
 
+	// FeedbackOrphanAttachmentHours is how long a file uploaded to the
+	// feedback form but never sent is kept. Retention of sent files is in the
+	// feedback settings, edited from Harbor.
+	FeedbackOrphanAttachmentHours int `envconfig:"FEEDBACK_ORPHAN_ATTACHMENT_HOURS" default:"24"`
+
 	// PluginMaxVideoBytes caps one video sent by a design-tool plugin. The
 	// export is held in memory in the plugin's iframe before upload, so this
 	// sits far below the web app's video limit, which still applies when

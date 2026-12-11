@@ -75,6 +75,8 @@ func queueDeps(d *deps) queues.Deps {
 		Notifier:              d.notifier,
 		NotificationRepo:      r.notificationRepo,
 		NotificationRetention: time.Duration(cfg.NotificationsRetentionDays) * 24 * time.Hour,
+		FeedbackRepo:          r.feedbackRepo,
+		FeedbackOrphanAfter:   time.Duration(cfg.FeedbackOrphanAttachmentHours) * time.Hour,
 		Jobs:                  d.enqueuer,
 	}
 }

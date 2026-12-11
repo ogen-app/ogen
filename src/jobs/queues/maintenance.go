@@ -27,6 +27,9 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 		SweepPendingUploadsQueue: sweep(5*time.Minute, func(ctx context.Context) error {
 			return newSweepPendingUploads(d).Process(ctx, SweepPendingUploadsTask{})
 		}),
+		CleanupFeedbackAttachmentsQueue: sweep(5*time.Minute, func(ctx context.Context) error {
+			return newCleanupFeedbackAttachments(d).Process(ctx, CleanupFeedbackAttachmentsTask{})
+		}),
 		CleanupEmailLogsQueue: sweep(30*time.Second, func(ctx context.Context) error {
 			return newCleanupEmailLogs(d).Process(ctx, CleanupEmailLogsTask{})
 		}),

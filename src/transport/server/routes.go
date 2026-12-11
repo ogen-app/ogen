@@ -88,7 +88,8 @@ func registerNotificationRoutes(app *fiber.App, d *deps) {
 	handlers.NewNotificationsHandler(r.notificationRepo, d.hub, r.sessionRepo, d.auth, 0).Register(app)
 	handlers.NewAnnouncementsHandler(r.announcementRepo, r.tenantRepo, d.auth).Register(app)
 	handlers.NewFeedbackHandler(feedback.New(r.feedbackRepo, r.userRepo, d.cfg.SentryRelease),
-		d.store, d.cfg.StoragePublicRead, d.activity.recorder, d.auth).Register(app)
+		d.store, d.cfg.StoragePublicRead, d.activity.recorder, d.auth).
+		WithAttachments(r.feedbackRepo, r.pendingUploadRepo, d.clients.imagePreparer()).Register(app)
 }
 
 // registerSystemRoutes serves health, settings, the auto-publish allowlist and

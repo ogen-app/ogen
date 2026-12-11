@@ -1,10 +1,12 @@
 package feedback
 
 import (
+	"context"
 	"maps"
 	"slices"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/storage"
 )
 
 // MaxFileBytes caps one attached file.
@@ -24,6 +26,13 @@ var acceptedTypes = map[string]models.FeedbackAttachmentKind{
 
 // AcceptedTypes lists the content types a user can attach, sorted.
 func AcceptedTypes() []string { return slices.Sorted(maps.Keys(acceptedTypes)) }
+
+// KeyPrefix is the storage folder of one attachment in the tenant in ctx: the
+// upload and its copy without metadata live in it, and retention deletes it
+// whole.
+func KeyPrefix(ctx context.Context, attachmentID string) string {
+	return storage.TenantKey(ctx, "feedback/"+attachmentID+"/")
+}
 
 // AttachmentKind is how a content type shows, false when it isn't accepted.
 func AttachmentKind(contentType string) (models.FeedbackAttachmentKind, bool) {
