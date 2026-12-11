@@ -342,6 +342,17 @@ func TestGetMarksSeenAndMapsTimeline(t *testing.T) {
 	}
 }
 
+func TestTimelinePutsAChangeBeforeItsReply(t *testing.T) {
+	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	got := timeline(repository.FeedbackTimeline{
+		Messages: []models.FeedbackMessage{{Body: "Fixed in 1.4", CreatedAt: at}},
+		Events:   []models.FeedbackEvent{{Kind: "status", FromStatus: "new", ToStatus: "done", CreatedAt: at}},
+	}, models.FeedbackTypeBug)
+	if len(got) != 2 || got[0].Kind != "status" || got[1].Kind != "message" {
+		t.Errorf("timeline = %+v", got)
+	}
+}
+
 func TestGetShowsADuplicateThroughItsOriginal(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	f := &models.Feedback{

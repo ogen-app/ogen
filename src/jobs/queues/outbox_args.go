@@ -3,6 +3,7 @@ package queues
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -73,10 +74,19 @@ func SendEmailArgs(t SendEmailTask) (*jobsv1.SendEmailArgs, error) {
 		UserId: t.UserID, TenantId: t.TenantID, TemplateKey: t.TemplateKey, EmailKind: string(t.EmailKind),
 		IdempotencyKey: t.IdempotencyKey, ToEmail: t.ToEmail, ToName: t.ToName, Vars: t.Vars,
 	}
-	if t.Report != nil {
-		report, err := json.Marshal(t.Report)
+	// report carries a template's rich payload as JSON, opaque to
+	// river-service: the weekly report, or a feedback email's items.
+	var payload any
+	switch {
+	case t.Report != nil:
+		payload = t.Report
+	case t.Feedback != nil:
+		payload = t.Feedback
+	}
+	if payload != nil {
+		report, err := json.Marshal(payload)
 		if err != nil {
-			return nil, fmt.Errorf("encode weekly report: %w", err)
+			return nil, fmt.Errorf("encode %s payload: %w", t.TemplateKey, err)
 		}
 		m.Report = report
 	}
@@ -91,9 +101,16 @@ func SendEmailTaskFromArgs(a *jobsv1.SendEmailArgs) (SendEmailTask, error) {
 		ToEmail: a.GetToEmail(), ToName: a.GetToName(), Vars: a.GetVars(),
 	}
 	if report := a.GetReport(); len(report) > 0 {
-		t.Report = &models.WeeklyReportView{}
-		if err := json.Unmarshal(report, t.Report); err != nil {
-			return SendEmailTask{}, fmt.Errorf("decode weekly report: %w", err)
+		var err error
+		if strings.HasPrefix(t.TemplateKey, "feedback_") {
+			t.Feedback = &models.FeedbackEmailView{}
+			err = json.Unmarshal(report, t.Feedback)
+		} else {
+			t.Report = &models.WeeklyReportView{}
+			err = json.Unmarshal(report, t.Report)
+		}
+		if err != nil {
+			return SendEmailTask{}, fmt.Errorf("decode %s payload: %w", t.TemplateKey, err)
 		}
 	}
 	return t, nil

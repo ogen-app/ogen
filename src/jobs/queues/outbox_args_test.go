@@ -108,6 +108,20 @@ func TestEnqueueRequestKeepsFieldsMainAdded(t *testing.T) {
 		t.Error("a malformed report decoded, want an error")
 	}
 
+	// A feedback email's items ride the same field, decoded by template.
+	view := &models.FeedbackEmailView{Items: []models.FeedbackEmailItem{{DisplayID: "FB-7", Title: "Export", Label: "Fixed", URL: "u"}}}
+	req, err = enqueueRequest(SendEmailTask{UserID: "u1", TemplateKey: "feedback_status", Feedback: view}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = SendEmailTaskFromArgs(req.GetSendEmail())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Feedback, view) || got.Report != nil {
+		t.Errorf("feedback = %+v, report = %+v", got.Feedback, got.Report)
+	}
+
 	req, err = enqueueRequest(TeardownZernioProfileTask{TenantID: "t1", Reason: TeardownReasonTrialUnpaid}, nil)
 	if err != nil {
 		t.Fatal(err)

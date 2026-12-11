@@ -267,18 +267,20 @@ func (s *Service) redirect(ctx context.Context, d *Detail) error {
 // timeline maps replies and status changes to entries, oldest first, with
 // status labels read for type t.
 func timeline(t repository.FeedbackTimeline, typ models.FeedbackType) []TimelineEntry {
+	// Events go first, so a change and the reply written with it (same time)
+	// read as the change, then the reply that explains it.
 	out := make([]TimelineEntry, 0, len(t.Messages)+len(t.Events))
-	for _, m := range t.Messages {
-		out = append(out, TimelineEntry{Kind: "message", Body: m.Body, AuthorLabel: m.AuthorLabel, At: m.CreatedAt})
-	}
 	for _, e := range t.Events {
 		out = append(out, TimelineEntry{
 			Kind:        models.FeedbackEventStatus,
 			FromLabel:   StatusLabel(e.FromStatus, typ),
 			ToLabel:     StatusLabel(e.ToStatus, typ),
-			ReasonLabel: e.Reason,
+			ReasonLabel: ReasonLabel(e.Reason),
 			At:          e.CreatedAt,
 		})
+	}
+	for _, m := range t.Messages {
+		out = append(out, TimelineEntry{Kind: "message", Body: m.Body, AuthorLabel: m.AuthorLabel, At: m.CreatedAt})
 	}
 	slices.SortStableFunc(out, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
 	return out

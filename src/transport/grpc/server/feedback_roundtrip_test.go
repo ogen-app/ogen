@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,6 +22,8 @@ import (
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/pgtest"
+	"github.com/ogen-app/ogen/src/usecase/feedback"
+	"github.com/ogen-app/ogen/src/usecase/notify"
 )
 
 // signingStorage signs any key as https://signed/<key>.
@@ -31,9 +34,41 @@ func (signingStorage) PresignedGetURL(_ context.Context, key string, _ time.Dura
 }
 
 type feedbackFixture struct {
-	cli feedbackv1.FeedbackAdminServiceClient
-	ids map[string]string // name -> feedback id
-	db  *bun.DB
+	cli      feedbackv1.FeedbackAdminServiceClient
+	ids      map[string]string // name -> feedback id
+	db       *bun.DB
+	notified *recordingNotifier
+	emailed  *recordingEmailer
+}
+
+type recordingNotifier struct {
+	mu   sync.Mutex
+	sent []string // user: title
+}
+
+func (n *recordingNotifier) Emit(_ context.Context, userID string, spec notify.Spec) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.sent = append(n.sent, userID+": "+spec.Title)
+	return nil
+}
+
+func (n *recordingNotifier) titles() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Sorted(slices.Values(n.sent))
+}
+
+type recordingEmailer struct {
+	mu   sync.Mutex
+	sent []string // user: template
+}
+
+func (e *recordingEmailer) EnqueueFeedbackEmail(_ context.Context, userID, _, templateKey, _ string, _ models.FeedbackEmailView) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sent = append(e.sent, userID+": "+templateKey)
+	return nil
 }
 
 // newFeedbackFixture serves FeedbackAdminService over a live listener on a
@@ -119,9 +154,14 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 	exec(&models.FeedbackEvent{TenantScoped: models.TenantScoped{TenantID: "acme"}, ID: "e-1", FeedbackID: ids["crash"], Kind: models.FeedbackEventStatus,
 		FromStatus: "new", ToStatus: "in_review", Actor: "serhii@ogen.app", ActorKind: "admin", ActorName: "Serhii", Payload: models.JSONMap{}, CreatedAt: now.Add(-3 * time.Hour)})
 
+	adminRepo := repository.NewFeedbackAdminRepository(db)
+	notified, emailed := &recordingNotifier{}, &recordingEmailer{}
 	srv, err := New(Deps{
-		Token:    token,
-		Feedback: FeedbackAdmin{Repo: repository.NewFeedbackAdminRepository(db), Storage: signingStorage{}},
+		Token: token,
+		Feedback: FeedbackAdmin{
+			Repo: adminRepo, Storage: signingStorage{},
+			Admin: feedback.NewAdmin(adminRepo, repo, notified, emailed, nil, "https://app.example"),
+		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -141,7 +181,7 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return &feedbackFixture{cli: feedbackv1.NewFeedbackAdminServiceClient(conn), ids: ids, db: db}
+	return &feedbackFixture{cli: feedbackv1.NewFeedbackAdminServiceClient(conn), ids: ids, db: db, notified: notified, emailed: emailed}
 }
 
 func (fx *feedbackFixture) names(items []*feedbackv1.FeedbackSummary) []string {
