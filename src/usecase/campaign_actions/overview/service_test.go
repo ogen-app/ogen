@@ -346,9 +346,9 @@ func TestBuildGoalProgress_OpenEnded(t *testing.T) {
 		t.Fatalf("publishedTotal=%d achieved=%d, want 3/4 (the post after this week isn't achieved yet)", gp.PublishedTotal, gp.TotalAchieved)
 	}
 
-	before := buildGoalProgress(c, nil, dateUTC(2026, 4, 9))
-	if before.Current != nil || len(before.Buckets) != 0 || before.Reached || before.Percent != 0 {
-		t.Fatalf("before launch = %+v, want no current period or buckets", before)
+	before := buildGoalProgress(c, posts, dateUTC(2026, 4, 9))
+	if before.Current != nil || len(before.Buckets) != 0 || before.Reached || before.Percent != 0 || before.TotalAchieved != 0 {
+		t.Fatalf("before launch = %+v, want no current period, buckets or achieved posts", before)
 	}
 }
 

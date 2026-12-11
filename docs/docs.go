@@ -25975,7 +25975,8 @@ const docTemplate = `{
                         {
                             "$ref": "#/definitions/overview.GoalPeriod"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "openEnded": {
                     "description": "OpenEnded is set when the campaign has no end date.",
@@ -25986,7 +25987,8 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "periods": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "postsPerPeriod": {
                     "description": "= estimated_post_count",
@@ -26008,7 +26010,8 @@ const docTemplate = `{
                 },
                 "totalTarget": {
                     "description": "postsPerPeriod × periods",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },

@@ -300,7 +300,13 @@ func buildGoalProgress(campaign *models.Campaign, posts []models.Post, now time.
 		gp.Periods = new(campaigngoal.Periods(cadence, campaign.StartDate, campaign.EndDate, loc))
 		gp.TotalTarget = new(campaigngoal.EffectiveCount(campaign.EstimatedPostCount, cadence, campaign.StartDate, campaign.EndDate, loc))
 	}
-	achieved, total := countByWindow(posts, windows, loc)
+	// Before an open-ended campaign starts nothing is achieved yet; the
+	// no-windows fallback is for a campaign without dates.
+	var achieved []int
+	var total int
+	if !gp.OpenEnded || len(windows) > 0 {
+		achieved, total = countByWindow(posts, windows, loc)
+	}
 	gp.TotalAchieved = total
 	if len(windows) > 0 {
 		gp.Buckets = goalBuckets(windows, achieved, perPeriod)

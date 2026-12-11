@@ -25969,7 +25969,8 @@
                         {
                             "$ref": "#/definitions/overview.GoalPeriod"
                         }
-                    ]
+                    ],
+                    "x-nullable": true
                 },
                 "openEnded": {
                     "description": "OpenEnded is set when the campaign has no end date.",
@@ -25980,7 +25981,8 @@
                     "type": "integer"
                 },
                 "periods": {
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 },
                 "postsPerPeriod": {
                     "description": "= estimated_post_count",
@@ -26002,7 +26004,8 @@
                 },
                 "totalTarget": {
                     "description": "postsPerPeriod × periods",
-                    "type": "integer"
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
