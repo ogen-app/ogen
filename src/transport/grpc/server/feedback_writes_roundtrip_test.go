@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -290,6 +291,25 @@ func TestFeedbackAdminMessages(t *testing.T) {
 	}
 	if dup := fx.item(t, "dup"); !dup.ActivityAt.After(dupBefore.ActivityAt) {
 		t.Errorf("duplicate not bumped: %v -> %v", dupBefore.ActivityAt, dup.ActivityAt)
+	}
+	fx.notified.sent = nil
+
+	// A Linear reply whose move an admin's status overrides is still told.
+	if _, err := fx.cli.SetStatus(ctx, &feedbackv1.SetStatusRequest{Ids: []string{fx.ids["crash"]}, Status: "in_review", Actor: adminActor}); err != nil {
+		t.Fatal(err)
+	}
+	fx.notified.sent = nil
+	linear, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{
+		FeedbackId: fx.ids["crash"], Body: "Fix is in progress", NextStatus: "in_development", Actor: &feedbackv1.Actor{Kind: "linear", Name: "Linear"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linear.GetFeedback().GetStatus() != "in_review" {
+		t.Errorf("status = %v, want the admin's in_review kept", linear.GetFeedback().GetStatus())
+	}
+	if got := fx.notified.titles(); len(got) != 1 || !strings.HasPrefix(got[0], "u-ann: The Ogen team replied") {
+		t.Errorf("notified = %v", got)
 	}
 	fx.notified.sent = nil
 
