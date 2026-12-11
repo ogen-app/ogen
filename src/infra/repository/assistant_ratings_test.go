@@ -36,9 +36,14 @@ func TestAssistantRatings(t *testing.T) {
 	}
 	created := r.CreatedAt
 	time.Sleep(5 * time.Millisecond)
-	r2 := &models.AssistantMessageRating{MessageID: "m1", UserID: "u1", Value: models.AssistantRatingUp, FeedbackID: new("fb1")}
+	// An overlapping up vote that read no rating carries no link; the saved
+	// one stays.
+	r2 := &models.AssistantMessageRating{MessageID: "m1", UserID: "u1", Value: models.AssistantRatingUp}
 	if err := repo.Upsert(ctx, r2); err != nil {
 		t.Fatal(err)
+	}
+	if r2.FeedbackID == nil || *r2.FeedbackID != "fb1" {
+		t.Errorf("upsert returned link %v", r2.FeedbackID)
 	}
 	got, err := repo.Get(ctx, "m1", "u1")
 	if err != nil {

@@ -18,7 +18,8 @@ type AssistantRatingRepository interface {
 	Message(ctx context.Context, id string) (*models.AssistantMessage, error)
 	// Get loads the user's rating of a message; nil when there is none.
 	Get(ctx context.Context, messageID, userID string) (*models.AssistantMessageRating, error)
-	// Upsert writes the user's rating of a message.
+	// Upsert writes the user's rating of a message. A saved report link is
+	// kept when r has none, and r.FeedbackID is left as saved.
 	Upsert(ctx context.Context, r *models.AssistantMessageRating) error
 	// Delete removes the user's rating of a message; false when there was none.
 	Delete(ctx context.Context, messageID, userID string) (bool, error)
@@ -66,9 +67,9 @@ func (r *assistantRatingRepository) Upsert(ctx context.Context, rt *models.Assis
 		Set("value = EXCLUDED.value").
 		Set("reasons = EXCLUDED.reasons").
 		Set("comment = EXCLUDED.comment").
-		Set("feedback_id = EXCLUDED.feedback_id").
+		Set("feedback_id = COALESCE(EXCLUDED.feedback_id, amr.feedback_id)").
 		Set("updated_at = now()").
-		Returning("created_at, updated_at").
+		Returning("feedback_id, created_at, updated_at").
 		Exec(ctx)
 	return err
 }
