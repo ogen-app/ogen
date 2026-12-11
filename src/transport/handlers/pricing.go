@@ -20,10 +20,17 @@ import (
 type PricingHandler struct {
 	resolver *entitlements.Resolver
 	versions repository.TenantTierVersionRepository
+	tiers    TierLister
 	catalog  *entitlements.Catalog
 	auth     fiber.Handler
 	limiter  *entitlements.Limiter // Live usage counts for /me/entitlements (nil-safe)
 	billing  BillingPlanReader     // Billing facts for both reads (nil = billing off)
+}
+
+// TierLister reads the tiers, for their display names. Satisfied by
+// repository.TenantTierRepository.
+type TierLister interface {
+	List(ctx context.Context) ([]models.TenantTier, error)
 }
 
 // BillingPlanReader is the billing half of the plan reads: workspace billing
@@ -40,13 +47,13 @@ func (h *PricingHandler) WithBilling(b BillingPlanReader) *PricingHandler {
 }
 
 // NewPricingHandler builds the handler over the entitlement resolver, the
-// version repository (for the public catalog), the feature catalog, and the auth
-// middleware.
+// version repository (for the public catalog), the tier repository (for the
+// tiers' display names), the feature catalog, and the auth middleware.
 //
 // limiter lets MyEntitlements attach each numeric feature's live usage; nil
 // makes the read omit `current`.
-func NewPricingHandler(resolver *entitlements.Resolver, versions repository.TenantTierVersionRepository, catalog *entitlements.Catalog, auth fiber.Handler, limiter *entitlements.Limiter) *PricingHandler {
-	return &PricingHandler{resolver: resolver, versions: versions, catalog: catalog, auth: auth, limiter: limiter}
+func NewPricingHandler(resolver *entitlements.Resolver, versions repository.TenantTierVersionRepository, tiers TierLister, catalog *entitlements.Catalog, auth fiber.Handler, limiter *entitlements.Limiter) *PricingHandler {
+	return &PricingHandler{resolver: resolver, versions: versions, tiers: tiers, catalog: catalog, auth: auth, limiter: limiter}
 }
 
 func (h *PricingHandler) Register(app *fiber.App) {
@@ -64,6 +71,9 @@ type pricingResponse struct {
 // the embedded ones to carry a per-price available flag.
 type pricingTier struct {
 	entitlements.Resolution
+	// Name is the tier's display name (tenant_tiers.name), as an operator sets
+	// it in Harbor. tier_id stays the stable key; this is what to show.
+	Name string `json:"name"`
 	// Available: the tier can be bought now (billing on and at least one of its
 	// prices sold by a provider variant).
 	Available bool `json:"available"`
@@ -82,6 +92,8 @@ type pricingPrice struct {
 // myEntitlementsResponse is the Resolution plus the workspace's billing facts.
 type myEntitlementsResponse struct {
 	*entitlements.Resolution
+	// Name is the tier's display name (tenant_tiers.name).
+	Name string `json:"name"`
 	billing.PlanState
 }
 
@@ -110,6 +122,11 @@ func (h *PricingHandler) Pricing(c *fiber.Ctx) error {
 		return err
 	}
 
+	names, err := h.tierNames(reqCtx(c))
+	if err != nil {
+		return err
+	}
+
 	var flags billing.PricingFlags
 	if h.billing != nil {
 		if flags, err = h.billing.PricingFlags(reqCtx(c)); err != nil {
@@ -120,7 +137,7 @@ func (h *PricingHandler) Pricing(c *fiber.Ctx) error {
 	for i := range versions {
 		v := &versions[i]
 		res := entitlements.Enrich(h.catalog, v, pricesByVersion[v.ID])
-		tier := pricingTier{Resolution: res, Prices: make([]pricingPrice, 0, len(res.Prices))}
+		tier := pricingTier{Resolution: res, Name: names.of(res.TierID), Prices: make([]pricingPrice, 0, len(res.Prices))}
 		for _, p := range res.Prices {
 			mapped := flags.Enabled && flags.MappedPrices[p.ID]
 			tier.Available = tier.Available || mapped
@@ -189,13 +206,44 @@ func (h *PricingHandler) entitlementsBody(c *fiber.Ctx, tenantID, accountID stri
 			res.Entitlements[i].Current = &n
 		}
 	}
-	out := myEntitlementsResponse{Resolution: res}
+	names, err := h.tierNames(reqCtx(c))
+	if err != nil {
+		return nil, err
+	}
+	out := myEntitlementsResponse{Resolution: res, Name: names.of(res.TierID)}
 	if h.billing != nil {
 		if out.PlanState, err = h.billing.PlanState(reqCtx(c), tenantID, accountID); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// tierNameMap maps a tier id to its display name.
+type tierNameMap map[string]string
+
+// of returns the tier's display name, or its id for a tier with no name on
+// record, so the field is never empty.
+func (m tierNameMap) of(tierID string) string {
+	if name := m[tierID]; name != "" {
+		return name
+	}
+	return tierID
+}
+
+// tierNames reads every tier's display name. Read per request rather than
+// cached with the immutable version bundle: a tier's name is edited in Harbor
+// and a rename must show without a restart. The table holds a handful of rows.
+func (h *PricingHandler) tierNames(ctx context.Context) (tierNameMap, error) {
+	tiers, err := h.tiers.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	names := make(tierNameMap, len(tiers))
+	for _, t := range tiers {
+		names[t.ID] = t.Name
+	}
+	return names, nil
 }
 
 // minMonthlyNet returns the lowest monthly net price of a tier, or math.MaxInt64
