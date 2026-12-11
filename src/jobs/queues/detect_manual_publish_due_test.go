@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -36,6 +38,10 @@ type capturingNotifRepo struct {
 	mu      sync.Mutex
 	rows    []*models.Notification
 	failFor string
+}
+
+func (r *capturingNotifRepo) InsertTx(ctx context.Context, _ bun.IDB, n *models.Notification) (bool, error) {
+	return r.Insert(ctx, n)
 }
 
 func (r *capturingNotifRepo) Insert(_ context.Context, n *models.Notification) (bool, error) {

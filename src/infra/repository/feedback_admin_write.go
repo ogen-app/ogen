@@ -94,6 +94,59 @@ type FeedbackNewMessage struct {
 	Notifying bool
 }
 
+// FeedbackTx is a write's transaction as its deliver step sees it: reads of
+// the items as the transaction sees them, and the transaction itself for the
+// rows and jobs delivery writes.
+type FeedbackTx interface {
+	// ByIDs loads items by id, oldest first.
+	ByIDs(ctx context.Context, ids []string) ([]FeedbackAdminRow, error)
+	// Followers lists the items merged into any of rootIDs.
+	Followers(ctx context.Context, rootIDs []string) ([]FeedbackAdminRow, error)
+	// DB runs queries in the transaction.
+	DB() bun.IDB
+	// SQL is the transaction for writers that take a *sql.Tx.
+	SQL() *sql.Tx
+}
+
+type feedbackTx struct {
+	tx bun.Tx
+}
+
+func (t feedbackTx) DB() bun.IDB  { return t.tx }
+func (t feedbackTx) SQL() *sql.Tx { return t.tx.Tx }
+
+func (t feedbackTx) ByIDs(ctx context.Context, ids []string) ([]FeedbackAdminRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []FeedbackAdminRow
+	if err := rowsQuery(t.tx, &rows).Where("fb.id IN (?)", bun.List(ids)).OrderExpr("fb.created_at, fb.id").Scan(ctx); err != nil {
+		return nil, err
+	}
+	return rows, hydrate(ctx, t.tx, rows)
+}
+
+func (t feedbackTx) Followers(ctx context.Context, rootIDs []string) ([]FeedbackAdminRow, error) {
+	if len(rootIDs) == 0 {
+		return nil, nil
+	}
+	var rows []FeedbackAdminRow
+	err := rowsQuery(t.tx, &rows).Where("fb.merged_into_id IN (?)", bun.List(rootIDs)).OrderExpr("fb.created_at, fb.id").Scan(ctx)
+	return rows, err
+}
+
+// FeedbackDeliver runs as a write's last step, before it commits: it reads
+// what changed through tx and writes what the testers are told. An error rolls
+// the whole write back, so a change is never stored without its delivery.
+type FeedbackDeliver func(ctx context.Context, tx FeedbackTx, changes []FeedbackChange) error
+
+func runDeliver(ctx context.Context, tx bun.Tx, deliver FeedbackDeliver, changes []FeedbackChange) error {
+	if deliver == nil {
+		return nil
+	}
+	return deliver(ctx, feedbackTx{tx}, changes)
+}
+
 // lockedFeedback is the part of an item a write reads under its row lock.
 type lockedFeedback struct {
 	ID                  string                `bun:"id"`
@@ -121,18 +174,26 @@ func lock(ctx context.Context, tx bun.Tx, ids []string) (map[string]lockedFeedba
 	return out, nil
 }
 
+// overridden reports whether a Linear-driven change must leave row alone: an
+// admin set its status last.
+func overridden(a FeedbackActor, row lockedFeedback) bool {
+	return a.Kind == FeedbackActorLinear && row.StatusChangedByKind == FeedbackActorAdmin
+}
+
 // closedStatus reports whether s closes an item.
 func closedStatus(s models.FeedbackStatus) bool {
 	return s == models.FeedbackStatusDone || s == models.FeedbackStatusRejected || s == models.FeedbackStatusDuplicate
 }
 
-func (r *feedbackAdminRepository) SetStatus(ctx context.Context, ids []string, ch FeedbackStatusChange) ([]FeedbackChange, error) {
+func (r *feedbackAdminRepository) SetStatus(ctx context.Context, ids []string, ch FeedbackStatusChange, deliver FeedbackDeliver) ([]FeedbackChange, error) {
 	ctx = adminCtx(ctx)
 	var out []FeedbackChange
 	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		var err error
-		out, err = applyStatus(ctx, tx, ids, ch)
-		return err
+		if out, err = applyStatus(ctx, tx, ids, ch); err != nil {
+			return err
+		}
+		return runDeliver(ctx, tx, deliver, out)
 	})
 	return out, err
 }
@@ -151,7 +212,7 @@ func applyStatus(ctx context.Context, tx bun.Tx, ids []string, ch FeedbackStatus
 		case !ok:
 			out = append(out, FeedbackChange{ID: id, Skipped: FeedbackSkipNotFound})
 			continue
-		case ch.Actor.Kind == FeedbackActorLinear && row.StatusChangedByKind == FeedbackActorAdmin:
+		case overridden(ch.Actor, row):
 			out = append(out, FeedbackChange{ID: id, From: row.Status, Skipped: FeedbackSkipManualOverride})
 			continue
 		}
@@ -263,20 +324,29 @@ func insertMessage(ctx context.Context, tx bun.IDB, tenantID string, nm Feedback
 	if nm.Notifying {
 		q = q.Set("activity_at = now()")
 	}
-	_, err = q.Exec(ctx)
+	if _, err = q.Exec(ctx); err != nil || !nm.Notifying {
+		return m, err
+	}
+	// The testers of items merged into this one read its replies too.
+	_, err = tx.NewUpdate().Model((*models.Feedback)(nil)).
+		Set("activity_at = now()").
+		Where("fb.merged_into_id = ?", nm.FeedbackID).
+		Exec(ctx)
 	return m, err
 }
 
-func (r *feedbackAdminRepository) MarkDuplicate(ctx context.Context, ids []string, originalID string, a FeedbackActor, notifying bool) (string, []FeedbackChange, error) {
+func (r *feedbackAdminRepository) MarkDuplicate(ctx context.Context, ids []string, originalID string, a FeedbackActor, notifying bool, deliver FeedbackDeliver) (string, []FeedbackChange, error) {
 	ctx = adminCtx(ctx)
 	var root string
 	var out []FeedbackChange
 	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		orig, err := lock(ctx, tx, []string{originalID})
+		// The original and every item being merged are locked before any is
+		// read or moved, so a concurrent merge waits and then sees this one.
+		locked, err := lock(ctx, tx, append(slices.Clone(ids), originalID))
 		if err != nil {
 			return err
 		}
-		o, ok := orig[originalID]
+		o, ok := locked[originalID]
 		if !ok {
 			return sql.ErrNoRows
 		}
@@ -288,18 +358,30 @@ func (r *feedbackAdminRepository) MarkDuplicate(ctx context.Context, ids []strin
 		if slices.Contains(ids, root) {
 			return ErrFeedbackMergeIntoSelf
 		}
-		// Items already merged into the ones being merged follow the root.
-		if _, err := tx.NewUpdate().Model((*models.Feedback)(nil)).
-			Set("merged_into_id = ?", root).
-			Set("updated_at = now()").
-			Where("fb.merged_into_id IN (?)", bun.List(ids)).
-			Exec(ctx); err != nil {
-			return err
+		// Items already merged into the ones that do merge follow the root;
+		// a skipped item keeps its duplicates.
+		var moving []string
+		for _, id := range ids {
+			if row, ok := locked[id]; ok && !overridden(a, row) {
+				moving = append(moving, id)
+			}
+		}
+		if len(moving) > 0 {
+			if _, err := tx.NewUpdate().Model((*models.Feedback)(nil)).
+				Set("merged_into_id = ?", root).
+				Set("updated_at = now()").
+				Where("fb.merged_into_id IN (?)", bun.List(moving)).
+				Exec(ctx); err != nil {
+				return err
+			}
 		}
 		out, err = applyStatus(ctx, tx, ids, FeedbackStatusChange{
 			To: models.FeedbackStatusDuplicate, RootID: root, Actor: a, Notifying: notifying,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		return runDeliver(ctx, tx, deliver, out)
 	})
 	return root, out, err
 }
@@ -370,7 +452,7 @@ func (r *feedbackAdminRepository) SetTags(ctx context.Context, id string, tags [
 	})
 }
 
-func (r *feedbackAdminRepository) AddMessage(ctx context.Context, nm FeedbackNewMessage, next *FeedbackStatusChange) (*models.FeedbackMessage, *FeedbackChange, error) {
+func (r *feedbackAdminRepository) AddMessage(ctx context.Context, nm FeedbackNewMessage, next *FeedbackStatusChange, deliver FeedbackDeliver) (*models.FeedbackMessage, *FeedbackChange, error) {
 	ctx = adminCtx(ctx)
 	var msg *models.FeedbackMessage
 	var change *FeedbackChange
@@ -386,15 +468,15 @@ func (r *feedbackAdminRepository) AddMessage(ctx context.Context, nm FeedbackNew
 		if msg, err = insertMessage(ctx, tx, row.TenantID, nm); err != nil {
 			return err
 		}
-		if next == nil {
-			return nil
+		changes := []FeedbackChange{{ID: nm.FeedbackID, From: row.Status, Unchanged: true}}
+		if next != nil {
+			if changes, err = applyStatus(ctx, tx, []string{nm.FeedbackID}, *next); err != nil {
+				return err
+			}
+			change = &changes[0]
 		}
-		changes, err := applyStatus(ctx, tx, []string{nm.FeedbackID}, *next)
-		if err != nil {
-			return err
-		}
-		change = &changes[0]
-		return nil
+		changes[0].Message = msg
+		return runDeliver(ctx, tx, deliver, changes)
 	})
 	return msg, change, err
 }
@@ -546,10 +628,10 @@ func (r *feedbackAdminRepository) ByIDs(ctx context.Context, ids []string) ([]Fe
 	}
 	ctx = adminCtx(ctx)
 	var rows []FeedbackAdminRow
-	if err := r.rowsQuery(&rows).Where("fb.id IN (?)", bun.List(ids)).OrderExpr("fb.created_at, fb.id").Scan(ctx); err != nil {
+	if err := rowsQuery(r.db, &rows).Where("fb.id IN (?)", bun.List(ids)).OrderExpr("fb.created_at, fb.id").Scan(ctx); err != nil {
 		return nil, err
 	}
-	return rows, r.hydrate(ctx, rows)
+	return rows, hydrate(ctx, r.db, rows)
 }
 
 func (r *feedbackAdminRepository) Followers(ctx context.Context, rootIDs []string) ([]FeedbackAdminRow, error) {
@@ -558,7 +640,7 @@ func (r *feedbackAdminRepository) Followers(ctx context.Context, rootIDs []strin
 	}
 	ctx = adminCtx(ctx)
 	var rows []FeedbackAdminRow
-	err := r.rowsQuery(&rows).Where("fb.merged_into_id IN (?)", bun.List(rootIDs)).OrderExpr("fb.created_at, fb.id").Scan(ctx)
+	err := rowsQuery(r.db, &rows).Where("fb.merged_into_id IN (?)", bun.List(rootIDs)).OrderExpr("fb.created_at, fb.id").Scan(ctx)
 	return rows, err
 }
 
