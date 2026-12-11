@@ -150,6 +150,18 @@ type FeedbackAdminRepository interface {
 	EditMessage(ctx context.Context, id, body string, a FeedbackActor, window time.Duration) (*models.FeedbackMessage, error)
 	// SetIssueLinks records Linear issue links in mode.
 	SetIssueLinks(ctx context.Context, ids []string, links []models.FeedbackIssueLink, mode FeedbackLinkMode, a FeedbackActor) ([]FeedbackChange, error)
+
+	// RepliesAwaitingEmail lists up to limit open items whose latest reply,
+	// written before repliedBefore, their tester hasn't opened and hasn't
+	// been emailed about, oldest reply first. A removed tester's items are
+	// left out.
+	RepliesAwaitingEmail(ctx context.Context, repliedBefore time.Time, limit int) ([]FeedbackReplyAwaiting, error)
+	// MarkReplyEmailSent stamps that the items' testers were emailed.
+	MarkReplyEmailSent(ctx context.Context, ids []string) error
+	// Insights reads the inbox's numbers.
+	Insights(ctx context.Context, f FeedbackInsightsFilter) (FeedbackInsights, error)
+	// UpdateSettings replaces the feedback settings and returns them.
+	UpdateSettings(ctx context.Context, s models.FeedbackSettings) (models.FeedbackSettings, error)
 }
 
 type feedbackAdminRepository struct {

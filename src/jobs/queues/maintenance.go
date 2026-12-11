@@ -30,6 +30,12 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 		CleanupFeedbackAttachmentsQueue: sweep(5*time.Minute, func(ctx context.Context) error {
 			return newCleanupFeedbackAttachments(d).Process(ctx, CleanupFeedbackAttachmentsTask{})
 		}),
+		FeedbackReplyEmailsKind: sweep(time.Minute, func(ctx context.Context) error {
+			if d.FeedbackReplyEmails == nil {
+				return nil
+			}
+			return d.FeedbackReplyEmails.Sweep(ctx)
+		}),
 		CleanupEmailLogsQueue: sweep(30*time.Second, func(ctx context.Context) error {
 			return newCleanupEmailLogs(d).Process(ctx, CleanupEmailLogsTask{})
 		}),
@@ -64,6 +70,16 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 			return d.QualityAuto.Sweep(ctx)
 		}),
 	}
+}
+
+// FeedbackReplyEmailsKind is the sweep that emails testers about replies
+// they haven't opened in a day. river-service schedules it every 15 minutes.
+const FeedbackReplyEmailsKind = "feedback_reply_emails"
+
+// FeedbackReplyEmailer sends the due reply emails; *feedback.ReplyEmails
+// implements it.
+type FeedbackReplyEmailer interface {
+	Sweep(ctx context.Context) error
 }
 
 // AssessDuePostsKind is the sweep that runs the automatic post quality
