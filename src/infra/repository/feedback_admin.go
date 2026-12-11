@@ -205,7 +205,7 @@ func applyFilter(q *bun.SelectQuery, f FeedbackAdminFilter, withStatuses bool) *
 		like := "%" + escapeLike(query) + "%"
 		if m := feedbackNumberQuery.FindStringSubmatch(query); m != nil {
 			n, _ := strconv.ParseInt(m[1], 10, 64)
-			q = q.Where(`(fb.number = ? OR fb.message ILIKE ? ESCAPE '\')`, n, like)
+			q = q.Where(`(fb.number = ? OR fb.message ILIKE ? ESCAPE '\' OR tn.name ILIKE ? ESCAPE '\')`, n, like, like)
 		} else {
 			q = q.Where(`(fb.message ILIKE ? ESCAPE '\' OR tn.name ILIKE ? ESCAPE '\')`, like, like)
 		}

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -31,6 +33,7 @@ func (signingStorage) PresignedGetURL(_ context.Context, key string, _ time.Dura
 type feedbackFixture struct {
 	cli feedbackv1.FeedbackAdminServiceClient
 	ids map[string]string // name -> feedback id
+	db  *bun.DB
 }
 
 // newFeedbackFixture serves FeedbackAdminService over a live listener on a
@@ -138,7 +141,7 @@ func newFeedbackFixture(t *testing.T) *feedbackFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return &feedbackFixture{cli: feedbackv1.NewFeedbackAdminServiceClient(conn), ids: ids}
+	return &feedbackFixture{cli: feedbackv1.NewFeedbackAdminServiceClient(conn), ids: ids, db: db}
 }
 
 func (fx *feedbackFixture) names(items []*feedbackv1.FeedbackSummary) []string {
@@ -216,6 +219,29 @@ func TestFeedbackAdminListFilters(t *testing.T) {
 		if _, err := fx.cli.ListFeedback(ctx, bad); status.Code(err) != codes.InvalidArgument {
 			t.Errorf("%v: got %v, want InvalidArgument", bad, err)
 		}
+	}
+}
+
+// A number in the query also matches a workspace named with it.
+func TestFeedbackAdminNumericWorkspaceSearch(t *testing.T) {
+	fx := newFeedbackFixture(t)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	if _, err := fx.db.NewInsert().Model(&models.Tenant{ID: "y2024", Name: "Studio 2024", Slug: "y2024", TierID: "fx-free",
+		Status: models.TenantStatusActive, CreatedAt: now, UpdatedAt: now}).Exec(tenantctx.WithSystem(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	f := &models.Feedback{AccountID: "a-dan", AuthorName: "Dan", Type: models.FeedbackTypeQuestion, Source: models.FeedbackSourceForm,
+		Message: "How do I invite my team?", Status: models.FeedbackStatusNew}
+	if err := repository.NewFeedbackRepository(fx.db).Create(tenantctx.With(ctx, "y2024"), f, nil); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := fx.cli.ListFeedback(ctx, &feedbackv1.ListFeedbackRequest{Filter: &feedbackv1.FeedbackFilter{Query: "2024"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.GetItems()) != 1 || resp.GetItems()[0].GetId() != f.ID {
+		t.Errorf("items = %v", resp.GetItems())
 	}
 }
 

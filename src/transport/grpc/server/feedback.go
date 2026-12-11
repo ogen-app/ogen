@@ -178,7 +178,12 @@ func (s *feedbackAdminService) GetAttachmentURL(ctx context.Context, req *feedba
 	if err != nil {
 		return nil, s.internal(ctx, "sign attachment url", err)
 	}
-	return &feedbackv1.GetAttachmentURLResponse{Url: url, ExpiresAt: timestamppb.New(time.Now().Add(feedbackURLTTL))}, nil
+	resp := &feedbackv1.GetAttachmentURLResponse{Url: url}
+	// A public URL doesn't expire.
+	if !s.PublicRead {
+		resp.ExpiresAt = timestamppb.New(time.Now().Add(feedbackURLTTL))
+	}
+	return resp, nil
 }
 
 // attachmentURL signs a 5-minute GET for key, or returns its public URL.
