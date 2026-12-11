@@ -42,6 +42,13 @@ type FeedbackHandler struct {
 	rec        *activity.Recorder
 	auth       fiber.Handler
 	creates    *keyedRateLimiter
+	presigns   *keyedRateLimiter
+
+	// repo, pending and image back attachment uploads; without repo and
+	// pending, uploads answer 503, and without image, images do.
+	repo    repository.FeedbackRepository
+	pending repository.PendingUploadRepository
+	image   ImagePreparer
 }
 
 // NewFeedbackHandler wires the feedback endpoints. A nil recorder records
@@ -49,13 +56,22 @@ type FeedbackHandler struct {
 func NewFeedbackHandler(svc *feedback.Service, store storage.Storage, publicRead bool, rec *activity.Recorder, auth fiber.Handler) *FeedbackHandler {
 	return &FeedbackHandler{
 		svc: svc, store: store, publicRead: publicRead, rec: rec, auth: auth,
-		creates: newKeyedRateLimiter(feedbackCreatesPerHour, time.Hour),
+		creates:  newKeyedRateLimiter(feedbackCreatesPerHour, time.Hour),
+		presigns: newKeyedRateLimiter(feedbackPresignsPerHour, time.Hour),
 	}
+}
+
+// WithAttachments enables attachment uploads.
+func (h *FeedbackHandler) WithAttachments(repo repository.FeedbackRepository, pending repository.PendingUploadRepository, image ImagePreparer) *FeedbackHandler {
+	h.repo, h.pending, h.image = repo, pending, image
+	return h
 }
 
 func (h *FeedbackHandler) Register(app *fiber.App) {
 	g := app.Group("/api/feedback", h.auth)
 	g.Get("/config", h.Config)
+	g.Post("/attachments/presign", h.PresignAttachment)
+	g.Post("/attachments/finalize", h.FinalizeAttachment)
 	g.Get("/", h.List)
 	g.Post("/", h.Create)
 	g.Get("/:id", h.Get)

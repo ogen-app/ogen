@@ -13,6 +13,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/uptrace/bun"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -26,6 +28,8 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		db         *bun.DB
 		ann, bob   *http.Cookie
 		annAccount string
+		store      *stubStorage
+		images     *strippingImagePreparer
 	)
 
 	BeforeAll(func() {
@@ -55,8 +59,12 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		sessionRepo := repository.NewSessionRepository(db)
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
-		svc := feedback.New(repository.NewFeedbackRepository(db), userRepo, "1.2.3")
-		handlers.NewFeedbackHandler(svc, nil, false, nil, auth).Register(app)
+		feedbackRepo := repository.NewFeedbackRepository(db)
+		svc := feedback.New(feedbackRepo, userRepo, "1.2.3")
+		store = &stubStorage{objects: map[string][]byte{}}
+		images = &strippingImagePreparer{fakeImagePreparer: &fakeImagePreparer{store: store}}
+		handlers.NewFeedbackHandler(svc, store, false, nil, auth).
+			WithAttachments(feedbackRepo, repository.NewPendingUploadRepository(db), images).Register(app)
 
 		annAccount = seedTenantUser(db, "Ann", "ann@example.com", "ann-password").AccountID
 		seedTenantUser(db, "Bob", "bob@example.com", "bob-password")
@@ -66,7 +74,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 
 	AfterEach(func() {
 		ctx := context.Background()
-		for _, tbl := range []string{"feedback_messages", "feedback_events", "feedback_attachments", "feedback", "sessions", "users", "accounts"} {
+		for _, tbl := range []string{"feedback_messages", "feedback_events", "feedback_attachments", "feedback", "pending_uploads", "sessions", "users", "accounts"} {
 			_, _ = db.NewDelete().TableExpr(tbl).Where("1 = 1").Exec(ctx)
 		}
 	})
@@ -253,5 +261,121 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		resp, again := do(bob, "POST", "/api/feedback", fiber.Map{"type": "bug", "message": "steal", "attachment_ids": []string{"live"}})
 		Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
 		Expect(again["code"]).To(Equal("attachment_invalid"))
+	})
+	Context("attachments", func() {
+		presign := func(cookie *http.Cookie, name, ct string, size int) (string, string) {
+			GinkgoHelper()
+			resp, out := do(cookie, "POST", "/api/feedback/attachments/presign", fiber.Map{"filename": name, "content_type": ct, "size": size})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			Expect(out["method"]).To(Equal("PUT"))
+			Expect(out["headers"]).To(HaveKeyWithValue("Content-Type", ct))
+			key := strings.TrimPrefix(out["url"].(string), "https://pub.example.com/put/")
+			return out["upload_id"].(string), key
+		}
+
+		It("strips an image's metadata, then binds it on send", func() {
+			raw := jpegWithGPS()
+			Expect(bytes.Contains(raw, []byte("GPSLatitude"))).To(BeTrue())
+			id, key := presign(ann, "My photo (1).jpg", "image/jpeg", len(raw))
+			Expect(key).To(HaveSuffix("/feedback/" + id + "/My-photo-1-.jpg"))
+			store.objects[key] = raw
+
+			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			Expect(out["attachment_id"]).To(Equal(id))
+			Expect(out["kind"]).To(Equal("image"))
+			Expect(out["preview_url"]).NotTo(BeNil())
+
+			Expect(store.objects).NotTo(HaveKey(key))
+			var cleaned []byte
+			for k, v := range store.objects {
+				if strings.Contains(k, "/feedback/"+id+"/clean/") {
+					cleaned = v
+				}
+			}
+			Expect(cleaned).NotTo(BeEmpty())
+			Expect(bytes.Contains(cleaned, []byte("GPSLatitude"))).To(BeFalse())
+			Expect(bytes.Contains(cleaned, []byte("Exif"))).To(BeFalse())
+
+			resp, again := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			Expect(again["attachment_id"]).To(Equal(id))
+
+			sent := send(ann, fiber.Map{"type": "bug", "message": "see photo", "attachment_ids": []string{id}})
+			_, detail := do(ann, "GET", "/api/feedback/"+sent["id"].(string), nil)
+			atts := detail["attachments"].([]any)
+			Expect(atts).To(HaveLen(1))
+			Expect(atts[0].(map[string]any)["url"]).To(ContainSubstring("/clean/"))
+		})
+
+		It("keeps a PDF as uploaded", func() {
+			id, key := presign(ann, "report.pdf", "application/pdf", 9)
+			store.objects[key] = []byte("%PDF-1.7")
+			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			Expect(out["kind"]).To(Equal("file"))
+			Expect(out).NotTo(HaveKey("preview_url"))
+			Expect(store.objects).To(HaveKey(key))
+		})
+
+		It("refuses types and sizes the form doesn't take", func() {
+			resp, out := do(ann, "POST", "/api/feedback/attachments/presign", fiber.Map{"filename": "x.svg", "content_type": "image/svg+xml", "size": 10})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["code"]).To(Equal("unsupported_media_type"))
+			resp, out = do(ann, "POST", "/api/feedback/attachments/presign", fiber.Map{"filename": "big.mp4", "content_type": "video/mp4", "size": 11 << 20})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["code"]).To(Equal("too_large"))
+
+			id, key := presign(ann, "big.pdf", "application/pdf", 100)
+			store.objects[key] = []byte("%PDF")
+			store.headSizeOverride = 11 << 20
+			resp, out = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			store.headSizeOverride = 0
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["code"]).To(Equal("too_large"))
+			Expect(store.objects).NotTo(HaveKey(key))
+		})
+
+		It("finalizes only the caller's uploads, once uploaded", func() {
+			id, key := presign(ann, "a.pdf", "application/pdf", 4)
+			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["code"]).To(Equal("upload_expired"))
+
+			store.objects[key] = []byte("%PDF")
+			resp, _ = do(bob, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
+			resp, _ = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+
+			resp, out = do(bob, "POST", "/api/feedback", fiber.Map{"type": "bug", "message": "x", "attachment_ids": []string{id}})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["code"]).To(Equal("attachment_invalid"))
+		})
+
+		It("asks for a retry while image-service is down, keeping the upload", func() {
+			raw := jpegWithGPS()
+			id, key := presign(ann, "shot.jpg", "image/jpeg", len(raw))
+			store.objects[key] = raw
+			images.err = grpcstatus.Error(codes.Unavailable, "image-service down")
+			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusServiceUnavailable))
+			Expect(out["code"]).To(Equal("processing_unavailable"))
+			Expect(store.objects).To(HaveKey(key))
+
+			images.err = nil
+			resp, _ = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+		})
+
+		It("limits presigns per user", func() {
+			for range 30 {
+				presign(ann, "a.pdf", "application/pdf", 4)
+			}
+			resp, out := do(ann, "POST", "/api/feedback/attachments/presign", fiber.Map{"filename": "a.pdf", "content_type": "application/pdf", "size": 4})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusTooManyRequests))
+			Expect(out["code"]).To(Equal("rate_limited"))
+			Expect(resp.Header.Get("Retry-After")).NotTo(BeEmpty())
+		})
 	})
 })

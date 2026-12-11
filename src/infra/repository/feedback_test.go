@@ -252,3 +252,46 @@ func TestFeedbackSettingsAreSeeded(t *testing.T) {
 		t.Errorf("settings = %+v", s)
 	}
 }
+
+func TestFeedbackFinalizeAttachmentConsumesTheUpload(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	ctx := tctx("t1")
+	pu := &models.PendingUpload{ID: "up1", CreatedBy: new("u1"), ContentType: "application/pdf",
+		S3Key: "t/t1/feedback/up1/a.pdf", SizeBytes: 4, ExpiresAt: time.Now().Add(time.Hour)}
+	if _, err := db.NewInsert().Model(pu).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.PendingUpload(ctx, "up1", "u2"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("another user's upload: %v", err)
+	}
+	if _, err := repo.PendingUpload(tctx("t2"), "up1", "u1"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("another workspace's upload: %v", err)
+	}
+	got, err := repo.PendingUpload(ctx, "up1", "u1")
+	if err != nil || got.ContentType != "application/pdf" {
+		t.Fatalf("own upload: %v %v", got, err)
+	}
+
+	att := &models.FeedbackAttachment{ID: "up1", AccountID: "a1", Kind: models.FeedbackAttachmentFile,
+		Name: "a.pdf", MimeType: "application/pdf", SizeBytes: 4, S3Key: pu.S3Key}
+	if err := repo.FinalizeAttachment(ctx, "up1", att); err != nil {
+		t.Fatal(err)
+	}
+	if att.CreatedAt.IsZero() {
+		t.Error("created_at not returned")
+	}
+	if _, err := repo.PendingUpload(ctx, "up1", "u1"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("pending upload kept: %v", err)
+	}
+	again := *att
+	if err := repo.FinalizeAttachment(ctx, "up1", &again); !errors.Is(err, repository.ErrPendingUploadGone) {
+		t.Errorf("second finalize: %v", err)
+	}
+	if _, err := repo.Attachment(ctx, "up1", "a1"); err != nil {
+		t.Errorf("attachment: %v", err)
+	}
+	if _, err := repo.Attachment(ctx, "up1", "a2"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("another account's attachment: %v", err)
+	}
+}

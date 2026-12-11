@@ -143,6 +143,12 @@ type Deps struct {
 	NotificationRepo      repository.NotificationRepository
 	NotificationRetention time.Duration
 
+	// FeedbackRepo backs the cleanup_feedback_attachments sweep, which also
+	// deletes files uploaded but never sent after FeedbackOrphanAfter. A nil
+	// repo makes it a no-op.
+	FeedbackRepo        repository.FeedbackRepository
+	FeedbackOrphanAfter time.Duration
+
 	// The weekly report jobs. A nil Store or Collector makes them no-ops.
 	WeeklyReport WeeklyReportDeps
 

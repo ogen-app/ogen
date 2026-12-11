@@ -664,12 +664,18 @@ func (h *PostAttachmentsHandler) addDisplayCopy(ctx context.Context, att *models
 // original and the clean key. On any failure the partial cleaned object is
 // dropped too, so no orphaned bytes remain.
 func (h *PostAttachmentsHandler) stripImage(ctx context.Context, origKey, cleanKey, mime, filename string) (*imageclient.PrepareAttachmentResult, error) {
-	getURL, gerr := h.storage.PresignedGetURL(ctx, origKey, PresignedURLTTL)
-	putURL, perr := h.storage.PresignedPutURL(ctx, cleanKey, mime, PresignedURLTTL)
+	return stripImageMetadata(ctx, h.storage, h.image, origKey, cleanKey, mime, filename)
+}
+
+// stripImageMetadata is stripImage over any storage and image-service
+// client. Upload rejects come back as *attachmentReject.
+func stripImageMetadata(ctx context.Context, store storage.Storage, image ImagePreparer, origKey, cleanKey, mime, filename string) (*imageclient.PrepareAttachmentResult, error) {
+	getURL, gerr := store.PresignedGetURL(ctx, origKey, PresignedURLTTL)
+	putURL, perr := store.PresignedPutURL(ctx, cleanKey, mime, PresignedURLTTL)
 	if gerr != nil || perr != nil {
-		return nil, fmt.Errorf("post_attachments: presign image transfer: get=%v put=%v", gerr, perr)
+		return nil, fmt.Errorf("strip image: presign transfer: get=%v put=%v", gerr, perr)
 	}
-	prep, err := h.image.PrepareAttachment(ctx, imageclient.PrepareAttachmentOptions{
+	prep, err := image.PrepareAttachment(ctx, imageclient.PrepareAttachmentOptions{
 		SourceURL:     getURL,
 		DestPutURL:    putURL,
 		StripMetadata: true,
@@ -677,11 +683,11 @@ func (h *PostAttachmentsHandler) stripImage(ctx context.Context, origKey, cleanK
 		Filename:      filename,
 	})
 	if err != nil {
-		_ = h.storage.Delete(ctx, cleanKey)
+		_ = store.Delete(ctx, cleanKey)
 		return nil, imagePrepareReject(err)
 	}
 	if prep.RejectedReason != "" {
-		_ = h.storage.Delete(ctx, cleanKey)
+		_ = store.Delete(ctx, cleanKey)
 		// A structured verdict from the service, carried with its own message.
 		return nil, rejectUpload(fiber.StatusBadRequest, models.UploadCodeInvalidFile, prep.RejectedReason)
 	}

@@ -80,6 +80,33 @@ type FeedbackRepository interface {
 	TenantRefs(ctx context.Context, campaignID, postID string) (campaign, post bool, err error)
 	// Settings reads the platform's feedback settings.
 	Settings(ctx context.Context) (models.FeedbackSettings, error)
+
+	// PendingUpload loads a feedback upload the user presigned in the
+	// context's tenant; sql.ErrNoRows when there is none.
+	PendingUpload(ctx context.Context, uploadID, userID string) (*models.PendingUpload, error)
+	// FinalizeAttachment consumes the upload's pending record and inserts
+	// att, unbound, in one transaction: ErrPendingUploadGone when the record
+	// is gone (swept, or finalized concurrently).
+	FinalizeAttachment(ctx context.Context, uploadID string, att *models.FeedbackAttachment) error
+	// Attachment loads one of the account's attachments; sql.ErrNoRows when
+	// there is none.
+	Attachment(ctx context.Context, id, accountID string) (*models.FeedbackAttachment, error)
+	// AttachmentsToPurge lists up to limit sent attachments created before
+	// cutoff and not yet purged, oldest first. Under a system context it
+	// spans every tenant.
+	AttachmentsToPurge(ctx context.Context, cutoff time.Time, limit int) ([]models.FeedbackAttachment, error)
+	// OrphanAttachments lists up to limit attachments never sent and created
+	// before cutoff, oldest first. Under a system context it spans every
+	// tenant.
+	OrphanAttachments(ctx context.Context, cutoff time.Time, limit int) ([]models.FeedbackAttachment, error)
+	// PurgeAttachment marks a sent attachment purged and runs remove under the
+	// row's lock; a remove error rolls the mark back. False when it was
+	// already purged.
+	PurgeAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error)
+	// DeleteOrphanAttachment deletes an attachment that is still unsent and
+	// runs remove under the row's lock; a remove error rolls the delete back.
+	// False when it was sent or deleted meanwhile.
+	DeleteOrphanAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error)
 }
 
 type feedbackRepository struct {
@@ -245,4 +272,107 @@ func (r *feedbackRepository) Settings(ctx context.Context) (models.FeedbackSetti
 		return models.DefaultFeedbackSettings(), nil
 	}
 	return s, err
+}
+
+func (r *feedbackRepository) PendingUpload(ctx context.Context, uploadID, userID string) (*models.PendingUpload, error) {
+	u := new(models.PendingUpload)
+	err := r.db.NewSelect().Model(u).
+		Where("pu.id = ?", uploadID).
+		Where("pu.created_by = ?", userID).
+		Where("pu.post_id IS NULL").
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+func (r *feedbackRepository) FinalizeAttachment(ctx context.Context, uploadID string, att *models.FeedbackAttachment) error {
+	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewDelete().Model((*models.PendingUpload)(nil)).Where("pu.id = ?", uploadID).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrPendingUploadGone
+		}
+		_, err = tx.NewInsert().Model(att).ExcludeColumn("created_at").Returning("created_at").Exec(ctx)
+		return err
+	})
+}
+
+func (r *feedbackRepository) Attachment(ctx context.Context, id, accountID string) (*models.FeedbackAttachment, error) {
+	a := new(models.FeedbackAttachment)
+	err := r.db.NewSelect().Model(a).
+		Where("fba.id = ?", id).
+		Where("fba.account_id = ?", accountID).
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (r *feedbackRepository) AttachmentsToPurge(ctx context.Context, cutoff time.Time, limit int) ([]models.FeedbackAttachment, error) {
+	var rows []models.FeedbackAttachment
+	err := r.db.NewSelect().Model(&rows).
+		Where("fba.feedback_id IS NOT NULL").
+		Where("fba.purged_at IS NULL").
+		Where("fba.created_at < ?", cutoff).
+		OrderExpr("fba.created_at, fba.id").
+		Limit(limit).
+		Scan(ctx)
+	return rows, err
+}
+
+func (r *feedbackRepository) OrphanAttachments(ctx context.Context, cutoff time.Time, limit int) ([]models.FeedbackAttachment, error) {
+	var rows []models.FeedbackAttachment
+	err := r.db.NewSelect().Model(&rows).
+		Where("fba.feedback_id IS NULL").
+		Where("fba.created_at < ?", cutoff).
+		OrderExpr("fba.created_at, fba.id").
+		Limit(limit).
+		Scan(ctx)
+	return rows, err
+}
+
+func (r *feedbackRepository) PurgeAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error) {
+	return r.settleAttachment(ctx, a, remove, func(ctx context.Context, tx bun.Tx) (sql.Result, error) {
+		return tx.NewUpdate().Model((*models.FeedbackAttachment)(nil)).
+			Set("purged_at = now()").
+			Where("fba.id = ?", a.ID).
+			Where("fba.purged_at IS NULL").
+			Exec(ctx)
+	})
+}
+
+func (r *feedbackRepository) DeleteOrphanAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error) {
+	return r.settleAttachment(ctx, a, remove, func(ctx context.Context, tx bun.Tx) (sql.Result, error) {
+		return tx.NewDelete().Model((*models.FeedbackAttachment)(nil)).
+			Where("fba.id = ?", a.ID).
+			Where("fba.feedback_id IS NULL").
+			Exec(ctx)
+	})
+}
+
+// settleAttachment runs change on a's row in its tenant and, when it touched
+// the row, remove under that row's lock: a remove error rolls change back.
+func (r *feedbackRepository) settleAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error, change func(context.Context, bun.Tx) (sql.Result, error)) (bool, error) {
+	ctx = tenantctx.With(ctx, a.TenantID)
+	var done bool
+	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		res, err := change(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		if err := remove(ctx); err != nil {
+			return err
+		}
+		done = true
+		return nil
+	})
+	return done && err == nil, err
 }
