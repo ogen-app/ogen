@@ -153,6 +153,9 @@ type Finding struct {
 	// from and to are the days a gap or a goal period covers, both
 	// included; zero on a finding about posts.
 	from, to time.Time
+	// since is a gap's first quiet day: before from when the silence began
+	// before today.
+	since time.Time
 }
 
 // PostRef is a finding's post: its title, and its day in the campaign's
@@ -165,8 +168,8 @@ type PostRef struct {
 
 // Check returns the campaign's calendar findings, warnings first. ideas
 // maps a post to the ideas it was made from, in order. now is the clock
-// "soon" reads; a post's date is its day in the campaign's timezone, and the
-// campaign's start and end are calendar dates already.
+// "soon" and the silences read; a post's date is its day in the campaign's
+// timezone, and the campaign's start and end are calendar dates already.
 func Check(c *models.Campaign, posts []models.Post, ideas map[string][]models.LinkedIdea, now time.Time) []Finding {
 	loc := Location(c)
 	day := func(t time.Time) time.Time {
@@ -251,12 +254,8 @@ func cutGap(f Finding, from, to time.Time) Finding {
 	if a.Equal(f.from) && b.Equal(f.to) {
 		return f
 	}
-	f.Message = fmt.Sprintf("nothing is planned from %s to %s", a.Format("2 Jan"), b.Format("2 Jan"))
-	if a.Equal(b) {
-		f.Message = "nothing is planned on " + a.Format("2 Jan")
-	}
-	f.Detail = fmt.Sprintf("The calendar is empty from %s to %s, %d days; the longest quiet the check lets pass is %d days.",
-		f.from.Format("2 Jan"), f.to.Format("2 Jan"), days(f.from, f.to)+1, GapDays)
+	f.Message = gapMessage(a, b)
+	f.Detail = quietFor(f.since, f.to)
 	f.Fixes = slices.Clone(f.Fixes)
 	for i := range f.Fixes {
 		if f.Fixes[i].Kind == FixPlanWindow {
@@ -268,7 +267,9 @@ func cutGap(f Finding, from, to time.Time) Finding {
 
 // dateChecks are the findings about the posts' dates: due soon and not
 // ready, outside the campaign, on a day it doesn't publish, crowded days,
-// and silences.
+// and silences. A silence is the campaign's days with nothing gone out
+// before today and nothing planned from today on; one longer than GapDays
+// is reported from today, as only those days can still be filled.
 func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) time.Time, today time.Time) []Finding {
 	var out []Finding
 	redistribute := Fix{Kind: FixRedistribute, Title: "Even out the calendar"}
@@ -287,13 +288,18 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 	// movableCrowd marks the crowded days holding a post a redistribution
 	// can move.
 	movableCrowd := map[string]bool{}
-	var scheduled []time.Time
+	var filled []time.Time
 	for _, p := range posts {
-		if p.ScheduledAt == nil || p.Status == models.PostStatusPublished {
+		if p.ScheduledAt == nil {
 			continue
 		}
 		d := day(*p.ScheduledAt)
-		scheduled = append(scheduled, d)
+		if !d.Before(today) || wentOut(p.Status) {
+			filled = append(filled, d)
+		}
+		if p.Status == models.PostStatusPublished {
+			continue
+		}
 		movable := reschedule.Eligible(p.Status)
 		if dated && movable && (d.Before(start) || d.After(end)) {
 			outside = append(outside, p.ID)
@@ -325,14 +331,58 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 	}
 	out = append(out, crowded(crowd, movableCrowd, redistribute)...)
 	if dated {
-		for _, g := range gaps(start, end, scheduled) {
-			out = append(out, Finding{Code: CodeGap, Severity: SeverityInfo, from: g[0], to: g[1],
-				Message: fmt.Sprintf("nothing is planned from %s to %s", g[0].Format("2 Jan"), g[1].Format("2 Jan")),
-				Detail:  fmt.Sprintf("%d days with nothing on the calendar; the longest quiet the check lets pass is %d days.", days(g[0], g[1])+1, GapDays),
-				Fixes:   []Fix{{Kind: FixPlanWindow, Title: "Plan ideas for these days", From: g[0].Format(time.DateOnly), To: g[1].Format(time.DateOnly)}}})
-		}
+		out = append(out, silences(start, end, filled, today)...)
 	}
 	return out
+}
+
+// silences are the gap findings of the campaign's days start..end with
+// filled days, each reported from today; one over before today is none.
+func silences(start, end time.Time, filled []time.Time, today time.Time) []Finding {
+	var out []Finding
+	for _, g := range gaps(start, end, filled) {
+		if g[1].Before(today) {
+			continue
+		}
+		from := later(g[0], today)
+		f := Finding{Code: CodeGap, Severity: SeverityInfo, from: from, to: g[1], since: g[0],
+			// The whole silence keys the gap, so it keeps its key as today
+			// moves through it.
+			scope:   g[0].Format(time.DateOnly) + g[1].Format(time.DateOnly),
+			Message: gapMessage(from, g[1]),
+			Detail:  fmt.Sprintf("%d days with nothing on the calendar; the longest quiet the check lets pass is %d days.", days(g[0], g[1])+1, GapDays),
+			Fixes:   []Fix{{Kind: FixPlanWindow, Title: "Plan ideas for these days", From: from.Format(time.DateOnly), To: g[1].Format(time.DateOnly)}}}
+		if from.After(g[0]) {
+			f.Detail = quietFor(g[0], g[1])
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// wentOut tells whether a post dated before today fills its day: it was
+// published, or was set to go out and may have without its status catching
+// up. One that failed, wasn't published, or never got ready didn't.
+func wentOut(s models.PostStatus) bool {
+	switch s {
+	case models.PostStatusPublished, models.PostStatusScheduled, models.PostStatusScheduledForManualPublish:
+		return true
+	}
+	return false
+}
+
+// gapMessage names a gap's days, from..to.
+func gapMessage(from, to time.Time) string {
+	if from.Equal(to) {
+		return "nothing is planned on " + from.Format("2 Jan")
+	}
+	return fmt.Sprintf("nothing is planned from %s to %s", from.Format("2 Jan"), to.Format("2 Jan"))
+}
+
+// quietFor is the detail of a gap shown in part: the whole silence.
+func quietFor(from, to time.Time) string {
+	return fmt.Sprintf("The calendar is empty from %s to %s, %d days; the longest quiet the check lets pass is %d days.",
+		from.Format("2 Jan"), to.Format("2 Jan"), days(from, to)+1, GapDays)
 }
 
 // crowded is a finding per platform day holding more than CrowdedPerDay

@@ -6,6 +6,7 @@ package packs
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/firebase/genkit/go/ai"
 
@@ -147,6 +148,8 @@ type Deps struct {
 	ProposalThreshold int
 	// DraftMax caps the posts one draft request writes.
 	DraftMax int
+	// Now is the clock the calendar check reads; nil is the wall clock.
+	Now func() time.Time
 }
 
 // All returns the packs whose services are set, in a fixed order: the order

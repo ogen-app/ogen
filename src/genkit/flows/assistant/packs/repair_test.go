@@ -113,7 +113,9 @@ func repairDeps() (Deps, *memPosts, *memDismissals) {
 	}}
 	dismissals := &memDismissals{keys: map[string]bool{}}
 	d := Deps{Campaigns: &memCampaigns{c: camp}, Posts: posts, Dismissals: dismissals,
-		Campaign: &assistant.Pack{Name: "campaign"}}
+		Campaign: &assistant.Pack{Name: "campaign"},
+		// Before the campaign and its posts, so all its days are ahead.
+		Now: func() time.Time { return *day("2027-02-10") }}
 	return d, posts, dismissals
 }
 
@@ -696,8 +698,8 @@ func TestCheckCalendar_DaysOnScreen(t *testing.T) {
 func TestCheckCalendar_FilterHidesPosts(t *testing.T) {
 	d, posts, _ := repairDeps()
 	// A draft due within the week on screen, which the filter hides.
-	posts.posts = append(posts.posts, models.Post{ID: "p4", Title: "Soon", Status: models.PostStatusDraft, PlatformID: "li", ScheduledAt: new(time.Now().UTC().AddDate(0, 0, 1))})
-	today := time.Now().UTC()
+	today := d.Now()
+	posts.posts = append(posts.posts, models.Post{ID: "p4", Title: "Soon", Status: models.PostStatusDraft, PlatformID: "li", ScheduledAt: new(today.AddDate(0, 0, 1))})
 	from, to := today.AddDate(0, 0, -1).Format(time.DateOnly), today.AddDate(0, 0, 5).Format(time.DateOnly)
 
 	soon := func(f FindingOut) bool {

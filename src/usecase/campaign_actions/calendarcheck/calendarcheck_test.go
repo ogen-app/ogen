@@ -54,7 +54,7 @@ func TestCheck(t *testing.T) {
 		{ID: "draft", Title: "Draft", Status: models.PostStatusDraft, PlatformID: "x", ScheduledAt: at("2026-12-03T09:00")},
 		// Scheduled outside the window but committed: not movable, not flagged.
 		{ID: "committed", Status: models.PostStatusScheduled, PlatformID: "x", ScheduledAt: at("2026-11-20T09:00")},
-		// Published posts never count.
+		// Published: in no finding, but it fills its day.
 		{ID: "pub", Status: models.PostStatusPublished, PlatformID: "x", ScheduledAt: at("2026-12-12T09:00")},
 	}
 	got := Check(campaign(), posts, nil, now)
@@ -72,7 +72,7 @@ func TestCheck(t *testing.T) {
 	if f := find(got, CodeDisabledDay); !slices.Equal(f.PostIDs, []string{"sat"}) || f.Detail != "The campaign doesn't publish on Saturdays." {
 		t.Fatalf("disabled day = %+v", f)
 	}
-	if f := find(got, CodeGap); f.Detail != "23 days with nothing on the calendar; the longest quiet the check lets pass is 7 days." {
+	if f := find(got, CodeGap); f.Detail != "19 days with nothing on the calendar; the longest quiet the check lets pass is 7 days." {
 		t.Fatalf("gap detail = %q", f.Detail)
 	}
 	if f := find(got, CodeCrowdedDay); !slices.Equal(f.PostIDs, []string{"c1", "c2", "c3"}) {
@@ -81,8 +81,9 @@ func TestCheck(t *testing.T) {
 	if f := find(got, CodeUnwrittenSoon); f.Fixes[0].Kind != FixOpenPost || f.Fixes[0].PostID != "theses" {
 		t.Fatalf("unwritten = %+v", f)
 	}
-	// The silence after the 8th: the published post doesn't fill it.
-	if f := find(got, CodeGap); f.Severity != SeverityInfo || f.Fixes[0].From != "2026-12-09" || f.Fixes[0].To != "2026-12-31" {
+	// The silence after the published post on the 12th; the four days
+	// before it are too few to be one.
+	if f := find(got, CodeGap); f.Severity != SeverityInfo || f.Fixes[0].From != "2026-12-13" || f.Fixes[0].To != "2026-12-31" {
 		t.Fatalf("gap = %+v", f)
 	}
 
@@ -111,6 +112,78 @@ func TestCheck_LocalCampaignKeepsItsDates(t *testing.T) {
 	}
 	if f := find(got, CodeGap); f == nil || f.Fixes[0].From != "2026-12-02" || f.Fixes[0].To != "2026-12-30" {
 		t.Fatalf("gap = %+v", f)
+	}
+}
+
+// A silence is what went out before today and what is planned from today;
+// one is reported only from today, and keeps its key as today moves.
+func TestCheck_GapsFromToday(t *testing.T) {
+	post := func(id string, s models.PostStatus, date string) models.Post {
+		return models.Post{ID: id, Status: s, PlatformID: "li", ScheduledAt: at(date + "T09:00")}
+	}
+	ahead := []models.Post{
+		post("a1", models.PostStatusDraft, "2026-12-22"),
+		post("a2", models.PostStatusDraft, "2026-12-27"),
+		post("a3", models.PostStatusDraft, "2026-12-31"),
+	}
+	gapAt := func(posts []models.Post, now string) *Finding {
+		return find(Check(campaign(), posts, nil, *at(now + "T08:00")), CodeGap)
+	}
+
+	// Nothing until the 13th, all of it past.
+	past := append([]models.Post{post("p1", models.PostStatusPublished, "2026-12-13"), post("p2", models.PostStatusScheduled, "2026-12-18")}, ahead...)
+	if f := gapAt(past, "2026-12-20"); f != nil {
+		t.Fatalf("a past silence = %+v", f)
+	}
+
+	// Published every few days fills the days they went out.
+	var published []models.Post
+	for _, d := range []string{"2026-12-01", "2026-12-05", "2026-12-09", "2026-12-13", "2026-12-17"} {
+		published = append(published, post("pub"+d, models.PostStatusPublished, d))
+	}
+	if f := gapAt(append(published, ahead...), "2026-12-20"); f != nil {
+		t.Fatalf("published posts left a silence = %+v", f)
+	}
+
+	// A post that failed or never got ready fills nothing before today: the
+	// silence since the 1st runs to the 21st, reported from today.
+	quiet := append([]models.Post{
+		post("first", models.PostStatusPublished, "2026-12-01"),
+		post("failed", models.PostStatusFailed, "2026-12-05"),
+		post("stale", models.PostStatusDraft, "2026-12-15"),
+	}, ahead...)
+	f := gapAt(quiet, "2026-12-20")
+	if f == nil || f.Message != "nothing is planned from 20 Dec to 21 Dec" || f.Fixes[0].From != "2026-12-20" || f.Fixes[0].To != "2026-12-21" {
+		t.Fatalf("gap = %+v", f)
+	}
+	if f.Detail != "The calendar is empty from 2 Dec to 21 Dec, 20 days; the longest quiet the check lets pass is 7 days." {
+		t.Fatalf("gap detail = %q", f.Detail)
+	}
+
+	// Quiet from 5 days ago to 10 days ahead: reported from today, under the
+	// key it had before it began.
+	running := []models.Post{post("went", models.PostStatusPublished, "2026-12-09"), post("next", models.PostStatusDraft, "2026-12-26"), post("last", models.PostStatusDraft, "2026-12-31")}
+	f = gapAt(running, "2026-12-15")
+	if f == nil || f.Message != "nothing is planned from 15 Dec to 25 Dec" || f.Fixes[0].From != "2026-12-15" || f.Fixes[0].To != "2026-12-25" {
+		t.Fatalf("gap = %+v", f)
+	}
+	before, yesterday := gapAt(running, "2026-12-10"), gapAt(running, "2026-12-14")
+	if before.Fixes[0].From != "2026-12-10" || before.Key != f.Key || yesterday.Key != f.Key {
+		t.Fatalf("keys moved with today: %s, %s, %s", before.Key, yesterday.Key, f.Key)
+	}
+	// Cut to a week on screen, it keeps the whole silence in its detail.
+	in, _ := Within([]Finding{*f}, *at("2026-12-14T00:00"), *at("2026-12-20T00:00"), nil)
+	if len(in) != 1 || in[0].Message != "nothing is planned from 15 Dec to 20 Dec" || !strings.HasPrefix(in[0].Detail, "The calendar is empty from 10 Dec to 25 Dec, 16 days") {
+		t.Fatalf("cut = %+v", in)
+	}
+	// A week before today has no part of it.
+	if in, _ = Within([]Finding{*f}, *at("2026-12-07T00:00"), *at("2026-12-13T00:00"), nil); len(in) != 0 {
+		t.Fatalf("a past week = %+v", in)
+	}
+
+	// Once the campaign is over, nothing is left to plan.
+	if f := gapAt(nil, "2027-01-05"); f != nil {
+		t.Fatalf("an ended campaign = %+v", f)
 	}
 }
 
