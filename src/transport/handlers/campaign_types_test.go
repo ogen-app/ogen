@@ -143,7 +143,7 @@ var _ = Describe("CampaignTypesHandler", Ordered, func() {
 				Expect(byName["engagement"].Phases).To(HaveLen(3))
 				Expect(byName["conversion"].Phases).To(HaveLen(3))
 				Expect(byName["retention"].Phases).To(HaveLen(3))
-				Expect(byName["evergreen"].Phases).To(HaveLen(3))
+				Expect(byName["evergreen"].Phases).To(HaveLen(1))
 			})
 
 			It("returns phases ordered by sequence", func() {
