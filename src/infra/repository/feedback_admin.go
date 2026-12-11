@@ -126,6 +126,29 @@ type FeedbackAdminRepository interface {
 	Attachments(ctx context.Context, feedbackID string) ([]models.FeedbackAttachment, error)
 	// Attachment loads one attachment; sql.ErrNoRows when there is none.
 	Attachment(ctx context.Context, id string) (*models.FeedbackAttachment, error)
+	// ByIDs loads items by id, oldest first.
+	ByIDs(ctx context.Context, ids []string) ([]FeedbackAdminRow, error)
+	// Followers lists the items merged into any of rootIDs.
+	Followers(ctx context.Context, rootIDs []string) ([]FeedbackAdminRow, error)
+
+	// SetStatus moves items in one transaction, each under its row lock.
+	SetStatus(ctx context.Context, ids []string, ch FeedbackStatusChange) ([]FeedbackChange, error)
+	// MarkDuplicate merges ids into the root of originalID and returns the
+	// root: sql.ErrNoRows for an unknown original, ErrFeedbackMergeIntoSelf
+	// when the root is one of ids.
+	MarkDuplicate(ctx context.Context, ids []string, originalID string, a FeedbackActor, notifying bool) (string, []FeedbackChange, error)
+	// Assign sets or, with email "", clears the assignee.
+	Assign(ctx context.Context, ids []string, email string, a FeedbackActor) ([]FeedbackChange, error)
+	// SetTags replaces an item's tags; sql.ErrNoRows for an unknown item.
+	SetTags(ctx context.Context, id string, tags []string, a FeedbackActor) error
+	// AddMessage stores a reply or note and, with next, a status change in the
+	// same transaction; sql.ErrNoRows for an unknown item.
+	AddMessage(ctx context.Context, nm FeedbackNewMessage, next *FeedbackStatusChange) (*models.FeedbackMessage, *FeedbackChange, error)
+	// EditMessage replaces a message's body within window of its creation, by
+	// its author only.
+	EditMessage(ctx context.Context, id, body string, a FeedbackActor, window time.Duration) (*models.FeedbackMessage, error)
+	// SetIssueLinks records Linear issue links in mode.
+	SetIssueLinks(ctx context.Context, ids []string, links []models.FeedbackIssueLink, mode FeedbackLinkMode, a FeedbackActor) ([]FeedbackChange, error)
 }
 
 type feedbackAdminRepository struct {

@@ -47,6 +47,9 @@ type SendEmailTask struct {
 	// rides the job so every owner's email carries the numbers built once by
 	// build_weekly_report. Nil for every other template.
 	Report *models.WeeklyReportView `json:"report,omitempty"`
+	// Feedback is the items a feedback email lists. Nil for every other
+	// template.
+	Feedback *models.FeedbackEmailView `json:"feedback,omitempty"`
 }
 
 // Kind implements JobArgs.
@@ -205,6 +208,7 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 
 	data := templateData(rcpt, dep.AppBaseURL, unsubURL, t.Vars)
 	data.Report = t.Report
+	data.Feedback = t.Feedback
 
 	rendered, err := templates.Render(tmpl, data)
 	if err != nil {

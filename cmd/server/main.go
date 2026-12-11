@@ -47,6 +47,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/telemetry"
 	grpcserver "github.com/ogen-app/ogen/src/transport/grpc/server"
 	"github.com/ogen-app/ogen/src/transport/server"
+	"github.com/ogen-app/ogen/src/usecase/feedback"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/receipts"
 )
@@ -142,7 +143,7 @@ func run(cfg *config.Config) error {
 		return fmt.Errorf("init server: %w", err)
 	}
 
-	if gs := startInternalGRPC(cfg, db, store, hub); gs != nil {
+	if gs := startInternalGRPC(cfg, db, analyticsDB, store, hub); gs != nil {
 		defer stopGRPC(gs, shutdownGrace)
 	}
 
@@ -232,21 +233,29 @@ func initSecrets(ctx context.Context, cfg *config.Config, db *bun.DB) (secrets.S
 // only when both an address and an auth token are configured, and any failure
 // is logged and non-fatal so the primary HTTP surface still comes up. It
 // returns the running server, or nil when it is disabled or failed to start.
-// feedbackAdmin is what FeedbackAdminService reads with. Without object
-// storage, attachment URLs are left out.
-func feedbackAdmin(cfg *config.Config, db *bun.DB) grpcserver.FeedbackAdmin {
+// feedbackAdmin is what FeedbackAdminService reads and writes with. Without
+// object storage, attachment URLs are left out; without the analytics DB,
+// admin changes aren't added to the workspaces' activity feeds.
+func feedbackAdmin(cfg *config.Config, db, analyticsDB *bun.DB, hub eventhub.Hub, emails feedback.Emailer) grpcserver.FeedbackAdmin {
 	objects, err := storage.New(cfg)
 	if err != nil {
 		slog.Error("feedback admin: storage init failed; attachment urls disabled", logging.AttrComponent, "boot", logging.AttrError, err)
 	}
+	repo := repository.NewFeedbackAdminRepository(db)
+	var activity feedback.ActivityWriter
+	if analyticsDB != nil {
+		activity = repository.NewActivityRepository(analyticsDB)
+	}
+	notifier := notify.New(repository.NewNotificationRepository(db), hub)
 	return grpcserver.FeedbackAdmin{
-		Repo:       repository.NewFeedbackAdminRepository(db),
+		Repo:       repo,
 		Storage:    objects,
 		PublicRead: cfg.StoragePublicRead,
+		Admin:      feedback.NewAdmin(repo, repository.NewFeedbackRepository(db), notifier, emails, activity, cfg.AppBaseURL),
 	}
 }
 
-func startInternalGRPC(cfg *config.Config, db *bun.DB, store secrets.Store, hub eventhub.Hub) *grpc.Server {
+func startInternalGRPC(cfg *config.Config, db, analyticsDB *bun.DB, store secrets.Store, hub eventhub.Hub) *grpc.Server {
 	if cfg.GRPCAddr == "" || cfg.GRPCAuthToken == "" {
 		return nil
 	}
@@ -299,7 +308,7 @@ func startInternalGRPC(cfg *config.Config, db *bun.DB, store secrets.Store, hub 
 		AdminEmailEnqueuer: adminEmailEnqueuer,
 		HarborBaseURL:      cfg.HarborBaseURL,
 		Announcements:      repository.NewAnnouncementRepository(db),
-		Feedback:           feedbackAdmin(cfg, db),
+		Feedback:           feedbackAdmin(cfg, db, analyticsDB, hub, adminEmailEnqueuer),
 		Billing:            billingAdmin,
 		TenantInvites:      server.NewSignupAccessService(db, cfg, adminEmailEnqueuer),
 		Receipts:           receiptSvc,

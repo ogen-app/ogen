@@ -1,0 +1,15 @@
+Hi [[ .Name ]],
+
+[[ with .Feedback ]][[ if eq (len .Items) 1 ]]There's an update on your feedback.[[ else ]]There are updates on [[ len .Items ]] of your reports.[[ end ]]
+[[ range .Items ]]
+[[ .DisplayID ]] · [[ .Title ]]
+[[ .Label ]][[ if .Reason ]]: [[ .Reason ]][[ end ]]
+[[ if .Message ]]
+[[ .MessageAuthor ]]:
+[[ .Message ]]
+[[ end ]]
+See it: [[ .URL ]]
+[[ end ]][[ end ]]
+Thanks for helping us make Ogen better.
+
+— The Ogen team
