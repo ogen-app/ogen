@@ -23103,6 +23103,10 @@ const docTemplate = `{
                 "idea_counts": {
                     "$ref": "#/definitions/models.AssetIdeaCounts"
                 },
+                "ideas_off": {
+                    "description": "IdeasOff means the owner turned ideas off for the asset, so it gets no\nnew analysis or ideas.",
+                    "type": "boolean"
+                },
                 "kind": {
                     "type": "string",
                     "enum": [

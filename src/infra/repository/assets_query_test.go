@@ -322,10 +322,16 @@ func TestAssetQuery_ArchivedCampaign(t *testing.T) {
 
 func TestAssetQuery_RowShape(t *testing.T) {
 	fx := seedAssetQueryFixture(t)
+	if _, err := fx.db.NewUpdate().TableExpr("assets").Set("ideas_off = true").Where("id = ?", fxNote).Exec(fx.ctx); err != nil {
+		t.Fatal(err)
+	}
 	res := fx.run(t, models.AssetQuery{})
 	byID := map[string]models.AssetListItem{}
 	for _, a := range res.Assets {
 		byID[a.ID] = a
+	}
+	if !byID[fxNote].IdeasOff || byID[fxPDF].IdeasOff {
+		t.Errorf("ideas_off: note %v, pdf %v; want only the note's off", byID[fxNote].IdeasOff, byID[fxPDF].IdeasOff)
 	}
 	pdf := byID[fxPDF]
 	if pdf.Kind != models.AssetKindPDF || pdf.File == nil || *pdf.File.PageCount != 12 || pdf.File.ChecksumSHA256 != fxChecksum {
