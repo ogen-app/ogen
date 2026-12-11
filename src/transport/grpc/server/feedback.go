@@ -39,6 +39,8 @@ type FeedbackAdmin struct {
 	Repo       repository.FeedbackAdminRepository
 	Storage    storage.Storage
 	PublicRead bool
+	// Admin is the write side; nil leaves the writes Unimplemented.
+	Admin *feedback.Admin
 }
 
 // feedbackAdminService serves Harbor's feedback inbox across every
@@ -249,16 +251,18 @@ func (s *feedbackAdminService) timeline(ctx context.Context, id string) ([]*feed
 		e  *feedbackv1.TimelineEntry
 	}
 	entries := make([]entry, 0, len(t.Messages)+len(t.Events))
-	for i := range t.Messages {
-		m := &t.Messages[i]
-		entries = append(entries, entry{m.CreatedAt, &feedbackv1.TimelineEntry{Entry: &feedbackv1.TimelineEntry_Message{Message: feedbackMessage(m)}}})
-	}
+	// Events go first, so a change and the reply written with it (same
+	// time) read as the change, then the reply that explains it.
 	for i := range t.Events {
 		ev, err := feedbackEvent(&t.Events[i])
 		if err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry{t.Events[i].CreatedAt, &feedbackv1.TimelineEntry{Entry: &feedbackv1.TimelineEntry_Event{Event: ev}}})
+	}
+	for i := range t.Messages {
+		m := &t.Messages[i]
+		entries = append(entries, entry{m.CreatedAt, &feedbackv1.TimelineEntry{Entry: &feedbackv1.TimelineEntry_Message{Message: feedbackMessage(m)}}})
 	}
 	slices.SortStableFunc(entries, func(a, b entry) int { return a.at.Compare(b.at) })
 	out := make([]*feedbackv1.TimelineEntry, 0, len(entries))

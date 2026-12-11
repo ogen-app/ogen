@@ -37,6 +37,10 @@ const (
 	// KeyWeeklyReport is the Monday report to workspace owners. Its body
 	// ranges over Data.Report, the stored report snapshot.
 	KeyWeeklyReport = "weekly_report"
+	// KeyFeedbackStatus tells a tester their feedback was fixed, shipped,
+	// answered, thanked for or not planned. Its body ranges over
+	// Data.Feedback.Items.
+	KeyFeedbackStatus = "feedback_status"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -115,6 +119,9 @@ type Data struct {
 	// already formatted. UnsubscribeURL carries its weekly-report opt-out link.
 	// Nil for every other template.
 	Report *models.WeeklyReportView
+	// Feedback is a feedback email's items, already worded. Nil for every
+	// other template.
+	Feedback *models.FeedbackEmailView
 	// Message is the operator's optional personal note on a tester invite;
 	// the tenant_invite template drops its block when empty. InviteURL and
 	// ExpiresAt carry the signup link and its expiry date.
@@ -271,6 +278,16 @@ func adminTenantRegisteredVars() models.StringMap {
 	}
 }
 
+// feedbackVars documents the feedback templates' placeholders.
+func feedbackVars() models.StringMap {
+	m := transactionalVars()
+	m["Feedback"] = "The items the email is about: .Items, each with DisplayID, Title, Label, Reason, Message, MessageAuthor and URL."
+	return m
+}
+
+// feedbackStatusSubject names the one item, or counts several.
+const feedbackStatusSubject = `[[ with .Feedback ]][[ if eq (len .Items) 1 ]][[ with index .Items 0 ]][[ .Label ]]: [[ .Title ]][[ end ]][[ else ]]Updates on [[ len .Items ]] of your reports[[ end ]][[ end ]]`
+
 // weeklyReportVars documents the weekly_report template's placeholders.
 func weeklyReportVars() models.StringMap {
 	m := transactionalVars()
@@ -310,6 +327,7 @@ var defaultSpecs = []defaultSpec{
 	{KeyBillingReentryRequired, models.EmailKindTransactional, "Please choose your Ogen plan again", transactionalVars()},
 	{KeyAdminTenantRegistered, models.EmailKindTransactional, "New tenant registered: [[ .WorkspaceName ]]", adminTenantRegisteredVars()},
 	{KeyWeeklyReport, models.EmailKindTransactional, weeklyReportSubject, weeklyReportVars()},
+	{KeyFeedbackStatus, models.EmailKindTransactional, feedbackStatusSubject, feedbackVars()},
 }
 
 // Defaults returns the built-in default templates, reading each body from the

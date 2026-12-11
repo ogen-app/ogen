@@ -316,6 +316,30 @@ func (e *Enqueuer) EnqueueWeeklyReportEmail(ctx context.Context, userID, tenantI
 	}, nil)
 }
 
+// EnqueueFeedbackEmail queues a feedback email to a tester: templateKey is
+// templates.KeyFeedbackStatus or the reply template, view the items it lists.
+// key deduplicates the send.
+func (e *Enqueuer) EnqueueFeedbackEmail(ctx context.Context, userID, tenantID, templateKey, key string, view models.FeedbackEmailView) error {
+	return e.insert(ctx, feedbackEmail(userID, tenantID, templateKey, key, view), nil)
+}
+
+// EnqueueFeedbackEmailTx is EnqueueFeedbackEmail inside tx, so the email is
+// queued only if the change it reports commits.
+func (e *Enqueuer) EnqueueFeedbackEmailTx(ctx context.Context, tx *sql.Tx, userID, tenantID, templateKey, key string, view models.FeedbackEmailView) error {
+	return e.insertTx(ctx, tx, feedbackEmail(userID, tenantID, templateKey, key, view), nil)
+}
+
+func feedbackEmail(userID, tenantID, templateKey, key string, view models.FeedbackEmailView) SendEmailTask {
+	return SendEmailTask{
+		UserID:         userID,
+		TenantID:       tenantID,
+		TemplateKey:    templateKey,
+		EmailKind:      models.EmailKindTransactional,
+		IdempotencyKey: key,
+		Feedback:       &view,
+	}
+}
+
 // EnqueueNotifyHarborTenantRegisteredTx enqueues the CON-229 "notify Harbor a
 // new tenant registered" webhook job inside the signup transaction, so the
 // operator notification fires iff the tenant commits. A nil enqueuer is a no-op.

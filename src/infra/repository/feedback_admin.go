@@ -126,6 +126,30 @@ type FeedbackAdminRepository interface {
 	Attachments(ctx context.Context, feedbackID string) ([]models.FeedbackAttachment, error)
 	// Attachment loads one attachment; sql.ErrNoRows when there is none.
 	Attachment(ctx context.Context, id string) (*models.FeedbackAttachment, error)
+	// ByIDs loads items by id, oldest first.
+	ByIDs(ctx context.Context, ids []string) ([]FeedbackAdminRow, error)
+	// Followers lists the items merged into any of rootIDs.
+	Followers(ctx context.Context, rootIDs []string) ([]FeedbackAdminRow, error)
+
+	// SetStatus moves items in one transaction, each under its row lock, and
+	// runs deliver before it commits.
+	SetStatus(ctx context.Context, ids []string, ch FeedbackStatusChange, deliver FeedbackDeliver) ([]FeedbackChange, error)
+	// MarkDuplicate merges ids into the root of originalID and returns the
+	// root: sql.ErrNoRows for an unknown original, ErrFeedbackMergeIntoSelf
+	// when the root is one of ids.
+	MarkDuplicate(ctx context.Context, ids []string, originalID string, a FeedbackActor, notifying bool, deliver FeedbackDeliver) (string, []FeedbackChange, error)
+	// Assign sets or, with email "", clears the assignee.
+	Assign(ctx context.Context, ids []string, email string, a FeedbackActor) ([]FeedbackChange, error)
+	// SetTags replaces an item's tags; sql.ErrNoRows for an unknown item.
+	SetTags(ctx context.Context, id string, tags []string, a FeedbackActor) error
+	// AddMessage stores a reply or note and, with next, a status change in the
+	// same transaction; sql.ErrNoRows for an unknown item.
+	AddMessage(ctx context.Context, nm FeedbackNewMessage, next *FeedbackStatusChange, deliver FeedbackDeliver) (*models.FeedbackMessage, *FeedbackChange, error)
+	// EditMessage replaces a message's body within window of its creation, by
+	// its author only.
+	EditMessage(ctx context.Context, id, body string, a FeedbackActor, window time.Duration) (*models.FeedbackMessage, error)
+	// SetIssueLinks records Linear issue links in mode.
+	SetIssueLinks(ctx context.Context, ids []string, links []models.FeedbackIssueLink, mode FeedbackLinkMode, a FeedbackActor) ([]FeedbackChange, error)
 }
 
 type feedbackAdminRepository struct {
@@ -145,8 +169,8 @@ func adminCtx(ctx context.Context) context.Context {
 // rowsQuery selects items with their workspace, tier and the tester's
 // current membership (by account in the workspace: removal deletes the
 // membership, and a re-added tester has a new one).
-func (r *feedbackAdminRepository) rowsQuery(rows *[]FeedbackAdminRow) *bun.SelectQuery {
-	return r.db.NewSelect().Model(rows).
+func rowsQuery(db bun.IDB, rows *[]FeedbackAdminRow) *bun.SelectQuery {
+	return db.NewSelect().Model(rows).
 		ColumnExpr("fb.*").
 		ColumnExpr("tn.name AS tenant_name, tn.slug AS tenant_slug, tn.tier_id AS tier_id").
 		ColumnExpr("COALESCE(tt.name, '') AS tier_name").
@@ -238,7 +262,7 @@ func existsFilter(q *bun.SelectQuery, want *bool, sub string) *bun.SelectQuery {
 func (r *feedbackAdminRepository) List(ctx context.Context, p FeedbackAdminPage) ([]FeedbackAdminRow, error) {
 	ctx = adminCtx(ctx)
 	var rows []FeedbackAdminRow
-	q := applyFilter(r.rowsQuery(&rows), p.Filter, true)
+	q := applyFilter(rowsQuery(r.db, &rows), p.Filter, true)
 	col, dir, cmp := "fb.created_at", "ASC", ">"
 	switch p.Sort {
 	case FeedbackSortReceivedDesc:
@@ -252,7 +276,7 @@ func (r *feedbackAdminRepository) List(ctx context.Context, p FeedbackAdminPage)
 	if err := q.OrderExpr(col + " " + dir + ", fb.id " + dir).Limit(p.Limit).Scan(ctx); err != nil {
 		return nil, err
 	}
-	return rows, r.hydrate(ctx, rows)
+	return rows, hydrate(ctx, r.db, rows)
 }
 
 func (r *feedbackAdminRepository) CountByStatus(ctx context.Context, f FeedbackAdminFilter) (map[string]int, error) {
@@ -277,7 +301,7 @@ func (r *feedbackAdminRepository) CountByStatus(ctx context.Context, f FeedbackA
 func (r *feedbackAdminRepository) Get(ctx context.Context, id string, number int64) (*FeedbackAdminRow, error) {
 	ctx = adminCtx(ctx)
 	var rows []FeedbackAdminRow
-	q := r.rowsQuery(&rows)
+	q := rowsQuery(r.db, &rows)
 	if id != "" {
 		q = q.Where("fb.id = ?", id)
 	} else {
@@ -289,7 +313,7 @@ func (r *feedbackAdminRepository) Get(ctx context.Context, id string, number int
 	if len(rows) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	if err := r.hydrate(ctx, rows); err != nil {
+	if err := hydrate(ctx, r.db, rows); err != nil {
 		return nil, err
 	}
 	return &rows[0], nil
@@ -316,13 +340,13 @@ func (r *feedbackAdminRepository) Timeline(ctx context.Context, feedbackID strin
 func (r *feedbackAdminRepository) Duplicates(ctx context.Context, rootID string) ([]FeedbackAdminRow, error) {
 	ctx = adminCtx(ctx)
 	var rows []FeedbackAdminRow
-	if err := r.rowsQuery(&rows).
+	if err := rowsQuery(r.db, &rows).
 		Where("fb.merged_into_id = ?", rootID).
 		OrderExpr("fb.created_at, fb.id").
 		Scan(ctx); err != nil {
 		return nil, err
 	}
-	return rows, r.hydrate(ctx, rows)
+	return rows, hydrate(ctx, r.db, rows)
 }
 
 func (r *feedbackAdminRepository) ReporterCounts(ctx context.Context, accountID, tenantID string) (total, open int, err error) {
@@ -356,7 +380,7 @@ func (r *feedbackAdminRepository) Attachment(ctx context.Context, id string) (*m
 }
 
 // hydrate fills each row's groups, tags and issue links in three reads.
-func (r *feedbackAdminRepository) hydrate(ctx context.Context, rows []FeedbackAdminRow) error {
+func hydrate(ctx context.Context, db bun.IDB, rows []FeedbackAdminRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -370,7 +394,7 @@ func (r *feedbackAdminRepository) hydrate(ctx context.Context, rows []FeedbackAd
 		TenantID string `bun:"tenant_id"`
 		FeedbackGroup
 	}
-	if err := r.db.NewSelect().
+	if err := db.NewSelect().
 		TableExpr("tenant_group_assignments AS ga").
 		ColumnExpr("ga.tenant_id, g.id, g.name").
 		Join("JOIN tenant_groups AS g ON g.id = ga.group_id").
@@ -380,14 +404,14 @@ func (r *feedbackAdminRepository) hydrate(ctx context.Context, rows []FeedbackAd
 		return err
 	}
 	var tags []models.FeedbackTag
-	if err := r.db.NewSelect().Model(&tags).
+	if err := db.NewSelect().Model(&tags).
 		Where("fbt.feedback_id IN (?)", bun.List(ids)).
 		OrderExpr("fbt.tag").
 		Scan(ctx); err != nil {
 		return err
 	}
 	var links []models.FeedbackIssueLink
-	if err := r.db.NewSelect().Model(&links).
+	if err := db.NewSelect().Model(&links).
 		Where("fbl.feedback_id IN (?)", bun.List(ids)).
 		OrderExpr("fbl.key").
 		Scan(ctx); err != nil {
