@@ -19,20 +19,8 @@ func TestPlannedPostStatusBackfill(t *testing.T) {
 	if _, err := m.Migrate(ctx); err != nil {
 		t.Fatalf("migrate up: %v", err)
 	}
-	exec := func(query string) {
-		t.Helper()
-		if _, err := db.DB.ExecContext(ctx, query); err != nil {
-			t.Fatalf("exec %q: %v", query, err)
-		}
-	}
-	execFile := func(path string) {
-		t.Helper()
-		body, err := sqlMigrations.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		exec(string(body))
-	}
+	q := newMigrationSQL(t, db)
+
 	statuses := func() map[string]string {
 		t.Helper()
 		rows, err := db.DB.QueryContext(ctx, `SELECT id, status FROM posts`)
@@ -51,17 +39,17 @@ func TestPlannedPostStatusBackfill(t *testing.T) {
 		return out
 	}
 
-	exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('acc', 'o@x.test', 'x', 'Owner')`)
-	exec(`INSERT INTO users (id, name, email, tenant_id, account_id) VALUES ('u', 'Owner', 'o@x.test', 'default', 'acc')`)
-	exec(`INSERT INTO campaigns_types (id, name, label, is_system, tenant_id, created_at) VALUES ('t', 't', 'T', FALSE, 'default', now())`)
-	exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES ('c', 'C', 't', 'u', 'default')`)
-	exec(`INSERT INTO posts (id, campaign_id, title, content, status, created_by, tenant_id) VALUES
+	q.exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('acc', 'o@x.test', 'x', 'Owner')`)
+	q.exec(`INSERT INTO users (id, name, email, tenant_id, account_id) VALUES ('u', 'Owner', 'o@x.test', 'default', 'acc')`)
+	q.exec(`INSERT INTO campaigns_types (id, name, label, is_system, tenant_id, created_at) VALUES ('t', 't', 'T', FALSE, 'default', now())`)
+	q.exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES ('c', 'C', 't', 'u', 'default')`)
+	q.exec(`INSERT INTO posts (id, campaign_id, title, content, status, created_by, tenant_id) VALUES
 		('theses',    'c', 'a', '',      'draft',             'u', 'default'),
 		('blank',     'c', 'b', E' \n\t', 'draft',          'u', 'default'),
 		('written',   'c', 'c', 'Body.', 'draft',             'u', 'default'),
 		('no_theses', 'c', 'd', '',      'draft',             'u', 'default'),
 		('ready',     'c', 'e', '',      'ready_for_publish', 'u', 'default')`)
-	exec(`INSERT INTO post_notes (id, post_id, type, body, origin, tenant_id, created_by) VALUES
+	q.exec(`INSERT INTO post_notes (id, post_id, type, body, origin, tenant_id, created_by) VALUES
 		('n1', 'theses',  'draft_thesis', '- point', 'content_plan', 'default', 'u'),
 		('n2', 'blank',   'draft_thesis', '- point', 'content_plan', 'default', 'u'),
 		('n3', 'written', 'draft_thesis', '- point', 'content_plan', 'default', 'u'),
@@ -86,7 +74,7 @@ func TestPlannedPostStatusBackfill(t *testing.T) {
 		}
 	}
 
-	execFile(plannedUp)
+	q.execFile(plannedUp)
 	want := map[string]string{
 		"theses": "planned", "blank": "planned",
 		"written": "draft", "no_theses": "draft", "ready": "ready_for_publish",
@@ -104,7 +92,7 @@ func TestPlannedPostStatusBackfill(t *testing.T) {
 		}
 	}
 
-	execFile(plannedDown)
+	q.execFile(plannedDown)
 	if got := statuses(); got["theses"] != "draft" || got["blank"] != "draft" || got["ready"] != "ready_for_publish" {
 		t.Errorf("after down: %v", got)
 	}
