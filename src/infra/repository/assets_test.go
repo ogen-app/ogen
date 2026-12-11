@@ -266,7 +266,7 @@ func TestAssetSetImageResult_KeepsMidRunEdit(t *testing.T) {
 }
 
 // A save that read the asset before its ideas were switched off must not
-// switch them back on: only SetIdeasOff writes the column.
+// switch them back on: only UpdateWithIdeasOff writes the column.
 func TestAssetUpdate_LeavesIdeasSwitchAlone(t *testing.T) {
 	db := openMigratedDB(t)
 	ctx := tenantCtx()
@@ -282,7 +282,12 @@ func TestAssetUpdate_LeavesIdeasSwitchAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.SetIdeasOff(ctx, "md-switch", true); err != nil {
+	switching, err := repo.GetByID(ctx, "md-switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	switching.IdeasOff = true
+	if err := repo.UpdateWithIdeasOff(ctx, switching); err != nil {
 		t.Fatal(err)
 	}
 
