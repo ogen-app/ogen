@@ -224,6 +224,51 @@ var _ = Describe("AssetsHandler upload", Ordered, Serial, func() {
 		})
 	})
 
+	Describe("ideas_off", func() {
+		postWithIdeasOff := func(value string, files ...struct{ Name, Body string }) *http.Response {
+			buf := &bytes.Buffer{}
+			w := multipart.NewWriter(buf)
+			Expect(w.WriteField("ideas_off", value)).To(Succeed())
+			for _, f := range files {
+				fw, err := w.CreateFormFile("files", f.Name)
+				Expect(err).NotTo(HaveOccurred())
+				_, err = io.Copy(fw, strings.NewReader(f.Body))
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(w.Close()).To(Succeed())
+			return post(buf, w.FormDataContentType())
+		}
+
+		It("creates every file with ideas off", func() {
+			resp := postWithIdeasOff("true",
+				struct{ Name, Body string }{"logo-notes.md", "Logo usage.\n"},
+				struct{ Name, Body string }{"refs.md", "Reference only.\n"},
+			)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			for _, r := range decode(resp) {
+				Expect(r["asset"].(map[string]any)["ideas_off"]).To(BeTrue())
+				var a models.Asset
+				Expect(db.NewSelect().Model(&a).Where("id = ?", r["asset_id"]).
+					Scan(tenantctx.With(context.Background(), models.DefaultTenantID))).To(Succeed())
+				Expect(a.IdeasOff).To(BeTrue())
+			}
+		})
+
+		It("leaves ideas on when the field is false", func() {
+			resp := postWithIdeasOff("false", struct{ Name, Body string }{"plain.md", "text\n"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			Expect(decode(resp)[0]["asset"].(map[string]any)["ideas_off"]).To(BeFalse())
+		})
+
+		It("rejects a value that isn't a boolean before storing anything", func() {
+			resp := postWithIdeasOff("maybe", struct{ Name, Body string }{"x.md", "text\n"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			n, err := db.NewSelect().TableExpr("assets").Count(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(n).To(BeZero())
+		})
+	})
+
 	It("rejects unsupported files per file but still processes good ones", func() {
 		body, ct := buildMultipart([]struct{ Name, Body string }{
 			// .bin is not in any accepted set (.txt now routes to document ingestion).

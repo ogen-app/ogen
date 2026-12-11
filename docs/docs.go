@@ -5686,7 +5686,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Creates a new content bank asset. The created_by field is set from the authenticated session.",
+                "description": "Creates a new content bank asset. The created_by field is set from the authenticated session. ideas_off creates it with ideas turned off: it is never analysed, so it produces no ideas.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6042,6 +6042,12 @@ const docTemplate = `{
                         "description": "brand_source tags every file \\",
                         "name": "purpose",
                         "in": "formData"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "true creates every file with ideas turned off: it is never analysed, so it produces no ideas",
+                        "name": "ideas_off",
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -6201,7 +6207,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Whole-resource write of an asset's title, content, and (when present) alt_text / tag_ids — an omitted alt_text or tag_ids keeps the stored value.\nContent rules by type: MD/URL require non-empty content and re-embed on a title/content change. IMG content is the image description — may be empty; an edit re-embeds it together with the stored region chunks. PDF/DOC/AUDIO content is ingestion output and read-only: send it unchanged or omit it (empty = keep); a different value is a 409 ` + "`" + `{code: \"content_locked\"}` + "`" + ` — re-extract instead. Renaming an ingested asset never re-chunks it.\n` + "`" + `alt_text_edited_by_user` + "`" + ` flips to true only when alt_text actually changes.",
+                "description": "Whole-resource write of an asset's title, content, and (when present) alt_text / tag_ids — an omitted alt_text or tag_ids keeps the stored value.\nContent rules by type: MD/URL require non-empty content and re-embed on a title/content change. IMG content is the image description — may be empty; an edit re-embeds it together with the stored region chunks. PDF/DOC/AUDIO content is ingestion output and read-only: send it unchanged or omit it (empty = keep); a different value is a 409 ` + "`" + `{code: \"content_locked\"}` + "`" + ` — re-extract instead. Renaming an ingested asset never re-chunks it.\n` + "`" + `alt_text_edited_by_user` + "`" + ` flips to true only when alt_text actually changes.\n` + "`" + `ideas_off` + "`" + `, when sent, turns the asset's ideas off or back on (omitted keeps it). Off skips every analysis without a reading as ` + "`" + `skipped` + "`" + ` with failure_code ` + "`" + `ideas_off` + "`" + `; a ready analysis keeps its reading and the ideas it produced. On queues the analyses again. The response carries the workspace analysis_status after the switch.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6492,7 +6498,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "analysis_not_retryable: the lens is pending, running or ready, or the asset is not ready to analyse",
+                        "description": "analysis_not_retryable: the lens is pending, running or ready, or the asset is not ready to analyse; ideas_off: the asset's ideas are turned off",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -7004,7 +7010,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "analysis_not_ready, or distill_in_progress with the active run",
+                        "description": "analysis_not_ready, distill_in_progress with the active run, or ideas_off when the asset's ideas are turned off",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -19458,6 +19464,10 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "ideas_off": {
+                    "description": "IdeasOff creates the asset with ideas turned off: it is never analysed,\nso it produces no ideas.",
+                    "type": "boolean"
+                },
                 "tag_ids": {
                     "type": "array",
                     "items": {
@@ -19565,6 +19575,10 @@ const docTemplate = `{
                 "url"
             ],
             "properties": {
+                "ideas_off": {
+                    "description": "IdeasOff creates the asset with ideas turned off; a refreshed asset\nkeeps its own switch.",
+                    "type": "boolean"
+                },
                 "url": {
                     "type": "string"
                 }
@@ -21625,6 +21639,10 @@ const docTemplate = `{
                 "filename": {
                     "type": "string"
                 },
+                "ideas_off": {
+                    "description": "IdeasOff creates the asset with ideas turned off: it is never analysed,\nso it produces no ideas.",
+                    "type": "boolean"
+                },
                 "purpose": {
                     "description": "Purpose brand_source tags the asset \"Brand source\" and keeps it out of\nautomatic analysis.",
                     "type": "string"
@@ -22307,6 +22325,10 @@ const docTemplate = `{
                 "content": {
                     "type": "string"
                 },
+                "ideas_off": {
+                    "description": "IdeasOff, when sent, turns the asset's ideas off or back on.",
+                    "type": "boolean"
+                },
                 "tag_ids": {
                     "type": "array",
                     "items": {
@@ -22763,6 +22785,10 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "string"
+                },
+                "ideas_off": {
+                    "description": "IdeasOff means the owner asked for no ideas from the asset: every\nanalysis of it is skipped, so it produces no new ideas, and the ideas\nit already produced stay. Off by default, so an asset built without it\ngets ideas.",
+                    "type": "boolean"
                 },
                 "images": {
                     "description": "Images are the mirrored page images for URL assets, hydrated and\nURL-decorated by the handler layer. Not persisted on assets.",

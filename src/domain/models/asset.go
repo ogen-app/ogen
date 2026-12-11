@@ -132,9 +132,14 @@ type Asset struct {
 	// keeps the first asset's provenance.
 	Origin    string          `bun:"origin,notnull,default:''"                    json:"origin"`
 	OriginRef *AssetOriginRef `bun:"origin_ref,type:jsonb"                        json:"origin_ref,omitempty"`
-	TagIDs    StringSlice     `bun:"tag_ids,notnull,type:jsonb"                   json:"tag_ids"`
-	Tags      []Tag           `bun:"-"                                            json:"tags"`
-	File      *AssetFile      `bun:"-"                                            json:"file,omitempty"`
+	// IdeasOff means the owner asked for no ideas from the asset: every
+	// analysis of it is skipped, so it produces no new ideas, and the ideas
+	// it already produced stay. Off by default, so an asset built without it
+	// gets ideas.
+	IdeasOff bool        `bun:"ideas_off,notnull,default:false"              json:"ideas_off"`
+	TagIDs   StringSlice `bun:"tag_ids,notnull,type:jsonb"                   json:"tag_ids"`
+	Tags     []Tag       `bun:"-"                                            json:"tags"`
+	File     *AssetFile  `bun:"-"                                            json:"file,omitempty"`
 	// Images are the mirrored page images for URL assets, hydrated and
 	// URL-decorated by the handler layer. Not persisted on assets.
 	Images []AssetImage `bun:"-" json:"images,omitempty"`

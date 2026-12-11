@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -168,6 +169,15 @@ type AssetsHandler struct {
 	// brandSources tags uploads sent with purpose=brand_source. Nil marks
 	// them without the tag.
 	brandSources *brandsource.Marker
+	// ideas applies a changed ideas switch to the asset's analyses. Nil
+	// saves the switch alone.
+	ideas AssetIdeasSwitch
+}
+
+// AssetIdeasSwitch applies an asset's just-saved ideas switch to its
+// analyses. *assetanalysis.Service implements it.
+type AssetIdeasSwitch interface {
+	SwitchIdeas(ctx context.Context, tenantID, assetID string, off bool)
 }
 
 // AssetsOptions carries the handler's nil-safe collaborators.
@@ -186,6 +196,9 @@ type AssetsOptions struct {
 	// BrandSources tags uploads sent with purpose=brand_source; nil marks
 	// them without the tag.
 	BrandSources *brandsource.Marker
+	// Ideas applies a changed ideas switch to the asset's analyses; nil
+	// saves the switch alone.
+	Ideas AssetIdeasSwitch
 }
 
 func NewAssetsHandler(
@@ -210,6 +223,7 @@ func NewAssetsHandler(
 		analyses:     opts.Analyses,
 		publicRead:   opts.PublicRead,
 		brandSources: opts.BrandSources,
+		ideas:        opts.Ideas,
 		repo:         repo,
 		fileRepo:     fileRepo,
 		imageRepo:    imageRepo,
@@ -243,6 +257,9 @@ type createAssetRequest struct {
 	Content string             `json:"content" validate:"required"`
 	AltText string             `json:"alt_text"`
 	TagIDs  models.StringSlice `json:"tag_ids"`
+	// IdeasOff creates the asset with ideas turned off: it is never analysed,
+	// so it produces no ideas.
+	IdeasOff bool `json:"ideas_off"`
 }
 
 // updateAssetRequest carries a whole-resource write. Content is not
@@ -260,6 +277,8 @@ type updateAssetRequest struct {
 	Content string              `json:"content"`
 	AltText *string             `json:"alt_text"`
 	TagIDs  *models.StringSlice `json:"tag_ids"`
+	// IdeasOff, when sent, turns the asset's ideas off or back on.
+	IdeasOff *bool `json:"ideas_off"`
 }
 
 // decorateAnalysis sets each asset's workspace analysis status and gist in one
@@ -376,7 +395,7 @@ func imageKeys(images []models.AssetImage) []string {
 
 // Create godoc
 // @Summary      Create asset
-// @Description  Creates a new content bank asset. The created_by field is set from the authenticated session.
+// @Description  Creates a new content bank asset. The created_by field is set from the authenticated session. ideas_off creates it with ideas turned off: it is never analysed, so it produces no ideas.
 // @Tags         content-bank
 // @Accept       json
 // @Produce      json
@@ -419,6 +438,7 @@ func (h *AssetsHandler) Create(c *fiber.Ctx) error {
 		Content:   req.Content,
 		AltText:   altText,
 		Status:    models.AssetStatusPending,
+		IdeasOff:  req.IdeasOff,
 		TagIDs:    nullSlice(req.TagIDs),
 		Tags:      []models.Tag{},
 		CreatedBy: session.UserID,
@@ -482,7 +502,8 @@ type uploadResponse struct {
 // @Produce      json
 // @Security     CookieAuth
 // @Param        files    formData  file    true   "Markdown, PDF, image, or document file(s)"
-// @Param        purpose  formData  string  false  "brand_source tags every file \"Brand source\" and keeps it out of automatic analysis"
+// @Param        purpose    formData  string   false  "brand_source tags every file \"Brand source\" and keeps it out of automatic analysis"
+// @Param        ideas_off  formData  boolean  false  "true creates every file with ideas turned off: it is never analysed, so it produces no ideas"
 // @Success      201    {object}  uploadResponse
 // @Failure      400    {object}  map[string]string
 // @Failure      401    {object}  map[string]string
@@ -501,7 +522,7 @@ func (h *AssetsHandler) Upload(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	mark, err := h.uploadMark(c, form.Value["purpose"], session.UserID)
+	stamp, err := h.readUploadStamp(c, form.Value, session.UserID)
 	if err != nil {
 		return err
 	}
@@ -519,13 +540,13 @@ func (h *AssetsHandler) Upload(c *fiber.Ctx) error {
 
 		switch detectUploadKind(fh.Filename) {
 		case uploadKindMarkdown:
-			res = h.processMarkdownUpload(c, fh, session, mark)
+			res = h.processMarkdownUpload(c, fh, session, stamp)
 		case uploadKindPDF:
-			res = h.processPDFUpload(c, fh, session, mark)
+			res = h.processPDFUpload(c, fh, session, stamp)
 		case uploadKindImage:
-			res = h.processImageUpload(c, fh, session, mark)
+			res = h.processImageUpload(c, fh, session, stamp)
 		case uploadKindDocument:
-			res = h.processDocumentUpload(c, fh, session, mark)
+			res = h.processDocumentUpload(c, fh, session, stamp)
 		default:
 			res = res.fail(models.UploadCodeExtensionNotAllowed, "only .md, .pdf, image, and office/text document files are accepted")
 		}
@@ -626,8 +647,8 @@ func (h *AssetsHandler) ingester() *ingest.Service {
 }
 
 // newUploadAsset builds a pending asset of typ titled after the uploaded
-// file's base name, stamped with mark when one is given.
-func newUploadAsset(filename, typ, content, createdBy string, mark *brandsource.Mark) (*models.Asset, error) {
+// file's base name, stamped as its upload asked.
+func newUploadAsset(filename, typ, content, createdBy string, stamp uploadStamp) (*models.Asset, error) {
 	id, err := models.NewID()
 	if err != nil {
 		return nil, err
@@ -642,21 +663,55 @@ func newUploadAsset(filename, typ, content, createdBy string, mark *brandsource.
 		Tags:      []models.Tag{},
 		CreatedBy: createdBy,
 	}
-	if mark != nil {
-		mark.Apply(a)
-	}
+	stamp.apply(a)
 	return a, nil
 }
 
-// uploadMark reads an upload's purpose. purpose=brand_source marks every file
-// of the request as a brand source; no purpose marks nothing. Anything else
-// is a 422.
-func (h *AssetsHandler) uploadMark(c *fiber.Ctx, values []string, userID string) (*brandsource.Mark, error) {
-	var purpose string
-	if len(values) > 0 {
-		purpose = strings.TrimSpace(values[0])
+// uploadStamp is what an upload request stamps on each asset it creates: a
+// brand-source mark, and whether the asset's ideas are off.
+type uploadStamp struct {
+	mark     *brandsource.Mark
+	ideasOff bool
+}
+
+func (s uploadStamp) apply(a *models.Asset) {
+	if s.mark != nil {
+		s.mark.Apply(a)
 	}
-	return brandSourceMark(c, h.brandSources, purpose, userID)
+	a.IdeasOff = s.ideasOff
+}
+
+// readUploadStamp reads an upload's form fields. purpose=brand_source marks
+// every file of the request as a brand source; no purpose marks nothing.
+// ideas_off=true creates every file with ideas turned off. Any other value
+// of either is a 422.
+func (h *AssetsHandler) readUploadStamp(c *fiber.Ctx, values map[string][]string, userID string) (uploadStamp, error) {
+	ideasOff, err := formBool(values["ideas_off"])
+	if err != nil {
+		return uploadStamp{}, fiber.NewError(fiber.StatusUnprocessableEntity, "ideas_off must be true or false")
+	}
+	mark, err := brandSourceMark(c, h.brandSources, formValue(values["purpose"]), userID)
+	if err != nil {
+		return uploadStamp{}, err
+	}
+	return uploadStamp{mark: mark, ideasOff: ideasOff}, nil
+}
+
+// formValue is a form field's first value, trimmed; empty when absent.
+func formValue(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(values[0])
+}
+
+// formBool parses a boolean form field; absent or empty is false.
+func formBool(values []string) (bool, error) {
+	v := formValue(values)
+	if v == "" {
+		return false, nil
+	}
+	return strconv.ParseBool(v)
 }
 
 // brandSourceMark resolves the mark an upload's purpose asks for, nil when
@@ -676,7 +731,7 @@ func brandSourceMark(c *fiber.Ctx, marker *brandsource.Marker, purpose, userID s
 	return &mark, nil
 }
 
-func (h *AssetsHandler) processMarkdownUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, mark *brandsource.Mark) uploadResult {
+func (h *AssetsHandler) processMarkdownUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, stamp uploadStamp) uploadResult {
 	res := uploadResult{Filename: fh.Filename}
 
 	if fh.Size > maxMarkdownUploadSize {
@@ -688,7 +743,7 @@ func (h *AssetsHandler) processMarkdownUpload(c *fiber.Ctx, fh *multipart.FileHe
 		return res.fail(models.UploadCodeInternalError, "could not read file")
 	}
 
-	asset, err := newUploadAsset(fh.Filename, models.AssetTypeMarkdown, string(raw), session.UserID, mark)
+	asset, err := newUploadAsset(fh.Filename, models.AssetTypeMarkdown, string(raw), session.UserID, stamp)
 	if err != nil {
 		return res.fail(models.UploadCodeInternalError, "could not generate id")
 	}
@@ -703,7 +758,7 @@ func (h *AssetsHandler) processMarkdownUpload(c *fiber.Ctx, fh *multipart.FileHe
 	return res.created(asset)
 }
 
-func (h *AssetsHandler) processPDFUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, mark *brandsource.Mark) uploadResult {
+func (h *AssetsHandler) processPDFUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, stamp uploadStamp) uploadResult {
 	res := uploadResult{Filename: fh.Filename}
 
 	if fh.Size > maxPDFUploadSize {
@@ -718,7 +773,7 @@ func (h *AssetsHandler) processPDFUpload(c *fiber.Ctx, fh *multipart.FileHeader,
 		return res.fail(models.UploadCodeInvalidFile, "file is not a valid PDF")
 	}
 
-	asset, err := newUploadAsset(fh.Filename, models.AssetTypePDF, "[]", session.UserID, mark)
+	asset, err := newUploadAsset(fh.Filename, models.AssetTypePDF, "[]", session.UserID, stamp)
 	if err != nil {
 		return res.fail(models.UploadCodeInternalError, "could not generate id")
 	}
@@ -760,7 +815,7 @@ func (h *AssetsHandler) processPDFUpload(c *fiber.Ctx, fh *multipart.FileHeader,
 // so the handler only does a light OLE2 reject (the common legacy-.doc /
 // encrypted-container case) for fast, clear feedback. Bytes land at
 // assets/{id}/original.<ext>.
-func (h *AssetsHandler) processDocumentUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, mark *brandsource.Mark) uploadResult {
+func (h *AssetsHandler) processDocumentUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, stamp uploadStamp) uploadResult {
 	res := uploadResult{Filename: fh.Filename}
 
 	ext := strings.ToLower(filepath.Ext(fh.Filename))
@@ -795,7 +850,7 @@ func (h *AssetsHandler) processDocumentUpload(c *fiber.Ctx, fh *multipart.FileHe
 		return res.fail(models.UploadCodeUnsupportedMediaType, "legacy binary or password-protected Office files are not supported — save as unprotected .docx/.xlsx/.pptx and re-upload")
 	}
 
-	asset, err := newUploadAsset(fh.Filename, models.AssetTypeDocument, "[]", session.UserID, mark)
+	asset, err := newUploadAsset(fh.Filename, models.AssetTypeDocument, "[]", session.UserID, stamp)
 	if err != nil {
 		return res.fail(models.UploadCodeInternalError, "could not generate id")
 	}
@@ -836,14 +891,14 @@ func isOLE2(b []byte) bool {
 // service (imgJobs nil) fails the upload. The SHA-256 of the original bytes is
 // computed here so upload-time dedupe works despite the async processing.
 // Bytes land at assets/{id}/original.<ext>.
-func (h *AssetsHandler) processImageUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, mark *brandsource.Mark) uploadResult {
+func (h *AssetsHandler) processImageUpload(c *fiber.Ctx, fh *multipart.FileHeader, session *models.Session, stamp uploadStamp) uploadResult {
 	res := uploadResult{Filename: fh.Filename}
 
 	mimeType, raw, fail := h.readImageUpload(fh)
 	if fail != nil {
 		return res.fail(fail.code, fail.msg)
 	}
-	return h.ingestImage(c, session, imageIngest{Filename: fh.Filename, MimeType: mimeType, Raw: raw, Mark: mark})
+	return h.ingestImage(c, session, imageIngest{Filename: fh.Filename, MimeType: mimeType, Raw: raw, Stamp: stamp})
 }
 
 // imageIngest is a validated image ready to become an IMG asset: the name it
@@ -857,8 +912,9 @@ type imageIngest struct {
 	Origin    string
 	OriginRef *models.AssetOriginRef
 	AltText   string
-	// Mark stamps the new asset as a brand source; it overrides Origin.
-	Mark *brandsource.Mark
+	// Stamp is what the upload asked for the new asset; its brand-source
+	// mark overrides Origin.
+	Stamp uploadStamp
 }
 
 // ingestImage stores a validated image as a pending IMG asset and enqueues its
@@ -877,14 +933,12 @@ func (h *AssetsHandler) ingestImage(c *fiber.Ctx, session *models.Session, in im
 		return res.created(a)
 	}
 
-	asset, err := newUploadAsset(in.Filename, models.AssetTypeImage, "", session.UserID, nil) // description filled by the job
+	asset, err := newUploadAsset(in.Filename, models.AssetTypeImage, "", session.UserID, uploadStamp{}) // description filled by the job
 	if err != nil {
 		return res.fail(models.UploadCodeInternalError, "could not generate id")
 	}
 	asset.Origin, asset.OriginRef = in.Origin, in.OriginRef
-	if in.Mark != nil {
-		in.Mark.Apply(asset)
-	}
+	in.Stamp.apply(asset)
 	if in.AltText != "" {
 		// A user-written alt text: process_image leaves it in place.
 		asset.AltText, asset.AltTextEditedByUser = in.AltText, true
@@ -982,6 +1036,9 @@ func readFormFile(fh *multipart.FileHeader, limit int64) ([]byte, error) {
 
 type createURLAssetRequest struct {
 	URL string `json:"url" validate:"required"`
+	// IdeasOff creates the asset with ideas turned off; a refreshed asset
+	// keeps its own switch.
+	IdeasOff bool `json:"ideas_off"`
 }
 
 // CreateURL godoc
@@ -1021,7 +1078,7 @@ func (h *AssetsHandler) CreateURL(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	res, err := importer.Import(ctx, urlimport.Input{TenantID: session.TenantID, UserID: session.UserID, URL: normalized})
+	res, err := importer.Import(ctx, urlimport.Input{TenantID: session.TenantID, UserID: session.UserID, URL: normalized, IdeasOff: req.IdeasOff})
 	if errors.Is(err, urlimport.ErrUnavailable) {
 		return fiber.NewError(fiber.StatusConflict, "url scraping is not configured")
 	}
@@ -1077,6 +1134,7 @@ func (h *AssetsHandler) Get(c *fiber.Ctx) error {
 // @Description  Whole-resource write of an asset's title, content, and (when present) alt_text / tag_ids — an omitted alt_text or tag_ids keeps the stored value.
 // @Description  Content rules by type: MD/URL require non-empty content and re-embed on a title/content change. IMG content is the image description — may be empty; an edit re-embeds it together with the stored region chunks. PDF/DOC/AUDIO content is ingestion output and read-only: send it unchanged or omit it (empty = keep); a different value is a 409 `{code: "content_locked"}` — re-extract instead. Renaming an ingested asset never re-chunks it.
 // @Description  `alt_text_edited_by_user` flips to true only when alt_text actually changes.
+// @Description  `ideas_off`, when sent, turns the asset's ideas off or back on (omitted keeps it). Off skips every analysis without a reading as `skipped` with failure_code `ideas_off`; a ready analysis keeps its reading and the ideas it produced. On queues the analyses again. The response carries the workspace analysis_status after the switch.
 // @Tags         content-bank
 // @Accept       json
 // @Produce      json
@@ -1142,17 +1200,27 @@ func (h *AssetsHandler) Update(c *fiber.Ctx) error {
 	if req.TagIDs != nil {
 		asset.TagIDs = nullSlice(*req.TagIDs)
 	}
+	ideasSwitched := req.IdeasOff != nil && *req.IdeasOff != asset.IdeasOff
+	if ideasSwitched {
+		asset.IdeasOff = *req.IdeasOff
+	}
 	asset.UpdatedAt = time.Now().UTC()
 
 	if err := h.repo.Update(reqCtx(c), asset); err != nil {
 		return err
 	}
 
+	if ideasSwitched && h.ideas != nil {
+		tid, _ := tenantctx.From(reqCtx(c))
+		h.ideas.SwitchIdeas(reqCtx(c), tid, asset.ID, asset.IdeasOff)
+	}
 	h.reembed(c, asset, reembed)
 
 	h.decorateFile(reqCtx(c), asset)
 	h.decorateImages(reqCtx(c), asset)
-	return c.JSON(asset)
+	one := []models.Asset{*asset}
+	h.decorateAnalysis(reqCtx(c), one)
+	return c.JSON(one[0])
 }
 
 // reembed refreshes an edited asset's embeddings as decided by

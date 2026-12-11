@@ -89,6 +89,9 @@ func (s *Service) RequestDistill(ctx context.Context, in DistillInput) (*models.
 	if err != nil {
 		return nil, err
 	}
+	if err := s.requireIdeas(ctx, in.AssetID); err != nil {
+		return nil, err
+	}
 	if s.jobs == nil || s.distiller.Load() == nil {
 		return nil, ErrUnavailable
 	}
@@ -314,8 +317,13 @@ func (s *Service) loadDistill(ctx context.Context, runID string) (*distillTarget
 	return t, nil
 }
 
-// admitDistill applies the tier gates; a gated run is marked skipped.
+// admitDistill applies the asset's ideas switch and the tier gates; a gated
+// run is marked skipped.
 func (s *Service) admitDistill(ctx context.Context, t *distillTarget) (entitlements.Decision, bool) {
+	if t.asset.IdeasOff {
+		s.setDistillStatus(ctx, t.run, models.IdeaDistillStatusSkipped, models.AnalysisCodeIdeasOff, ideasOffReason)
+		return entitlements.Decision{}, false
+	}
 	tenantID, _ := tenantctx.From(ctx)
 	if on, _ := s.limiter.Gate(ctx, tenantID, FeatureAnalysis); !on {
 		s.setDistillStatus(ctx, t.run, models.IdeaDistillStatusSkipped, models.AnalysisCodeEntitlementDisabled, disabledReason)
@@ -435,7 +443,7 @@ func (s *Service) saveDistill(ctx context.Context, t *distillTarget, resp *asset
 		return err
 	}
 	t.run.ModelID = resp.ModelID
-	saved := false
+	saved, ideasOff := false, false
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := s.repos.Analyses.LockLens(ctx, tx, t.lens.AssetID, t.lens.CampaignID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -449,11 +457,19 @@ func (s *Service) saveDistill(ctx context.Context, t *distillTarget, resp *asset
 				return err
 			}
 		}
+		var err error
+		if ideasOff, err = ideasTurnedOff(ctx, tx, t.lens.AssetID); err != nil || ideasOff {
+			return err
+		}
 		saved = true
 		return s.repos.Distills.SaveIdeas(ctx, tx, t.run, ideas)
 	})
 	if err != nil {
 		return fmt.Errorf("save distilled ideas: %w", err)
+	}
+	if ideasOff {
+		s.setDistillStatus(ctx, t.run, models.IdeaDistillStatusSkipped, models.AnalysisCodeIdeasOff, ideasOffReason)
+		return nil
 	}
 	if !saved {
 		s.setDistillStatus(ctx, t.run, models.IdeaDistillStatusFailed, models.AnalysisCodeLensGone, lensGoneReason)

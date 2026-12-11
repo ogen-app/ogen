@@ -30,6 +30,7 @@ var _ = Describe("AssetsHandler", Ordered, func() {
 		app        *fiber.App
 		db         *bun.DB
 		authCookie *http.Cookie
+		switches   *fakeIdeasSwitch
 	)
 
 	BeforeAll(func() {
@@ -54,8 +55,9 @@ var _ = Describe("AssetsHandler", Ordered, func() {
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		handlers.NewUsersHandler(db, userRepo, repository.NewAccountRepository(db), settingRepo, auth, nil, nil).Register(app)
 		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
+		switches = &fakeIdeasSwitch{}
 		handlers.NewAssetsHandler(pieceRepo, repository.NewAssetFileRepository(db), repository.NewAssetImageRepository(db), nil, nil, nil, nil, nil, nil, nil, auth, nil,
-			handlers.AssetsOptions{Analyses: repository.NewAssetAnalysisRepository(db)}).Register(app)
+			handlers.AssetsOptions{Analyses: repository.NewAssetAnalysisRepository(db), Ideas: switches}).Register(app)
 		handlers.NewTagsHandler(tagRepo, auth).Register(app)
 
 		// Seed an auth user and log in
@@ -635,6 +637,43 @@ var _ = Describe("AssetsHandler", Ordered, func() {
 			})
 		})
 
+		Context("ideas_off", func() {
+			It("creates an asset with ideas off when asked", func() {
+				resp := postJSON("/api/content-bank/assets", fiber.Map{"title": "Logo notes", "content": body, "ideas_off": true})
+				Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+				var created models.Asset
+				Expect(json.NewDecoder(resp.Body).Decode(&created)).To(Succeed())
+				Expect(created.IdeasOff).To(BeTrue())
+				Expect(getAsset(created.ID).IdeasOff).To(BeTrue())
+			})
+
+			It("creates an asset with ideas on by default", func() {
+				Expect(getAsset(createPiece("Doc", body).ID).IdeasOff).To(BeFalse())
+			})
+
+			It("switches ideas on a PUT and tells the analyses once per change", func() {
+				p := createPiece("Doc", body)
+
+				resp := putJSON(p.ID, fiber.Map{"title": "Doc", "content": body, "ideas_off": true})
+				Expect(resp.StatusCode).To(Equal(200))
+				var updated models.Asset
+				Expect(json.NewDecoder(resp.Body).Decode(&updated)).To(Succeed())
+				Expect(updated.IdeasOff).To(BeTrue())
+				Expect(getAsset(p.ID).IdeasOff).To(BeTrue())
+				Expect(switches.calls).To(Equal([]ideasSwitchCall{{p.ID, true}}))
+
+				// Sending the stored value again, or leaving it out, changes nothing.
+				Expect(putJSON(p.ID, fiber.Map{"title": "Doc", "content": body, "ideas_off": true}).StatusCode).To(Equal(200))
+				Expect(putJSON(p.ID, fiber.Map{"title": "Doc renamed", "content": body}).StatusCode).To(Equal(200))
+				Expect(getAsset(p.ID).IdeasOff).To(BeTrue())
+				Expect(switches.calls).To(HaveLen(1))
+
+				Expect(putJSON(p.ID, fiber.Map{"title": "Doc", "content": body, "ideas_off": false}).StatusCode).To(Equal(200))
+				Expect(getAsset(p.ID).IdeasOff).To(BeFalse())
+				Expect(switches.calls).To(Equal([]ideasSwitchCall{{p.ID, true}, {p.ID, false}}))
+			})
+		})
+
 		Context("POST /api/content-bank/assets/tags (bulk)", func() {
 			It("adds a tag across multiple assets", func() {
 				tagID := createTag("Legal")
@@ -1147,6 +1186,18 @@ var _ = Describe("AssetsHandler GET /:id/chunks (CON-312)", Ordered, func() {
 		Expect(get("/api/content-bank/assets/nope/chunks").StatusCode).To(Equal(fiber.StatusNotFound))
 	})
 })
+
+type ideasSwitchCall struct {
+	assetID string
+	off     bool
+}
+
+// fakeIdeasSwitch records the ideas switches the handler applies.
+type fakeIdeasSwitch struct{ calls []ideasSwitchCall }
+
+func (f *fakeIdeasSwitch) SwitchIdeas(_ context.Context, _, assetID string, off bool) {
+	f.calls = append(f.calls, ideasSwitchCall{assetID, off})
+}
 
 // fakeImageReembedder records image re-embed enqueues.
 type fakeImageReembedder struct{ ch chan string }

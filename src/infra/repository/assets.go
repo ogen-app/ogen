@@ -29,7 +29,7 @@ type AssetRepository interface {
 	// Query's Total would. Paging, sort, grouping and facets are ignored. The
 	// queries must share Now and ScopeCampaign.
 	CountViews(ctx context.Context, qs []models.AssetQuery) ([]models.AssetViewCounts, error)
-	// ListMeta returns the id, title, status and type of the tenant's assets in
+	// ListMeta returns the id, title, status, type and ideas switch of the tenant's assets in
 	// ids, or of all its assets when ids is nil, oldest first, in one query
 	// with no content, tags or files.
 	ListMeta(ctx context.Context, ids []string) ([]models.Asset, error)
@@ -129,7 +129,7 @@ func (r *assetRepository) ListMeta(ctx context.Context, ids []string) ([]models.
 	}
 	var assets []models.Asset
 	q := r.db.NewSelect().Model(&assets).
-		Column("a.id", "a.title", "a.status", "a.type").
+		Column("a.id", "a.title", "a.status", "a.type", "a.ideas_off").
 		OrderExpr("a.created_at ASC")
 	if ids != nil {
 		q = q.Where("a.id IN (?)", bun.List(ids))

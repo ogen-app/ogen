@@ -40,6 +40,9 @@ var (
 	// brandSourceSkippedTotal counts brand sources whose automatic workspace
 	// analysis was skipped.
 	brandSourceSkippedTotal = expvar.NewInt("ogen_asset_analysis_brand_source_skipped_total")
+	// ideasOffSkippedTotal counts lenses skipped because their asset's
+	// owner turned ideas off.
+	ideasOffSkippedTotal = expvar.NewInt("ogen_asset_analysis_ideas_off_skipped_total")
 )
 
 // Jobs enqueues the analysis jobs. *queues.Enqueuer implements it.
@@ -56,6 +59,10 @@ var ErrNotRetryable = errors.New("analysis is not failed or skipped")
 
 // ErrNotAnalyzable means the asset type is never analysed.
 var ErrNotAnalyzable = errors.New("asset type is not analysed")
+
+// ErrIdeasOff means the asset's owner turned ideas off for it, so it is
+// neither analysed nor distilled.
+var ErrIdeasOff = errors.New("ideas are turned off for this asset")
 
 // SetJobs binds the job queue and the brief-edit and asset-edit debounces;
 // a non-positive debounce takes its default.
@@ -74,7 +81,8 @@ func (s *Service) SetJobs(jobs Jobs, rebriefDebounce, editDebounce time.Duration
 // ScheduleAsset queues every lens of an asset whose text has just been
 // (re)ingested: the workspace lens and one per campaign holding it. A brand
 // source's workspace lens is skipped instead; its campaign lenses run, since
-// attaching it to a campaign was asked for.
+// attaching it to a campaign was asked for. Every lens of an asset with
+// ideas off is skipped.
 func (s *Service) ScheduleAsset(ctx context.Context, tenantID, assetID string) {
 	ctx = tenantctx.With(ctx, tenantID)
 	asset, err := s.repos.Assets.GetByID(ctx, assetID)
@@ -84,6 +92,10 @@ func (s *Service) ScheduleAsset(ctx context.Context, tenantID, assetID string) {
 	campaignIDs, err := s.repos.Analyses.CampaignIDsWithAsset(ctx, assetID)
 	if err != nil {
 		s.warn(ctx, "list the asset's campaigns", assetID, err)
+	}
+	if asset.IdeasOff {
+		s.skipIdeasOff(ctx, tenantID, assetID, campaignIDs)
+		return
 	}
 	if brandsource.IsSource(asset) {
 		s.skipBrandSource(ctx, Lens{TenantID: tenantID, AssetID: assetID})
@@ -112,6 +124,10 @@ func (s *Service) ScheduleEdited(ctx context.Context, tenantID, assetID string) 
 	campaignIDs, err := s.repos.Analyses.CampaignIDsWithAsset(ctx, assetID)
 	if err != nil {
 		s.warn(ctx, "list the asset's campaigns", assetID, err)
+	}
+	if asset.IdeasOff {
+		s.skipIdeasOff(ctx, tenantID, assetID, campaignIDs)
+		return
 	}
 	at := s.now().Add(s.editDebounce)
 	lenses := []*string{nil}
@@ -146,7 +162,7 @@ func (s *Service) EditWait(ctx context.Context, l Lens, since time.Time) (time.D
 
 // ScheduleAttached queues the campaign lens of each newly attached asset
 // that is already analysable. One still being ingested gets its lens when
-// ingestion completes.
+// ingestion completes. The lens of an asset with ideas off is skipped.
 func (s *Service) ScheduleAttached(ctx context.Context, tenantID, campaignID string, assetIDs []string) {
 	if len(assetIDs) == 0 {
 		return
@@ -158,10 +174,62 @@ func (s *Service) ScheduleAttached(ctx context.Context, tenantID, campaignID str
 		return
 	}
 	for _, a := range assets {
-		if models.IsAnalyzableAssetType(a.Type) && models.IsAnalyzableAssetStatus(a.Status) {
-			s.enqueue(ctx, Lens{TenantID: tenantID, AssetID: a.ID, CampaignID: new(campaignID)}, ReasonAttached)
+		if !models.IsAnalyzableAssetType(a.Type) || !models.IsAnalyzableAssetStatus(a.Status) {
+			continue
 		}
+		l := Lens{TenantID: tenantID, AssetID: a.ID, CampaignID: new(campaignID)}
+		if a.IdeasOff {
+			s.skipIdeasOffLens(ctx, l, unread)
+			continue
+		}
+		s.enqueue(ctx, l, ReasonAttached)
 	}
+}
+
+// SwitchIdeas applies an asset's just-saved ideas switch to its lenses.
+// Turned off, every lens without a reading or a run is skipped; a running
+// one is stopped when it saves, and a ready one keeps its reading and its
+// ideas. Turned on, the lenses skipped for it go back to pending and the
+// asset is scheduled as if just ingested, which queues them; a lens whose
+// inputs did not change finishes without a model call. Failures are logged:
+// the switch is already saved.
+func (s *Service) SwitchIdeas(ctx context.Context, tenantID, assetID string, off bool) {
+	ctx = tenantctx.With(ctx, tenantID)
+	lenses, err := s.repos.Analyses.ListByAsset(ctx, assetID)
+	if err != nil {
+		s.warn(ctx, "list the asset's lenses", assetID, err)
+		return
+	}
+	for _, row := range lenses {
+		l := Lens{TenantID: tenantID, AssetID: assetID, CampaignID: row.CampaignID}
+		if off {
+			s.skipIdeasOffLens(ctx, l, unread)
+			continue
+		}
+		if row.Status != models.AssetAnalysisStatusSkipped || row.FailureCode != models.AnalysisCodeIdeasOff {
+			continue
+		}
+		if err := s.repos.Analyses.SetStatus(ctx, s.db, row.ID, models.AssetAnalysisStatusPending, "", ""); err != nil {
+			s.warn(ctx, "reopen the lens", assetID, err)
+			continue
+		}
+		s.publish(ctx, l, row.ID, models.AssetAnalysisStatusPending, 0)
+	}
+	if !off {
+		s.ScheduleAsset(ctx, tenantID, assetID)
+	}
+}
+
+// requireIdeas returns ErrIdeasOff when the asset's owner turned ideas off.
+func (s *Service) requireIdeas(ctx context.Context, assetID string) error {
+	asset, err := s.repos.Assets.GetByID(ctx, assetID)
+	if err != nil {
+		return err
+	}
+	if asset.IdeasOff {
+		return ErrIdeasOff
+	}
+	return nil
 }
 
 // Detach drops the campaign lens of each detached asset with its inbox
@@ -202,9 +270,13 @@ func (s *Service) Rebrief(ctx context.Context, tenantID, campaignID string) erro
 
 // Retry re-queues a failed or skipped lens, or starts a lens no trigger ever
 // made. Starting one needs an analysable asset (else ErrNotRetryable) and,
-// for a campaign lens, an asset the campaign holds (else sql.ErrNoRows).
+// for a campaign lens, an asset the campaign holds (else sql.ErrNoRows). An
+// asset with ideas off is never re-queued (ErrIdeasOff).
 func (s *Service) Retry(ctx context.Context, tenantID, assetID string, campaignID *string) error {
 	ctx = tenantctx.With(ctx, tenantID)
+	if err := s.requireIdeas(ctx, assetID); err != nil {
+		return err
+	}
 	row, err := s.repos.Analyses.GetLens(ctx, assetID, campaignID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s.start(ctx, Lens{TenantID: tenantID, AssetID: assetID, CampaignID: campaignID})
@@ -293,24 +365,66 @@ func (s *Service) Backfill(ctx context.Context, perTenant int) (int, error) {
 // brandSourceReason is what a skipped brand source's lens says.
 const brandSourceReason = "Brought in to read the brand from; analyse it when you want ideas from it"
 
+// ideasOffReason is what a lens of an asset with ideas off says.
+const ideasOffReason = "Ideas are turned off for this asset; turn them on to analyse it"
+
 // skipBrandSource records a brand source's workspace lens as skipped, so the
 // asset page can say why and offer to analyse it. A lens that already holds
 // a reading (or a run) is left alone.
 func (s *Service) skipBrandSource(ctx context.Context, l Lens) {
-	row, err := s.repos.Analyses.Ensure(ctx, s.db, l.AssetID, nil)
+	if s.skipLens(ctx, l, models.AnalysisCodeBrandSource, brandSourceReason, onlyPending) {
+		brandSourceSkippedTotal.Add(1)
+	}
+}
+
+// skipIdeasOff records every lens of an asset with ideas off as skipped: the
+// workspace lens and one per campaign holding it.
+func (s *Service) skipIdeasOff(ctx context.Context, tenantID, assetID string, campaignIDs []string) {
+	s.skipIdeasOffLens(ctx, Lens{TenantID: tenantID, AssetID: assetID}, unread)
+	for _, id := range campaignIDs {
+		s.skipIdeasOffLens(ctx, Lens{TenantID: tenantID, AssetID: assetID, CampaignID: new(id)}, unread)
+	}
+}
+
+// skipIdeasOffLens records one lens as skipped for ideas off when replace
+// allows its status.
+func (s *Service) skipIdeasOffLens(ctx context.Context, l Lens, replace func(models.AssetAnalysisStatus) bool) {
+	if s.skipLens(ctx, l, models.AnalysisCodeIdeasOff, ideasOffReason, replace) {
+		ideasOffSkippedTotal.Add(1)
+	}
+}
+
+// onlyPending lets a skip replace a lens nothing has happened to yet.
+func onlyPending(st models.AssetAnalysisStatus) bool { return st == models.AssetAnalysisStatusPending }
+
+// unread lets a skip replace a lens without a reading or a run.
+func unread(st models.AssetAnalysisStatus) bool {
+	return st != models.AssetAnalysisStatusReady && st != models.AssetAnalysisStatusRunning
+}
+
+// unsaved lets a skip replace a lens without a reading: the lens's own job
+// may replace the running status it left behind.
+func unsaved(st models.AssetAnalysisStatus) bool { return st != models.AssetAnalysisStatusReady }
+
+// skipLens makes sure the lens row exists and records it as skipped with
+// code and reason, so the asset page can say why. A lens whose status
+// replace does not allow, or that is already skipped for code, is left
+// alone. It reports whether it skipped the lens.
+func (s *Service) skipLens(ctx context.Context, l Lens, code, reason string, replace func(models.AssetAnalysisStatus) bool) bool {
+	row, err := s.repos.Analyses.Ensure(ctx, s.db, l.AssetID, l.CampaignID)
 	if err != nil {
 		s.warn(ctx, "create the skipped lens", l.AssetID, err)
-		return
+		return false
 	}
-	if row.Status != models.AssetAnalysisStatusPending {
-		return
+	if !replace(row.Status) || (row.Status == models.AssetAnalysisStatusSkipped && row.FailureCode == code) {
+		return false
 	}
-	if err := s.repos.Analyses.SetStatus(ctx, s.db, row.ID, models.AssetAnalysisStatusSkipped, models.AnalysisCodeBrandSource, brandSourceReason); err != nil {
-		s.warn(ctx, "skip the brand source's lens", l.AssetID, err)
-		return
+	if err := s.repos.Analyses.SetStatus(ctx, s.db, row.ID, models.AssetAnalysisStatusSkipped, code, reason); err != nil {
+		s.warn(ctx, "skip the lens", l.AssetID, err)
+		return false
 	}
-	brandSourceSkippedTotal.Add(1)
 	s.publish(ctx, l, row.ID, models.AssetAnalysisStatusSkipped, 0)
+	return true
 }
 
 // enqueue makes sure the lens row exists, so readers see it pending, and
