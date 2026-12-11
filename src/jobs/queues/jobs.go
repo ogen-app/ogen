@@ -148,6 +148,9 @@ type Deps struct {
 	// repo makes it a no-op.
 	FeedbackRepo        repository.FeedbackRepository
 	FeedbackOrphanAfter time.Duration
+	// FeedbackReplyEmails backs the feedback_reply_emails sweep; nil makes
+	// it a no-op.
+	FeedbackReplyEmails FeedbackReplyEmailer
 
 	// The weekly report jobs. A nil Store or Collector makes them no-ops.
 	WeeklyReport WeeklyReportDeps
