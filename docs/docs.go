@@ -7743,6 +7743,179 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/feedback": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Newest activity first. state=open is new, in review, accepted\nand in progress; closed is everything else.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "List the caller's feedback in the active workspace",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "open, closed or all (default)",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size, 1 to 100 (default 20)",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor of the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "code: invalid_filter | invalid_cursor",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Stores a bug, idea, question or praise with the context the\nform showed. The server stamps the API version, user agent,\nworkspace, user and time, and drops a campaign or post id that\nisn't the workspace's. A rating is accepted on praise only.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Send feedback",
+                "parameters": [
+                    {
+                        "description": "Feedback",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackCreatedResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackRejection"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited, with Retry-After",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/config": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Limits and switches of the feedback form",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackConfigResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "The public timeline only: the Ogen team's replies and status\nchanges, never internal notes. A merged item shows the status\nand timeline of the item it was merged into. Marks the item seen.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Read one of the caller's feedback items",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Feedback id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackDetailResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/health": {
             "get": {
                 "description": "Returns the health status of the service, database\nconnectivity, and per-secret resolvability. A secret\nthat is present but undecryptable downgrades the\noverall status to \"degraded\" without failing the\nendpoint — boot stayed up under the same rule.",
@@ -17054,6 +17227,59 @@ const docTemplate = `{
                 }
             }
         },
+        "feedback.ClientContext": {
+            "type": "object",
+            "properties": {
+                "campaign_id": {
+                    "type": "string"
+                },
+                "console_errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "include_errors": {
+                    "type": "boolean"
+                },
+                "include_post": {
+                    "type": "boolean"
+                },
+                "include_recent_actions": {
+                    "type": "boolean"
+                },
+                "include_replay": {
+                    "type": "boolean"
+                },
+                "locale": {
+                    "type": "string"
+                },
+                "post_id": {
+                    "type": "string"
+                },
+                "route": {
+                    "type": "string"
+                },
+                "screen": {
+                    "type": "string"
+                },
+                "sentry_replay_id": {
+                    "type": "string"
+                },
+                "sentry_trace_id": {
+                    "type": "string"
+                },
+                "tz": {
+                    "type": "string"
+                },
+                "ui_version": {
+                    "type": "string"
+                },
+                "viewport": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.DismissedFindingsResponse": {
             "type": "object",
             "properties": {
@@ -19311,6 +19537,276 @@ const docTemplate = `{
                 "status": {
                     "type": "string",
                     "example": "enqueued"
+                }
+            }
+        },
+        "handlers.feedbackAttachmentDTO": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/models.FeedbackAttachmentKind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "purged": {
+                    "type": "boolean"
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "url": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "handlers.feedbackConfigResponse": {
+            "type": "object",
+            "properties": {
+                "accepted_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "assistant_thumbs": {
+                    "type": "boolean"
+                },
+                "max_file_bytes": {
+                    "type": "integer"
+                },
+                "max_files": {
+                    "type": "integer"
+                },
+                "prompts": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.feedbackCreateRequest": {
+            "type": "object",
+            "properties": {
+                "attachment_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "context": {
+                    "$ref": "#/definitions/feedback.ClientContext"
+                },
+                "details": {
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "message": {
+                    "type": "string"
+                },
+                "rating": {
+                    "type": "integer"
+                },
+                "source": {
+                    "enum": [
+                        "form"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.FeedbackSource"
+                        }
+                    ]
+                },
+                "type": {
+                    "enum": [
+                        "bug",
+                        "idea",
+                        "question",
+                        "praise"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.FeedbackType"
+                        }
+                    ]
+                }
+            }
+        },
+        "handlers.feedbackCreatedResponse": {
+            "type": "object",
+            "properties": {
+                "display_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "number": {
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.FeedbackStatus"
+                },
+                "status_label": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackDetailResponse": {
+            "type": "object",
+            "properties": {
+                "attachments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.feedbackAttachmentDTO"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "details": {
+                    "$ref": "#/definitions/models.JSONMap"
+                },
+                "display_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "merged_into": {
+                    "$ref": "#/definitions/handlers.feedbackMergedIntoDTO"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "rating": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "status": {
+                    "$ref": "#/definitions/models.FeedbackStatus"
+                },
+                "status_label": {
+                    "type": "string"
+                },
+                "timeline": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.feedbackTimelineEntryDTO"
+                    }
+                },
+                "type": {
+                    "$ref": "#/definitions/models.FeedbackType"
+                }
+            }
+        },
+        "handlers.feedbackListResponse": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.feedbackSummaryDTO"
+                    }
+                },
+                "next_cursor": {
+                    "description": "NextCursor continues the list; null on the last page.",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "handlers.feedbackMergedIntoDTO": {
+            "type": "object",
+            "properties": {
+                "display_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackRejection": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "invalid_feedback",
+                        "attachment_invalid",
+                        "context_too_large"
+                    ]
+                },
+                "error": {
+                    "type": "string"
+                },
+                "field": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackSummaryDTO": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "display_id": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "reply_count": {
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.FeedbackStatus"
+                },
+                "status_label": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                },
+                "type": {
+                    "$ref": "#/definitions/models.FeedbackType"
+                },
+                "unread": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackTimelineEntryDTO": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "author_label": {
+                    "type": "string"
+                },
+                "body": {
+                    "type": "string"
+                },
+                "from_label": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "message",
+                        "status"
+                    ]
+                },
+                "reason_label": {
+                    "type": "string"
+                },
+                "to_label": {
+                    "type": "string"
                 }
             }
         },
@@ -23430,6 +23926,68 @@ const docTemplate = `{
                 "FactSubjectUs",
                 "FactSubjectProblem",
                 "FactSubjectOpportunity"
+            ]
+        },
+        "models.FeedbackAttachmentKind": {
+            "type": "string",
+            "enum": [
+                "image",
+                "video",
+                "file"
+            ],
+            "x-enum-varnames": [
+                "FeedbackAttachmentImage",
+                "FeedbackAttachmentVideo",
+                "FeedbackAttachmentFile"
+            ]
+        },
+        "models.FeedbackSource": {
+            "type": "string",
+            "enum": [
+                "form",
+                "prompt",
+                "assistant"
+            ],
+            "x-enum-varnames": [
+                "FeedbackSourceForm",
+                "FeedbackSourcePrompt",
+                "FeedbackSourceAssistant"
+            ]
+        },
+        "models.FeedbackStatus": {
+            "type": "string",
+            "enum": [
+                "new",
+                "in_review",
+                "backlog",
+                "in_development",
+                "done",
+                "rejected",
+                "duplicate"
+            ],
+            "x-enum-varnames": [
+                "FeedbackStatusNew",
+                "FeedbackStatusInReview",
+                "FeedbackStatusBacklog",
+                "FeedbackStatusInDevelopment",
+                "FeedbackStatusDone",
+                "FeedbackStatusRejected",
+                "FeedbackStatusDuplicate"
+            ]
+        },
+        "models.FeedbackType": {
+            "type": "string",
+            "enum": [
+                "bug",
+                "idea",
+                "question",
+                "praise"
+            ],
+            "x-enum-varnames": [
+                "FeedbackTypeBug",
+                "FeedbackTypeIdea",
+                "FeedbackTypeQuestion",
+                "FeedbackTypePraise"
             ]
         },
         "models.FirstCommentStatus": {

@@ -17,6 +17,7 @@ const (
 	CategorySeries         = "series"
 	CategoryIntegration    = "integration"
 	CategoryBilling        = "billing"
+	CategoryFeedback       = "feedback"
 )
 
 // Source values name how an activity was triggered. Free-form is allowed, but
