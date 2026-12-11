@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
@@ -206,14 +208,9 @@ func (s *Service) SwitchIdeas(ctx context.Context, tenantID, assetID string, off
 			s.skipIdeasOffLens(ctx, l, unread)
 			continue
 		}
-		if row.Status != models.AssetAnalysisStatusSkipped || row.FailureCode != models.AnalysisCodeIdeasOff {
-			continue
+		if row.Status == models.AssetAnalysisStatusSkipped && row.FailureCode == models.AnalysisCodeIdeasOff {
+			s.reopenIdeasOffLens(ctx, l)
 		}
-		if err := s.repos.Analyses.SetStatus(ctx, s.db, row.ID, models.AssetAnalysisStatusPending, "", ""); err != nil {
-			s.warn(ctx, "reopen the lens", assetID, err)
-			continue
-		}
-		s.publish(ctx, l, row.ID, models.AssetAnalysisStatusPending, 0)
 	}
 	if !off {
 		s.ScheduleAsset(ctx, tenantID, assetID)
@@ -372,7 +369,7 @@ const ideasOffReason = "Ideas are turned off for this asset; turn them on to ana
 // asset page can say why and offer to analyse it. A lens that already holds
 // a reading (or a run) is left alone.
 func (s *Service) skipBrandSource(ctx context.Context, l Lens) {
-	if s.skipLens(ctx, l, models.AnalysisCodeBrandSource, brandSourceReason, onlyPending) {
+	if s.skipLens(ctx, l, models.AnalysisCodeBrandSource, brandSourceReason, onlyPending, nil) {
 		brandSourceSkippedTotal.Add(1)
 	}
 }
@@ -387,10 +384,42 @@ func (s *Service) skipIdeasOff(ctx context.Context, tenantID, assetID string, ca
 }
 
 // skipIdeasOffLens records one lens as skipped for ideas off when replace
-// allows its status.
+// allows its status and the switch is still off when the lens is locked: a
+// caller acting on an off that a later on has since undone skips nothing.
 func (s *Service) skipIdeasOffLens(ctx context.Context, l Lens, replace func(models.AssetAnalysisStatus) bool) {
-	if s.skipLens(ctx, l, models.AnalysisCodeIdeasOff, ideasOffReason, replace) {
+	stillOff := func(ctx context.Context, tx bun.Tx) (bool, error) {
+		return ideasTurnedOff(ctx, tx, l.AssetID)
+	}
+	if s.skipLens(ctx, l, models.AnalysisCodeIdeasOff, ideasOffReason, replace, stillOff) {
 		ideasOffSkippedTotal.Add(1)
+	}
+}
+
+// reopenIdeasOffLens puts a lens skipped for ideas off back to pending, when
+// it still is and the switch is still on once the lens is locked: a caller
+// acting on an on that a later off has since undone reopens nothing.
+func (s *Service) reopenIdeasOffLens(ctx context.Context, l Lens) {
+	var reopened string
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		row, err := s.repos.Analyses.LockLens(ctx, tx, l.AssetID, l.CampaignID)
+		if err != nil {
+			return err
+		}
+		if row.Status != models.AssetAnalysisStatusSkipped || row.FailureCode != models.AnalysisCodeIdeasOff {
+			return nil
+		}
+		if off, err := ideasTurnedOff(ctx, tx, l.AssetID); err != nil || off {
+			return err
+		}
+		reopened = row.ID
+		return s.repos.Analyses.SetStatus(ctx, tx, row.ID, models.AssetAnalysisStatusPending, "", "")
+	})
+	if err != nil {
+		s.warn(ctx, "reopen the lens", l.AssetID, err)
+		return
+	}
+	if reopened != "" {
+		s.publish(ctx, l, reopened, models.AssetAnalysisStatusPending, 0)
 	}
 }
 
@@ -407,23 +436,42 @@ func unread(st models.AssetAnalysisStatus) bool {
 func unsaved(st models.AssetAnalysisStatus) bool { return st != models.AssetAnalysisStatusReady }
 
 // skipLens makes sure the lens row exists and records it as skipped with
-// code and reason, so the asset page can say why. A lens whose status
-// replace does not allow, or that is already skipped for code, is left
-// alone. It reports whether it skipped the lens.
-func (s *Service) skipLens(ctx context.Context, l Lens, code, reason string, replace func(models.AssetAnalysisStatus) bool) bool {
-	row, err := s.repos.Analyses.Ensure(ctx, s.db, l.AssetID, l.CampaignID)
-	if err != nil {
+// code and reason, so the asset page can say why. The status is read and
+// written under the lens's row lock, and when (if set) is asked under it
+// too, so a run that finished meanwhile or a later change of mind is seen
+// rather than overwritten. A lens whose status replace does not allow, that
+// is already skipped for code, or that when declines, is left alone. It
+// reports whether it skipped the lens.
+func (s *Service) skipLens(ctx context.Context, l Lens, code, reason string, replace func(models.AssetAnalysisStatus) bool, when func(context.Context, bun.Tx) (bool, error)) bool {
+	if _, err := s.repos.Analyses.Ensure(ctx, s.db, l.AssetID, l.CampaignID); err != nil {
 		s.warn(ctx, "create the skipped lens", l.AssetID, err)
 		return false
 	}
-	if !replace(row.Status) || (row.Status == models.AssetAnalysisStatusSkipped && row.FailureCode == code) {
-		return false
-	}
-	if err := s.repos.Analyses.SetStatus(ctx, s.db, row.ID, models.AssetAnalysisStatusSkipped, code, reason); err != nil {
+	var skipped string
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		row, err := s.repos.Analyses.LockLens(ctx, tx, l.AssetID, l.CampaignID)
+		if err != nil {
+			return err
+		}
+		if !replace(row.Status) || (row.Status == models.AssetAnalysisStatusSkipped && row.FailureCode == code) {
+			return nil
+		}
+		if when != nil {
+			if ok, err := when(ctx, tx); err != nil || !ok {
+				return err
+			}
+		}
+		skipped = row.ID
+		return s.repos.Analyses.SetStatus(ctx, tx, row.ID, models.AssetAnalysisStatusSkipped, code, reason)
+	})
+	if err != nil {
 		s.warn(ctx, "skip the lens", l.AssetID, err)
 		return false
 	}
-	s.publish(ctx, l, row.ID, models.AssetAnalysisStatusSkipped, 0)
+	if skipped == "" {
+		return false
+	}
+	s.publish(ctx, l, skipped, models.AssetAnalysisStatusSkipped, 0)
 	return true
 }
 
