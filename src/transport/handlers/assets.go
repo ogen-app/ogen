@@ -1206,18 +1206,19 @@ func (h *AssetsHandler) Update(c *fiber.Ctx) error {
 	}
 	asset.UpdatedAt = time.Now().UTC()
 
-	if err := h.repo.Update(reqCtx(c), asset); err != nil {
+	// One write: the edit and the switch land together or not at all, so the
+	// follow-up work below runs for exactly what was saved.
+	save := h.repo.Update
+	if ideasSwitched {
+		save = h.repo.UpdateWithIdeasOff
+	}
+	if err := save(reqCtx(c), asset); err != nil {
 		return err
 	}
 
-	if ideasSwitched {
-		if err := h.repo.SetIdeasOff(reqCtx(c), asset.ID, asset.IdeasOff); err != nil {
-			return err
-		}
-		if h.ideas != nil {
-			tid, _ := tenantctx.From(reqCtx(c))
-			h.ideas.SwitchIdeas(reqCtx(c), tid, asset.ID, asset.IdeasOff)
-		}
+	if ideasSwitched && h.ideas != nil {
+		tid, _ := tenantctx.From(reqCtx(c))
+		h.ideas.SwitchIdeas(reqCtx(c), tid, asset.ID, asset.IdeasOff)
 	}
 	h.reembed(c, asset, reembed)
 

@@ -48,11 +48,12 @@ type AssetRepository interface {
 	// refresh. Tenant scoping comes from the TenantScoped hooks.
 	GetBySourceURL(ctx context.Context, sourceURL string) (*models.Asset, error)
 	// Update writes the asset's columns except ideas_off, which only
-	// SetIdeasOff writes: a save that read the asset before the switch must
-	// not put the old value back.
+	// UpdateWithIdeasOff writes: a save that read the asset before the switch
+	// must not put the old value back.
 	Update(ctx context.Context, asset *models.Asset) error
-	// SetIdeasOff writes the asset's ideas switch.
-	SetIdeasOff(ctx context.Context, id string, off bool) error
+	// UpdateWithIdeasOff is Update writing ideas_off too, in the same
+	// statement: the save of an edit that changes the switch.
+	UpdateWithIdeasOff(ctx context.Context, asset *models.Asset) error
 	UpdateStatus(ctx context.Context, id, status string) error
 	// MarkFailed sets status=failed with a machine-readable code
 	// (models.UploadCode*) and a tenant-visible reason.
@@ -198,12 +199,9 @@ func (r *assetRepository) Update(ctx context.Context, asset *models.Asset) error
 	return err
 }
 
-func (r *assetRepository) SetIdeasOff(ctx context.Context, id string, off bool) error {
-	_, err := r.db.NewUpdate().
-		Model((*models.Asset)(nil)).
-		Set("ideas_off = ?", off).
-		Where("id = ?", id).
-		Exec(ctx)
+func (r *assetRepository) UpdateWithIdeasOff(ctx context.Context, asset *models.Asset) error {
+	asset.MarkEdited(ctx)
+	_, err := r.db.NewUpdate().Model(asset).WherePK().Exec(ctx)
 	return err
 }
 
