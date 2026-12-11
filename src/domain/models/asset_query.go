@@ -265,11 +265,14 @@ type AssetListItem struct {
 	Kind  AssetKind `json:"kind"  swaggertype:"string" enums:"pdf,web,audio,note,image,document,spreadsheet,csv,presentation"`
 	// Status is the stored status; the status filter counts processing as
 	// pending.
-	Status      string    `json:"status" enums:"pending,processing,ready,partial,failed"`
-	FailureCode string    `json:"failure_code"`
-	SourceURL   *string   `json:"source_url" extensions:"x-nullable"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Status      string  `json:"status" enums:"pending,processing,ready,partial,failed"`
+	FailureCode string  `json:"failure_code"`
+	SourceURL   *string `json:"source_url" extensions:"x-nullable"`
+	// IdeasOff means the owner turned ideas off for the asset, so it gets no
+	// new analysis or ideas.
+	IdeasOff  bool      `json:"ideas_off"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 	// AnalysisStatus is the status of the lens in scope: the workspace lens,
 	// or under ScopeCampaign that campaign's; null when it has none.
 	AnalysisStatus *AssetAnalysisStatus `json:"analysis_status" swaggertype:"string" enums:"pending,running,ready,failed,skipped" extensions:"x-nullable"`

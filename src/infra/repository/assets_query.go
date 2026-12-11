@@ -1008,7 +1008,7 @@ func (r *assetRepository) loadListItemSources(ctx context.Context, tid string, p
 func (r *assetRepository) listColumns(ctx context.Context, ids []string) (map[string]*models.Asset, error) {
 	var assets []models.Asset
 	if err := r.db.NewSelect().Model(&assets).
-		Column("a.id", "a.title", "a.type", "a.status", "a.failure_code", "a.source_url", "a.published_at", "a.created_at", "a.updated_at").
+		Column("a.id", "a.title", "a.type", "a.status", "a.failure_code", "a.source_url", "a.published_at", "a.ideas_off", "a.created_at", "a.updated_at").
 		Where("a.id IN (?)", bun.List(ids)).
 		Scan(ctx); err != nil {
 		return nil, err
@@ -1030,6 +1030,7 @@ func (s *listItemSources) item(p assetPageRow) (models.AssetListItem, bool) {
 	item := models.AssetListItem{
 		ID: a.ID, Title: a.Title, Type: a.Type, Kind: p.Kind, Status: a.Status,
 		FailureCode: a.FailureCode, SourceURL: a.SourceURL, PublishedAt: a.PublishedAt,
+		IdeasOff:  a.IdeasOff,
 		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 		Tags:        make([]models.Tag, 0, len(p.TagIDs)),
 		CampaignIDs: append([]string{}, p.CampaignIDs...),
