@@ -167,6 +167,14 @@ type CalendarView interface {
 	Days(v *viewcontext.ViewContext) (from, until time.Time, err error)
 }
 
+// now is d.Now's time, or the wall clock's, in UTC.
+func (d Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
 func (d Deps) loadCampaign(ctx context.Context, ref CampaignRef) (*models.Campaign, error) {
 	id := strings.TrimSpace(ref.CampaignID)
 	if id == "" {
@@ -231,7 +239,7 @@ func checkCalendar(ctx context.Context, d Deps, in CheckCalendarInput) (*CheckCa
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
+	now := d.now()
 	out := &CheckCalendarOutput{CampaignID: c.ID, Findings: []FindingOut{}, DismissedFindings: []FindingOut{}, CheckedAt: now}
 	findings := calendarcheck.Check(c, posts, ideas, now)
 	if days != nil {
