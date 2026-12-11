@@ -87,19 +87,25 @@ const (
 	replyEmailBatch = 500
 )
 
+// ReplyEmailer queues feedback emails on their own; *queues.Enqueuer
+// implements it.
+type ReplyEmailer interface {
+	EnqueueFeedbackEmail(ctx context.Context, userID, tenantID, templateKey, key string, view models.FeedbackEmailView) error
+}
+
 // ReplyEmails emails testers about replies they haven't opened within
 // ReplyEmailAfter: one email per tester per sweep, listing the items, each
 // with its latest reply. An item is emailed again only after a newer reply.
 type ReplyEmails struct {
 	repo   repository.FeedbackAdminRepository
-	emails Emailer
+	emails ReplyEmailer
 	appURL string
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 }
 
 // NewReplyEmails returns the sweep.
-func NewReplyEmails(repo repository.FeedbackAdminRepository, emails Emailer, appURL string) *ReplyEmails {
+func NewReplyEmails(repo repository.FeedbackAdminRepository, emails ReplyEmailer, appURL string) *ReplyEmails {
 	return &ReplyEmails{repo: repo, emails: emails, appURL: strings.TrimRight(appURL, "/")}
 }
 
@@ -119,7 +125,7 @@ func (s *ReplyEmails) Sweep(ctx context.Context) error {
 	}
 	type group struct {
 		key      recipientKey
-		ids      []string
+		sent     map[string]time.Time
 		replyIDs []string
 		items    []models.FeedbackEmailItem
 	}
@@ -129,11 +135,11 @@ func (s *ReplyEmails) Sweep(ctx context.Context) error {
 		k := recipientKey{r.MemberID, r.TenantID}
 		g, ok := groups[k]
 		if !ok {
-			g = &group{key: k}
+			g = &group{key: k, sent: map[string]time.Time{}}
 			groups[k] = g
 			order = append(order, k)
 		}
-		g.ids = append(g.ids, r.ID)
+		g.sent[r.ID] = r.ReplyAt
 		g.replyIDs = append(g.replyIDs, r.ReplyID)
 		g.items = append(g.items, models.FeedbackEmailItem{
 			DisplayID: r.DisplayID(), Title: Title(r.Message), Label: StatusLabel(r.Status, r.Type),
@@ -149,7 +155,7 @@ func (s *ReplyEmails) Sweep(ctx context.Context) error {
 			continue
 		}
 		notifications.Add("email."+templates.KeyFeedbackReply, 1)
-		if err := s.repo.MarkReplyEmailSent(ctx, g.ids); err != nil {
+		if err := s.repo.MarkReplyEmailSent(ctx, g.sent); err != nil {
 			return err
 		}
 	}

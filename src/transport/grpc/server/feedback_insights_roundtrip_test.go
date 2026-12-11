@@ -7,6 +7,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	feedbackv1 "github.com/ogen-app/ogen/gen/feedback/v1"
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -85,6 +86,31 @@ func TestFeedbackAdminInsights(t *testing.T) {
 		t.Errorf("%d weeks, %d items", len(weeks), total)
 	}
 
+	// A range ending on a Monday midnight shows that week and the 7 before.
+	monday := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	ranged, err := fx.cli.GetInsights(ctx, &feedbackv1.GetInsightsRequest{From: timestamppb.New(monday.AddDate(0, 0, -7)), To: timestamppb.New(monday)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := ranged.GetInsights().GetWeekly(); len(w) != 8 || !w[7].GetWeekStart().AsTime().Equal(monday.AddDate(0, 0, -7)) {
+		t.Errorf("%d weeks ending %v", len(w), w[len(w)-1].GetWeekStart().AsTime())
+	}
+
+	// An issue reads as Harbor synced it last, from whichever item's link.
+	dup := fx.item(t, "dup")
+	stale := &models.FeedbackIssueLink{TenantScoped: dup.TenantScoped, FeedbackID: dup.ID, Provider: "linear", IssueID: "lin-1", Key: "CON-700",
+		URL: "https://linear.app/x", Title: "Zz old title", StateType: "unstarted", StateName: "Todo", SyncedAt: time.Now().AddDate(0, 0, -10)}
+	if _, err := fx.db.NewInsert().Model(stale).Exec(tenantctx.WithSystem(ctx)); err != nil {
+		t.Fatal(err)
+	}
+	latest, err := fx.cli.GetInsights(ctx, &feedbackv1.GetInsightsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is := latest.GetInsights().GetTopIssues(); len(is) != 1 || is[0].GetTitle() != "Calendar crash" || is[0].GetStateType() != "started" {
+		t.Errorf("issues after a stale link = %v", is)
+	}
+
 	free, err := fx.cli.GetInsights(ctx, &feedbackv1.GetInsightsRequest{TierIds: []string{"fx-free"}})
 	if err != nil || free.GetInsights().GetReceived() != 2 {
 		t.Errorf("free tier received = %d, %v", free.GetInsights().GetReceived(), err)
@@ -130,17 +156,17 @@ func TestFeedbackRepliesAwaitingEmail(t *testing.T) {
 	if len(got) != 1 || got[0].ID != fx.ids["idea"] || got[0].MemberID != "u-ann" || got[0].ReplyID != reply.GetMessage().GetId() {
 		t.Fatalf("awaiting = %+v", got)
 	}
-	if err := repo.MarkReplyEmailSent(ctx, []string{fx.ids["idea"]}); err != nil {
+	if err := repo.MarkReplyEmailSent(ctx, map[string]time.Time{fx.ids["idea"]: got[0].ReplyAt}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := repo.RepliesAwaitingEmail(ctx, cutoff, 10); len(got) != 0 {
 		t.Errorf("emailed item still due: %+v", got)
 	}
-	// The email went out two days ago; a reply after it is due once it ages.
-	if _, err := fx.db.NewUpdate().Model((*models.Feedback)(nil)).Set("reply_email_sent_at = now() - interval '2 days'").
-		Where("fb.id = ?", fx.ids["idea"]).Exec(tenantctx.WithSystem(ctx)); err != nil {
-		t.Fatal(err)
+	if sent := fx.item(t, "idea").ReplyEmailSentAt; sent == nil || !sent.Equal(got[0].ReplyAt) {
+		t.Errorf("stamped %v, want the emailed reply's time %v", sent, got[0].ReplyAt)
 	}
+	// A reply after the emailed one is due once it ages, though it is older
+	// than the moment the email was sent.
 	if _, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{FeedbackId: fx.ids["idea"], Body: "Now in beta", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}

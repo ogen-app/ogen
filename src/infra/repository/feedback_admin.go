@@ -156,8 +156,9 @@ type FeedbackAdminRepository interface {
 	// been emailed about, oldest reply first. A removed tester's items are
 	// left out.
 	RepliesAwaitingEmail(ctx context.Context, repliedBefore time.Time, limit int) ([]FeedbackReplyAwaiting, error)
-	// MarkReplyEmailSent stamps that the items' testers were emailed.
-	MarkReplyEmailSent(ctx context.Context, ids []string) error
+	// MarkReplyEmailSent stamps, per item, the time of the reply its tester
+	// was emailed about, so only a later reply emails them again.
+	MarkReplyEmailSent(ctx context.Context, sent map[string]time.Time) error
 	// Insights reads the inbox's numbers.
 	Insights(ctx context.Context, f FeedbackInsightsFilter) (FeedbackInsights, error)
 	// UpdateSettings replaces the feedback settings and returns them.
