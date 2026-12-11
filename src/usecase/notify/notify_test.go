@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -38,6 +40,10 @@ func (f *fakeRepo) Insert(_ context.Context, n *models.Notification) (bool, erro
 	f.rows = append(f.rows, n)
 	f.inserted++
 	return true, nil
+}
+
+func (f *fakeRepo) InsertTx(ctx context.Context, _ bun.IDB, n *models.Notification) (bool, error) {
+	return f.Insert(ctx, n)
 }
 
 func (f *fakeRepo) List(context.Context, string, repository.NotificationListOpts) ([]models.Notification, error) {

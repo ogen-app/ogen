@@ -34,6 +34,8 @@ type NotificationRepository interface {
 	// NOTHING). On success the model's Seq and CreatedAt are populated from
 	// RETURNING.
 	Insert(ctx context.Context, n *models.Notification) (bool, error)
+	// InsertTx is Insert inside db, a transaction the caller commits.
+	InsertTx(ctx context.Context, db bun.IDB, n *models.Notification) (bool, error)
 	// List returns the caller's non-dismissed notifications, newest-first (seq
 	// DESC), honouring the filter/pagination opts.
 	List(ctx context.Context, userID string, opts NotificationListOpts) ([]models.Notification, error)
@@ -66,7 +68,11 @@ func NewNotificationRepository(db *bun.DB) NotificationRepository {
 }
 
 func (r *notificationRepository) Insert(ctx context.Context, n *models.Notification) (bool, error) {
-	res, err := r.db.NewInsert().
+	return r.InsertTx(ctx, r.db, n)
+}
+
+func (r *notificationRepository) InsertTx(ctx context.Context, db bun.IDB, n *models.Notification) (bool, error) {
+	res, err := db.NewInsert().
 		Model(n).
 		On("CONFLICT DO NOTHING").
 		Returning("seq, created_at").

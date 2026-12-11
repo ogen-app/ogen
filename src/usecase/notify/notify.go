@@ -11,6 +11,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -71,13 +73,34 @@ func (s *Service) Emit(ctx context.Context, userID string, spec Spec) error {
 	if s == nil || s.repo == nil || userID == "" {
 		return nil
 	}
+	n, err := s.insert(ctx, s.repo.Insert, userID, spec)
+	if err != nil || n == nil {
+		return err
+	}
+	s.Publish(ctx, n)
+	return nil
+}
+
+// EmitTx writes one notification for userID inside tx, so it commits or rolls
+// back with the change it reports. It returns the row to Publish once tx has
+// committed, or nil for a collapsed duplicate.
+func (s *Service) EmitTx(ctx context.Context, tx bun.IDB, userID string, spec Spec) (*models.Notification, error) {
+	if s == nil || s.repo == nil || userID == "" {
+		return nil, nil
+	}
+	return s.insert(ctx, func(ctx context.Context, n *models.Notification) (bool, error) {
+		return s.repo.InsertTx(ctx, tx, n)
+	}, userID, spec)
+}
+
+func (s *Service) insert(ctx context.Context, insert func(context.Context, *models.Notification) (bool, error), userID string, spec Spec) (*models.Notification, error) {
 	level := spec.Level
 	if !level.Valid() {
 		level = models.NotificationLevelInfo
 	}
 	id, err := models.NewID()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	n := &models.Notification{
 		ID:         id,
@@ -93,16 +116,12 @@ func (s *Service) Emit(ctx context.Context, userID string, spec Spec) error {
 		DedupeKey:  spec.DedupeKey,
 		ExpiresAt:  spec.ExpiresAt,
 	}
-	inserted, err := s.repo.Insert(ctx, n)
-	if err != nil {
-		return err
-	}
-	if !inserted {
-		return nil // collapsed duplicate
+	inserted, err := insert(ctx, n)
+	if err != nil || !inserted {
+		return nil, err // a collapsed duplicate is not an error
 	}
 	Emitted.Add(1)
-	s.publish(ctx, n)
-	return nil
+	return n, nil
 }
 
 // EmitToUsers fans one spec out to several recipients (e.g. all workspace
@@ -121,11 +140,11 @@ func (s *Service) EmitToUsers(ctx context.Context, userIDs []string, spec Spec) 
 	return firstErr
 }
 
-// publish wakes the recipient's live SSE stream. Best-effort: the row is already
-// durable, so a publish failure only means the client sees it on its next
-// reconnect replay rather than instantly.
-func (s *Service) publish(ctx context.Context, n *models.Notification) {
-	if s.hub == nil {
+// Publish wakes the recipient's live SSE stream. Best-effort: the row is
+// already durable, so a publish failure only means the client sees it on its
+// next reconnect replay rather than instantly.
+func (s *Service) Publish(ctx context.Context, n *models.Notification) {
+	if s == nil || s.hub == nil || n == nil {
 		return
 	}
 	// Topic is the shared StreamTopic; per-user delivery is enforced by the hub's

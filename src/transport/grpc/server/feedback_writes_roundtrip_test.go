@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -128,6 +129,23 @@ func TestFeedbackAdminMarkDuplicate(t *testing.T) {
 	if got := fx.notified.titles(); !slices.Equal(got, []string{"u-cat: Merged with a report from another tester"}) {
 		t.Errorf("notified = %v", got)
 	}
+	// A Linear-driven merge leaves an item an admin moved, and its
+	// duplicates, where they are.
+	if _, err := fx.cli.SetStatus(ctx, &feedbackv1.SetStatusRequest{Ids: []string{fx.ids["crash"]}, Status: "in_review", Actor: adminActor}); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := fx.cli.MarkDuplicate(ctx, &feedbackv1.MarkDuplicateRequest{Ids: []string{fx.ids["crash"]}, OriginalId: fx.ids["idea"], Actor: &feedbackv1.Actor{Kind: "linear", Name: "Linear"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(skipped.GetSkipped()) != 1 || skipped.GetSkipped()[0].GetReason() != "skipped_manual_override" {
+		t.Errorf("linear merge = %v", skipped)
+	}
+	for _, name := range []string{"dup", "praise"} {
+		if f := fx.item(t, name); f.MergedIntoID == nil || *f.MergedIntoID != fx.ids["crash"] {
+			t.Errorf("%s moved to %v by a skipped merge", name, f.MergedIntoID)
+		}
+	}
 	// Merging crash into its own duplicate is refused.
 	if _, err := fx.cli.MarkDuplicate(ctx, &feedbackv1.MarkDuplicateRequest{Ids: []string{fx.ids["crash"]}, OriginalId: fx.ids["dup"], Actor: adminActor}); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("into own duplicate: %v", err)
@@ -143,6 +161,22 @@ func TestFeedbackAdminMarkDuplicate(t *testing.T) {
 	}
 	if _, err := fx.cli.MarkDuplicate(ctx, &feedbackv1.MarkDuplicateRequest{Ids: []string{fx.ids["bob"]}, OriginalId: "missing", Actor: adminActor}); status.Code(err) != codes.NotFound {
 		t.Errorf("missing original: %v", err)
+	}
+}
+
+func TestFeedbackAdminDeliveryFailureRollsBack(t *testing.T) {
+	fx := newFeedbackFixture(t)
+	fx.notified.err = errors.New("notifications down")
+	before, kinds := fx.item(t, "crash"), fx.timelineKinds(t, "crash")
+	if _, err := fx.cli.SetStatus(t.Context(), &feedbackv1.SetStatusRequest{Ids: []string{fx.ids["crash"]}, Status: "done", Message: "Fixed", Actor: adminActor}); err == nil {
+		t.Fatal("a write whose delivery failed reported success")
+	}
+	after := fx.item(t, "crash")
+	if after.Status != before.Status || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("rolled-back write left %s, updated %v -> %v", after.Status, before.UpdatedAt, after.UpdatedAt)
+	}
+	if got := fx.timelineKinds(t, "crash"); !slices.Equal(got, kinds) {
+		t.Errorf("timeline = %v, want %v", got, kinds)
 	}
 }
 
@@ -248,6 +282,16 @@ func TestFeedbackAdminMessages(t *testing.T) {
 	if _, err := fx.cli.EditMessage(ctx, &feedbackv1.EditMessageRequest{MessageId: id, Body: "late", Actor: adminActor}); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("after the window: %v", err)
 	}
+
+	// A reply on an item is news to the testers of its duplicates too.
+	dupBefore := fx.item(t, "dup")
+	if _, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{FeedbackId: fx.ids["crash"], Body: "Looking into it", Actor: adminActor}); err != nil {
+		t.Fatal(err)
+	}
+	if dup := fx.item(t, "dup"); !dup.ActivityAt.After(dupBefore.ActivityAt) {
+		t.Errorf("duplicate not bumped: %v -> %v", dupBefore.ActivityAt, dup.ActivityAt)
+	}
+	fx.notified.sent = nil
 
 	// A reply that rejects the item moves it in the same write.
 	resp, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{

@@ -2,10 +2,13 @@ package feedback
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -23,7 +26,7 @@ type fakeAdminRepo struct {
 	msg       *models.FeedbackMessage
 }
 
-func (r *fakeAdminRepo) SetStatus(_ context.Context, _ []string, ch repository.FeedbackStatusChange) ([]repository.FeedbackChange, error) {
+func (r *fakeAdminRepo) SetStatus(ctx context.Context, _ []string, ch repository.FeedbackStatusChange, deliver repository.FeedbackDeliver) ([]repository.FeedbackChange, error) {
 	r.got = ch
 	out := slices.Clone(r.changes)
 	if ch.Reply != nil {
@@ -33,22 +36,47 @@ func (r *fakeAdminRepo) SetStatus(_ context.Context, _ []string, ch repository.F
 			}
 		}
 	}
-	return out, nil
+	return out, r.deliver(ctx, deliver, out)
 }
 
-func (r *fakeAdminRepo) MarkDuplicate(_ context.Context, _ []string, _ string, _ repository.FeedbackActor, notifying bool) (string, []repository.FeedbackChange, error) {
+func (r *fakeAdminRepo) MarkDuplicate(ctx context.Context, _ []string, _ string, _ repository.FeedbackActor, notifying bool, deliver repository.FeedbackDeliver) (string, []repository.FeedbackChange, error) {
 	r.got.Notifying = notifying
-	return "root", r.changes, nil
+	return "root", r.changes, r.deliver(ctx, deliver, r.changes)
 }
 
-func (r *fakeAdminRepo) AddMessage(_ context.Context, nm repository.FeedbackNewMessage, next *repository.FeedbackStatusChange) (*models.FeedbackMessage, *repository.FeedbackChange, error) {
+func (r *fakeAdminRepo) AddMessage(ctx context.Context, nm repository.FeedbackNewMessage, next *repository.FeedbackStatusChange, deliver repository.FeedbackDeliver) (*models.FeedbackMessage, *repository.FeedbackChange, error) {
 	r.msg = &models.FeedbackMessage{Body: nm.Body, Internal: nm.Internal, AuthorLabel: nm.AuthorLabel}
-	if next == nil {
-		return r.msg, nil, nil
+	changes := []repository.FeedbackChange{{ID: nm.FeedbackID, Unchanged: true}}
+	var change *repository.FeedbackChange
+	if next != nil {
+		r.got = *next
+		changes[0].Unchanged = false
+		change = &changes[0]
 	}
-	r.got = *next
-	return r.msg, &repository.FeedbackChange{ID: nm.FeedbackID}, nil
+	changes[0].Message = r.msg
+	return r.msg, change, r.deliver(ctx, deliver, changes)
 }
+
+// deliver runs a write's delivery step, as the repository does before commit.
+func (r *fakeAdminRepo) deliver(ctx context.Context, deliver repository.FeedbackDeliver, changes []repository.FeedbackChange) error {
+	if deliver == nil {
+		return nil
+	}
+	return deliver(ctx, fakeTx{r}, changes)
+}
+
+type fakeTx struct{ r *fakeAdminRepo }
+
+func (t fakeTx) ByIDs(ctx context.Context, ids []string) ([]repository.FeedbackAdminRow, error) {
+	return t.r.ByIDs(ctx, ids)
+}
+
+func (t fakeTx) Followers(ctx context.Context, ids []string) ([]repository.FeedbackAdminRow, error) {
+	return t.r.Followers(ctx, ids)
+}
+
+func (fakeTx) DB() bun.IDB  { return nil }
+func (fakeTx) SQL() *sql.Tx { return nil }
 
 func (r *fakeAdminRepo) ByIDs(_ context.Context, ids []string) ([]repository.FeedbackAdminRow, error) {
 	var out []repository.FeedbackAdminRow
@@ -69,13 +97,24 @@ type sentNotification struct {
 	spec         notify.Spec
 }
 
-type fakeNotifier struct{ sent []sentNotification }
+type fakeNotifier struct {
+	sent      []sentNotification
+	published int
+	err       error
+}
 
-func (n *fakeNotifier) Emit(ctx context.Context, userID string, spec notify.Spec) error {
+func (n *fakeNotifier) EmitTx(ctx context.Context, _ bun.IDB, userID string, spec notify.Spec) (*models.Notification, error) {
+	if n.err != nil {
+		return nil, n.err
+	}
 	tid, _ := tenantctx.From(ctx)
 	n.sent = append(n.sent, sentNotification{userID, tid, spec})
-	return nil
+	note := &models.Notification{UserID: userID}
+	note.TenantID = tid
+	return note, nil
 }
+
+func (n *fakeNotifier) Publish(context.Context, *models.Notification) { n.published++ }
 
 type sentEmail struct {
 	user, template string
@@ -84,7 +123,7 @@ type sentEmail struct {
 
 type fakeEmailer struct{ sent []sentEmail }
 
-func (e *fakeEmailer) EnqueueFeedbackEmail(_ context.Context, userID, _, templateKey, _ string, view models.FeedbackEmailView) error {
+func (e *fakeEmailer) EnqueueFeedbackEmailTx(_ context.Context, _ *sql.Tx, userID, _, templateKey, _ string, view models.FeedbackEmailView) error {
 	e.sent = append(e.sent, sentEmail{userID, templateKey, view.Items})
 	return nil
 }
@@ -237,6 +276,50 @@ func TestSetStatusQuietCases(t *testing.T) {
 	}
 	if len(n.sent)+len(e.sent) != 0 {
 		t.Errorf("unchanged: sent %v, %v", n.sent, e.sent)
+	}
+}
+
+func TestDeliveryFailureFailsTheWrite(t *testing.T) {
+	repo := &fakeAdminRepo{
+		rows:    map[string]repository.FeedbackAdminRow{"a": adminRow("a", "t1", "ann", models.FeedbackTypeBug, "Crash")},
+		changes: []repository.FeedbackChange{{ID: "a"}},
+	}
+	a, n, _ := newAdmin(repo)
+	n.err = errors.New("notifications down")
+	if _, err := a.SetStatus(t.Context(), StatusInput{IDs: []string{"a"}, To: models.FeedbackStatusDone, Actor: admin}); err == nil {
+		t.Fatal("a write whose delivery failed reported success")
+	}
+	if n.published != 0 {
+		t.Errorf("published %d before the write committed", n.published)
+	}
+}
+
+type fakeActivity struct{ types []string }
+
+func (f *fakeActivity) Insert(_ context.Context, events []*models.ActivityEvent) error {
+	for _, e := range events {
+		f.types = append(f.types, e.Type+":"+e.EntityID)
+	}
+	return nil
+}
+
+func TestStatusReplyRecordsAReply(t *testing.T) {
+	repo := &fakeAdminRepo{
+		rows: map[string]repository.FeedbackAdminRow{
+			"a": adminRow("a", "t1", "ann", models.FeedbackTypeBug, "Crash"),
+			"b": adminRow("b", "t1", "ann", models.FeedbackTypeBug, "Freeze"),
+		},
+		// a was already done: only the reply is new.
+		changes: []repository.FeedbackChange{{ID: "a", Unchanged: true}, {ID: "b"}},
+	}
+	act := &fakeActivity{}
+	a := NewAdmin(repo, fakeSettings{}, &fakeNotifier{}, &fakeEmailer{}, act, "")
+	if _, err := a.SetStatus(t.Context(), StatusInput{IDs: []string{"a", "b"}, To: models.FeedbackStatusDone, Message: "Shipped", Actor: admin}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"feedback_replied:a", "feedback_replied:b", "feedback_status_changed:b"}
+	if got := slices.Sorted(slices.Values(act.types)); !slices.Equal(got, want) {
+		t.Errorf("activity = %v, want %v", got, want)
 	}
 }
 

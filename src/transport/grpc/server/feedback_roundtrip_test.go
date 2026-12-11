@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"net"
 	"slices"
 	"sync"
@@ -44,14 +45,20 @@ type feedbackFixture struct {
 type recordingNotifier struct {
 	mu   sync.Mutex
 	sent []string // user: title
+	err  error
 }
 
-func (n *recordingNotifier) Emit(_ context.Context, userID string, spec notify.Spec) error {
+func (n *recordingNotifier) EmitTx(_ context.Context, _ bun.IDB, userID string, spec notify.Spec) (*models.Notification, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.err != nil {
+		return nil, n.err
+	}
 	n.sent = append(n.sent, userID+": "+spec.Title)
-	return nil
+	return nil, nil
 }
+
+func (*recordingNotifier) Publish(context.Context, *models.Notification) {}
 
 func (n *recordingNotifier) titles() []string {
 	n.mu.Lock()
@@ -64,7 +71,7 @@ type recordingEmailer struct {
 	sent []string // user: template
 }
 
-func (e *recordingEmailer) EnqueueFeedbackEmail(_ context.Context, userID, _, templateKey, _ string, _ models.FeedbackEmailView) error {
+func (e *recordingEmailer) EnqueueFeedbackEmailTx(_ context.Context, _ *sql.Tx, userID, _, templateKey, _ string, _ models.FeedbackEmailView) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.sent = append(e.sent, userID+": "+templateKey)

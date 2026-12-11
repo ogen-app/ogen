@@ -13,8 +13,9 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
-	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
@@ -67,14 +68,17 @@ func ReasonLabel(code string) string {
 // issueStateTypes are the Linear state types a link can carry.
 var issueStateTypes = []string{"", "triage", "backlog", "unstarted", "started", "completed", "canceled"}
 
-// Notifier delivers in-app notifications; *notify.Service implements it.
+// Notifier writes in-app notifications inside a transaction and wakes live
+// streams once it committed; *notify.Service implements it.
 type Notifier interface {
-	Emit(ctx context.Context, userID string, spec notify.Spec) error
+	EmitTx(ctx context.Context, tx bun.IDB, userID string, spec notify.Spec) (*models.Notification, error)
+	Publish(ctx context.Context, n *models.Notification)
 }
 
-// Emailer queues feedback emails; *queues.Enqueuer implements it.
+// Emailer queues feedback emails inside a transaction; *queues.Enqueuer
+// implements it.
 type Emailer interface {
-	EnqueueFeedbackEmail(ctx context.Context, userID, tenantID, templateKey, key string, view models.FeedbackEmailView) error
+	EnqueueFeedbackEmailTx(ctx context.Context, tx *sql.Tx, userID, tenantID, templateKey, key string, view models.FeedbackEmailView) error
 }
 
 // ActivityWriter records events on a workspace's activity feed.
@@ -209,19 +213,29 @@ func (a *Admin) SetStatus(ctx context.Context, in StatusInput) (BulkResult, erro
 			return BulkResult{}, err
 		}
 	}
-	changes, err := a.repo.SetStatus(ctx, ids, ch)
+	var sent []*models.Notification
+	changes, err := a.repo.SetStatus(ctx, ids, ch, func(ctx context.Context, tx repository.FeedbackTx, changes []repository.FeedbackChange) error {
+		if in.Silent {
+			return nil
+		}
+		d := a.newDelivery(tx)
+		if err := d.status(ctx, changes, in.To, in.Reason); err != nil {
+			return err
+		}
+		sent = d.sent
+		return nil
+	})
 	if err != nil {
 		return BulkResult{}, err
 	}
 	adminWrites.Add("set_status", 1)
+	a.publish(ctx, sent)
 	res, err := a.result(ctx, changes)
 	if err != nil {
 		return BulkResult{}, err
 	}
-	if !in.Silent {
-		a.tellStatus(ctx, changes, res.Updated, in.To, in.Reason)
-	}
 	a.record(ctx, changes, res.Updated, activityStatusChanged, string(in.To))
+	a.record(ctx, replied(changes), res.Updated, activityReplied, "")
 	return res, nil
 }
 
@@ -238,7 +252,18 @@ func (a *Admin) MarkDuplicate(ctx context.Context, ids []string, originalID stri
 	if originalID == "" {
 		return BulkResult{}, nil, invalid("original_id", "is required")
 	}
-	rootID, changes, err := a.repo.MarkDuplicate(ctx, ids, originalID, actor, !silent)
+	var sent []*models.Notification
+	rootID, changes, err := a.repo.MarkDuplicate(ctx, ids, originalID, actor, !silent, func(ctx context.Context, tx repository.FeedbackTx, changes []repository.FeedbackChange) error {
+		if silent {
+			return nil
+		}
+		d := a.newDelivery(tx)
+		if err := d.merged(ctx, changes); err != nil {
+			return err
+		}
+		sent = d.sent
+		return nil
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return BulkResult{}, nil, ErrNotFound
 	}
@@ -246,6 +271,7 @@ func (a *Admin) MarkDuplicate(ctx context.Context, ids []string, originalID stri
 		return BulkResult{}, nil, err
 	}
 	adminWrites.Add("mark_duplicate", 1)
+	a.publish(ctx, sent)
 	res, err := a.result(ctx, changes)
 	if err != nil {
 		return BulkResult{}, nil, err
@@ -253,9 +279,6 @@ func (a *Admin) MarkDuplicate(ctx context.Context, ids []string, originalID stri
 	roots, err := a.repo.ByIDs(ctx, []string{rootID})
 	if err != nil {
 		return BulkResult{}, nil, err
-	}
-	if !silent {
-		a.tellMerged(ctx, changes, res.Updated)
 	}
 	a.record(ctx, changes, res.Updated, activityStatusChanged, string(models.FeedbackStatusDuplicate))
 	var root *repository.FeedbackAdminRow
@@ -331,7 +354,23 @@ func (a *Admin) AddMessage(ctx context.Context, in MessageInput) (*models.Feedba
 	if err != nil {
 		return nil, nil, err
 	}
-	msg, change, err := a.repo.AddMessage(ctx, nm, next)
+	var sent []*models.Notification
+	msg, change, err := a.repo.AddMessage(ctx, nm, next, func(ctx context.Context, tx repository.FeedbackTx, changes []repository.FeedbackChange) error {
+		if in.Silent {
+			return nil
+		}
+		d := a.newDelivery(tx)
+		c := changes[0]
+		if in.Internal {
+			// A note isn't the tester's; a status it moves to may be.
+			c.Message = nil
+		}
+		if err := d.status(ctx, []repository.FeedbackChange{c}, in.NextStatus, in.Reason); err != nil {
+			return err
+		}
+		sent = d.sent
+		return nil
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -339,23 +378,13 @@ func (a *Admin) AddMessage(ctx context.Context, in MessageInput) (*models.Feedba
 		return nil, nil, err
 	}
 	adminWrites.Add("add_message", 1)
+	a.publish(ctx, sent)
 	row, err := a.one(ctx, in.FeedbackID)
 	if err != nil {
 		return nil, nil, err
 	}
 	rows := []repository.FeedbackAdminRow{*row}
-	moved := change != nil && change.Skipped == "" && !change.Unchanged
-	switch {
-	case in.Silent:
-	case moved && notifiesStatus(in.NextStatus):
-		if !in.Internal {
-			change.Message = msg
-		}
-		a.tellStatus(ctx, []repository.FeedbackChange{*change}, rows, in.NextStatus, in.Reason)
-	case !in.Internal:
-		a.tellReply(ctx, *row, msg)
-	}
-	if moved {
+	if change != nil {
 		a.record(ctx, []repository.FeedbackChange{*change}, rows, activityStatusChanged, string(in.NextStatus))
 	}
 	if !in.Internal {
@@ -495,176 +524,6 @@ func SignAs(signAs string, actor Actor) string {
 	return strings.ReplaceAll(cmp.Or(signAs, models.DefaultFeedbackSignAs), "{first_name}", first)
 }
 
-// recipient is a tester to tell about an item: their membership, and the item
-// of theirs the notification links to.
-type recipient struct {
-	userID string
-	row    *repository.FeedbackAdminRow
-}
-
-// recipients are the testers of rows, plus, when withFollowers, the testers of
-// items merged into them. A removed tester has no membership and is skipped.
-func (a *Admin) recipients(ctx context.Context, rows []repository.FeedbackAdminRow, withFollowers bool) map[string][]recipient {
-	out := map[string][]recipient{}
-	for i := range rows {
-		if r := &rows[i]; r.MemberID != nil {
-			out[r.ID] = append(out[r.ID], recipient{userID: *r.MemberID, row: r})
-		}
-	}
-	if !withFollowers {
-		return out
-	}
-	ids := make([]string, 0, len(rows))
-	for _, r := range rows {
-		ids = append(ids, r.ID)
-	}
-	followers, err := a.repo.Followers(ctx, ids)
-	if err != nil {
-		slog.WarnContext(ctx, "feedback admin: followers not read; their testers aren't told", logging.AttrComponent, "feedback", logging.AttrError, err)
-		return out
-	}
-	for i := range followers {
-		f := &followers[i]
-		if f.MemberID == nil || f.MergedIntoID == nil {
-			continue
-		}
-		// One notification per tester per item, however many of theirs merged.
-		if slices.ContainsFunc(out[*f.MergedIntoID], func(r recipient) bool { return r.userID == *f.MemberID }) {
-			continue
-		}
-		out[*f.MergedIntoID] = append(out[*f.MergedIntoID], recipient{userID: *f.MemberID, row: f})
-	}
-	return out
-}
-
-// tellStatus tells the testers of moved items, and of the items merged into
-// them, about a status they care about; done and rejected also get one email
-// per tester listing their items.
-func (a *Admin) tellStatus(ctx context.Context, changes []repository.FeedbackChange, rows []repository.FeedbackAdminRow, to models.FeedbackStatus, reason string) {
-	byID := map[string]repository.FeedbackChange{}
-	for _, c := range changes {
-		byID[c.ID] = c
-	}
-	var moved, replied []repository.FeedbackAdminRow
-	for _, r := range rows {
-		c := byID[r.ID]
-		switch {
-		case !c.Unchanged && notifiesStatus(to):
-			moved = append(moved, r)
-		case c.Message != nil:
-			replied = append(replied, r)
-		}
-	}
-	for _, r := range replied {
-		a.tellReply(ctx, r, byID[r.ID].Message)
-	}
-	emails := map[recipientKey][]models.FeedbackEmailItem{}
-	for rootID, rcpts := range a.recipients(ctx, moved, true) {
-		msg := byID[rootID].Message
-		for _, rc := range rcpts {
-			item := a.emailItem(rc.row, to, reason, msg)
-			body := item.Reason
-			if msg != nil {
-				body = strings.TrimSpace(body + "\n" + clip(msg.Body))
-			}
-			level := models.NotificationLevelInfo
-			if to == models.FeedbackStatusDone {
-				level = models.NotificationLevelSuccess
-			}
-			a.emit(ctx, rc, notify.Spec{
-				Level: level, Type: NotificationStatus, Title: item.Label + ": " + item.Title, Body: body,
-			}, "status")
-			if to == models.FeedbackStatusDone || to == models.FeedbackStatusRejected {
-				k := recipientKey{rc.userID, rc.row.TenantID}
-				emails[k] = append(emails[k], item)
-			}
-		}
-	}
-	for k, items := range emails {
-		a.email(ctx, k, templates.KeyFeedbackStatus, "feedback_status:"+string(to), items)
-	}
-}
-
-// tellMerged tells the testers of merged items, once each.
-func (a *Admin) tellMerged(ctx context.Context, changes []repository.FeedbackChange, rows []repository.FeedbackAdminRow) {
-	told := map[string]bool{}
-	byID := map[string]repository.FeedbackChange{}
-	for _, c := range changes {
-		byID[c.ID] = c
-	}
-	for i := range rows {
-		r := &rows[i]
-		if byID[r.ID].Unchanged || r.MemberID == nil || told[*r.MemberID] {
-			continue
-		}
-		told[*r.MemberID] = true
-		a.emit(ctx, recipient{userID: *r.MemberID, row: r}, notify.Spec{
-			Level: models.NotificationLevelInfo, Type: NotificationStatus,
-			Title: "Merged with a report from another tester", Body: Title(r.Message),
-		}, "merged")
-	}
-}
-
-// tellReply tells an item's tester the Ogen team replied.
-func (a *Admin) tellReply(ctx context.Context, r repository.FeedbackAdminRow, msg *models.FeedbackMessage) {
-	if r.MemberID == nil || msg == nil {
-		return
-	}
-	a.emit(ctx, recipient{userID: *r.MemberID, row: &r}, notify.Spec{
-		Level: models.NotificationLevelInfo, Type: NotificationReply,
-		Title: "The Ogen team replied to “" + Title(r.Message) + "”", Body: clip(msg.Body),
-	}, "reply")
-}
-
-func (a *Admin) emit(ctx context.Context, rc recipient, spec notify.Spec, kind string) {
-	if a.notifier == nil {
-		return
-	}
-	spec.EntityType, spec.EntityID, spec.ActionURL = "feedback", rc.row.ID, "/feedback/"+rc.row.ID
-	// A notification belongs to the tester's workspace.
-	tctx := tenantctx.With(ctx, rc.row.TenantID)
-	if err := a.notifier.Emit(tctx, rc.userID, spec); err != nil {
-		slog.WarnContext(ctx, "feedback admin: notification not sent", logging.AttrComponent, "feedback",
-			"feedback_id", rc.row.ID, logging.AttrError, err)
-		return
-	}
-	notifications.Add(kind, 1)
-}
-
-type recipientKey struct{ userID, tenantID string }
-
-func (a *Admin) email(ctx context.Context, k recipientKey, templateKey, keyPrefix string, items []models.FeedbackEmailItem) {
-	if a.emails == nil {
-		return
-	}
-	ids := make([]string, 0, len(items))
-	for _, it := range items {
-		ids = append(ids, it.DisplayID)
-	}
-	key := keyPrefix + ":" + k.userID + ":" + strings.Join(ids, ",") + ":" + time.Now().UTC().Format(time.RFC3339)
-	if err := a.emails.EnqueueFeedbackEmail(ctx, k.userID, k.tenantID, templateKey, key, models.FeedbackEmailView{Items: items}); err != nil {
-		slog.WarnContext(ctx, "feedback admin: email not queued", logging.AttrComponent, "feedback",
-			"user_id", k.userID, logging.AttrError, err)
-		return
-	}
-	notifications.Add("email."+templateKey, 1)
-}
-
-// emailItem words an item of r's tester moved to to, carrying msg.
-func (a *Admin) emailItem(r *repository.FeedbackAdminRow, to models.FeedbackStatus, reason string, msg *models.FeedbackMessage) models.FeedbackEmailItem {
-	item := models.FeedbackEmailItem{
-		DisplayID: r.DisplayID(), Title: Title(r.Message), Label: StatusLabel(to, r.Type),
-		URL: a.appURL + "/feedback/" + r.ID,
-	}
-	if reason != "" {
-		item.Reason = ReasonLabel(reason)
-	}
-	if msg != nil {
-		item.Message, item.MessageAuthor = msg.Body, msg.AuthorLabel
-	}
-	return item
-}
-
 // record adds the changed items to their workspaces' activity feeds.
 func (a *Admin) record(ctx context.Context, changes []repository.FeedbackChange, rows []repository.FeedbackAdminRow, typ, tag string) {
 	if a.activity == nil {
@@ -700,6 +559,18 @@ func (a *Admin) record(ctx context.Context, changes []repository.FeedbackChange,
 	if err := a.activity.Insert(tenantctx.WithSystem(ctx), events); err != nil {
 		slog.WarnContext(ctx, "feedback admin: activity not recorded", logging.AttrComponent, "feedback", logging.AttrError, err)
 	}
+}
+
+// replied are the changes that stored a reply.
+func replied(changes []repository.FeedbackChange) []repository.FeedbackChange {
+	var out []repository.FeedbackChange
+	for _, c := range changes {
+		if c.Message != nil {
+			c.Unchanged = false
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // clip shortens a reply quoted in a notification.
