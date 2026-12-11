@@ -37,6 +37,10 @@ CREATE TABLE feedback (
 );
 CREATE INDEX idx_feedback_mine ON feedback (tenant_id, account_id, activity_at DESC, id DESC);
 CREATE INDEX idx_feedback_inbox ON feedback (status, created_at DESC);
+-- One report per Assistant answer and account: a repeated or concurrent down
+-- vote updates it instead of sending another.
+CREATE UNIQUE INDEX feedback_assistant_report_key ON feedback (assistant_message_id, account_id)
+    WHERE assistant_message_id IS NOT NULL;
 
 -- A file attached to feedback. It is inserted when its upload is finalized,
 -- unbound (feedback_id NULL), and bound when the feedback is sent. purged_at is
