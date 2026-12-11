@@ -278,6 +278,13 @@ var _ = Describe("AssetAnalysesHandler", Ordered, func() {
 		Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
 		Expect(body["code"]).To(Equal("analysis_not_retryable"))
 
+		retries.err = assetanalysis.ErrIdeasOff
+		resp = request(admin, "POST", "/api/content-bank/assets/doc-1/analysis/retry", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+		body = nil
+		Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+		Expect(body["code"]).To(Equal("ideas_off"))
+
 		Expect(request(admin, "POST", "/api/content-bank/assets/img-1/analysis/retry", nil).StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
 		Expect(request(admin, "POST", "/api/content-bank/assets/missing/analysis/retry", nil).StatusCode).To(Equal(404))
 	})

@@ -214,6 +214,12 @@ var _ = Describe("AssetIdeaDistillHandler", Ordered, func() {
 		Expect(body["code"]).To(Equal("distill_in_progress"))
 		Expect(body["run"]).To(HaveKeyWithValue("id", "run-1"))
 
+		fake.err = assetanalysis.ErrIdeasOff
+		fake.run = nil
+		resp = request(admin, "POST", path, nil)
+		Expect(resp.StatusCode).To(Equal(409))
+		Expect(decodeCode(resp)["code"]).To(Equal("ideas_off"))
+
 		fake.err = assetanalysis.ErrUnavailable
 		Expect(request(admin, "POST", path, nil).StatusCode).To(Equal(503))
 

@@ -136,6 +136,9 @@ type presignAudioRequest struct {
 	// Purpose brand_source tags the asset "Brand source" and keeps it out of
 	// automatic analysis.
 	Purpose string `json:"purpose"`
+	// IdeasOff creates the asset with ideas turned off: it is never analysed,
+	// so it produces no ideas.
+	IdeasOff bool `json:"ideas_off"`
 }
 
 type presignAudioResponse struct {
@@ -214,6 +217,7 @@ func (h *AudioAssetsHandler) Presign(c *fiber.Ctx) error {
 		Content:   "", // process_audio writes the transcript here on completion
 		Status:    models.AssetStatusPending,
 		Type:      &audioType,
+		IdeasOff:  req.IdeasOff,
 		TagIDs:    models.StringSlice{},
 		Tags:      []models.Tag{},
 		CreatedBy: session.UserID,

@@ -67,6 +67,9 @@ type Input struct {
 	// Mark stamps a new asset as a brand source; a refreshed one keeps its
 	// own provenance.
 	Mark *brandsource.Mark
+	// IdeasOff creates the asset with ideas turned off; a refreshed one
+	// keeps its own switch.
+	IdeasOff bool
 }
 
 // Result is the asset holding the page. Created is false when an existing
@@ -142,6 +145,7 @@ func newURLAsset(in Input) (*models.Asset, error) {
 		Status:    models.AssetStatusPending,
 		Type:      &typ,
 		SourceURL: new(in.URL),
+		IdeasOff:  in.IdeasOff,
 		TagIDs:    models.StringSlice{},
 		Tags:      []models.Tag{},
 		CreatedBy: in.UserID,

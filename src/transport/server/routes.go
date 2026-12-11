@@ -326,7 +326,17 @@ func (d *deps) newAssetsHandler() *handlers.AssetsHandler {
 		Analyses:     r.assetAnalysisRepo,
 		PublicRead:   d.cfg.StoragePublicRead,
 		BrandSources: d.brandSources(),
+		Ideas:        d.assetIdeasSwitch(),
 	})
+}
+
+// assetIdeasSwitch is the analysis service as the asset handler's ideas
+// switch; nil when analysis is not wired, so the switch is saved alone.
+func (d *deps) assetIdeasSwitch() handlers.AssetIdeasSwitch {
+	if d.analysis == nil {
+		return nil
+	}
+	return d.analysis
 }
 
 // newPostAttachmentsHandler builds the post attachments handler with

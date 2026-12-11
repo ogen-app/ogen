@@ -497,7 +497,7 @@ func (r *assetAnalysisRepository) CountRunsSince(ctx context.Context, since time
 // missingLensesSQL finds the absent and stranded lenses of active tenants. A
 // NULL type is legacy markdown, analysable like models.IsAnalyzableAssetType
 // says. A brand source never gets a workspace lens on its own (its ingest
-// writes a skipped one). An asset edited within the quiet window gets no
+// writes a skipped one), and an asset with ideas off gets no lens at all. An asset edited within the quiet window gets no
 // missing lens yet: its save queued a debounced analysis, which makes the lens
 // once the typing stops. A stranded lens is a pending one whose analysis job
 // hasn't stepped within the grace either: the job's steps stamp
@@ -508,7 +508,7 @@ WITH live AS (
 	SELECT a.tenant_id, a.id, a.created_at, a.updated_at, a.origin
 	FROM assets AS a
 	JOIN tenants AS t ON t.id = a.tenant_id AND t.status = ? AND t.deleted_at IS NULL
-	WHERE (a.type IS NULL OR a.type IN (?)) AND a.status IN (?)
+	WHERE (a.type IS NULL OR a.type IN (?)) AND a.status IN (?) AND NOT a.ideas_off
 ), missing AS (
 	SELECT l.tenant_id, l.id AS asset_id, NULL::text AS campaign_id, l.created_at
 	FROM live AS l

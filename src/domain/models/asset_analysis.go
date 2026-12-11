@@ -49,6 +49,9 @@ const (
 	// AnalysisCodeBrandSource skips the automatic workspace analysis of an
 	// asset brought in to read a brand from; it runs when asked for.
 	AnalysisCodeBrandSource = "brand_source"
+	// AnalysisCodeIdeasOff skips every analysis of an asset whose owner
+	// asked for no ideas from it (Asset.IdeasOff).
+	AnalysisCodeIdeasOff = "ideas_off"
 )
 
 // AnalyzableAssetTypes are the asset types that carry text worth analysing.

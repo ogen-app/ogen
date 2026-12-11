@@ -86,7 +86,7 @@ type distillRunIdeasResponse struct {
 // @Failure      402  {object}  map[string]any     "entitlement_exceeded: idea_distills_per_month is used up"
 // @Failure      403  {object}  map[string]string  "feature_not_available: asset_analysis is off for the plan"
 // @Failure      404  {object}  map[string]string
-// @Failure      409  {object}  map[string]any     "analysis_not_ready, or distill_in_progress with the active run"
+// @Failure      409  {object}  map[string]any     "analysis_not_ready, distill_in_progress with the active run, or ideas_off when the asset's ideas are turned off"
 // @Failure      422  {object}  map[string]string  "the asset type is never analysed"
 // @Failure      503  {object}  map[string]string
 // @Router       /api/content-bank/assets/{id}/ideas/distill [post]
@@ -118,6 +118,8 @@ func (h *AssetIdeaDistillHandler) Request(c *fiber.Ctx) error {
 		return rejectCoded(c, fiber.StatusConflict, codeAnalysisNotReady, "only an asset whose analysis is ready can be distilled further", nil)
 	case errors.Is(err, assetanalysis.ErrDistillInProgress):
 		return rejectCoded(c, fiber.StatusConflict, codeDistillInProgress, "more ideas are already being found for this asset", fiber.Map{"run": run})
+	case errors.Is(err, assetanalysis.ErrIdeasOff):
+		return rejectCoded(c, fiber.StatusConflict, models.AnalysisCodeIdeasOff, "ideas are turned off for this asset; turn them on to find more", nil)
 	case errors.Is(err, assetanalysis.ErrUnavailable):
 		return fiber.NewError(fiber.StatusServiceUnavailable, "asset analysis is not available")
 	default:

@@ -276,6 +276,12 @@ func (s *Service) load(ctx context.Context, l Lens) (*target, error) {
 		}
 		t.campaign = campaign
 	}
+	if asset.IdeasOff {
+		// Queued before ideas were turned off; a lens holding a reading
+		// keeps it.
+		s.skipIdeasOffLens(ctx, l, unsaved)
+		return nil, nil
+	}
 	if t.row, err = s.repos.Analyses.Ensure(ctx, s.db, l.AssetID, l.CampaignID); err != nil {
 		return nil, fmt.Errorf("ensure lens: %w", err)
 	}
@@ -353,7 +359,7 @@ func (s *Service) save(ctx context.Context, t *target, resp *asset_analysis.Anal
 	if row.CampaignID != nil {
 		row.Result.Relevance = ideaRelevance(row.Result.Relevance, ideas)
 	}
-	saved := false
+	saved, ideasOff := false, false
 	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if _, err := s.repos.Analyses.LockLens(ctx, tx, row.AssetID, row.CampaignID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -367,11 +373,20 @@ func (s *Service) save(ctx context.Context, t *target, resp *asset_analysis.Anal
 				return err
 			}
 		}
+		var err error
+		if ideasOff, err = ideasTurnedOff(ctx, tx, row.AssetID); err != nil || ideasOff {
+			return err
+		}
 		saved = true
 		return s.repos.Analyses.SaveResult(ctx, tx, row, ideas)
 	})
 	if err != nil {
 		return fmt.Errorf("save analysis: %w", err)
+	}
+	if ideasOff {
+		s.setStatus(ctx, t, models.AssetAnalysisStatusSkipped, models.AnalysisCodeIdeasOff, ideasOffReason)
+		ideasOffSkippedTotal.Add(1)
+		return nil
 	}
 	if !saved {
 		return nil
@@ -396,6 +411,15 @@ func (s *Service) stillAttached(ctx context.Context, tx bun.Tx, campaignID, asse
 		Where("c.id = ?", campaignID).
 		Where("c.deleted_at IS NULL").
 		Where("c.asset_ids @> ?::jsonb", jsonIDs(assetID)))
+}
+
+// ideasTurnedOff reads the asset's ideas switch inside tx, so a run that
+// finishes after the owner turned ideas off writes none.
+func ideasTurnedOff(ctx context.Context, tx bun.Tx, assetID string) (bool, error) {
+	return repository.RowsExist(ctx, tx.NewSelect().
+		Model((*models.Asset)(nil)).
+		Where("a.id = ?", assetID).
+		Where("a.ideas_off"))
 }
 
 func (s *Service) setStatus(ctx context.Context, t *target, status models.AssetAnalysisStatus, code, reason string) {

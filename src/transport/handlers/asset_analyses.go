@@ -170,7 +170,7 @@ func (h *AssetAnalysesHandler) Get(c *fiber.Ctx) error {
 // @Success      202
 // @Failure      401  {object}  map[string]string
 // @Failure      404  {object}  map[string]string
-// @Failure      409  {object}  map[string]string  "analysis_not_retryable: the lens is pending, running or ready, or the asset is not ready to analyse"
+// @Failure      409  {object}  map[string]string  "analysis_not_retryable: the lens is pending, running or ready, or the asset is not ready to analyse; ideas_off: the asset's ideas are turned off"
 // @Failure      422  {object}  map[string]string  "the asset type is never analysed"
 // @Failure      503  {object}  map[string]string
 // @Router       /api/content-bank/assets/{id}/analysis/retry [post]
@@ -192,6 +192,8 @@ func (h *AssetAnalysesHandler) Retry(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusNotFound, "campaign not found or the asset is not in it")
 	case errors.Is(err, assetanalysis.ErrNotRetryable):
 		return rejectCoded(c, fiber.StatusConflict, codeAnalysisNotRetryable, "only a failed, skipped or missing analysis of a ready asset can be retried", nil)
+	case errors.Is(err, assetanalysis.ErrIdeasOff):
+		return rejectCoded(c, fiber.StatusConflict, models.AnalysisCodeIdeasOff, "ideas are turned off for this asset; turn them on to analyse it", nil)
 	case errors.Is(err, assetanalysis.ErrUnavailable):
 		return fiber.NewError(fiber.StatusServiceUnavailable, "asset analysis is not available")
 	}

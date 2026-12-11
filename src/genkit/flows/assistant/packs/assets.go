@@ -407,6 +407,8 @@ func analyseAsset(ctx context.Context, d Deps, in AnalyseAssetInput) (*QueuedOut
 	switch {
 	case errors.Is(err, assetanalysis.ErrNotRetryable):
 		return nil, assistantkit.Refused("that analysis is already done or running; ask for more ideas instead")
+	case errors.Is(err, assetanalysis.ErrIdeasOff):
+		return nil, assistantkit.Refused("ideas are turned off for that asset; the person can turn them on from the asset")
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, assistantkit.Refused("that asset isn't in the campaign, or doesn't exist")
 	case err != nil:
@@ -455,6 +457,8 @@ func distillMore(ctx context.Context, d Deps, in DistillMoreInput) (*DistillMore
 		return out, nil
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, assistantkit.Refused("that asset isn't analysed for this lens yet; analyse it first")
+	case errors.Is(err, assetanalysis.ErrIdeasOff):
+		return nil, assistantkit.Refused("ideas are turned off for that asset; the person can turn them on from the asset")
 	case err != nil:
 		return nil, assistantkit.Refused("couldn't ask for more ideas: " + err.Error())
 	}
