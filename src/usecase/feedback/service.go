@@ -114,8 +114,11 @@ func (s *Service) Create(ctx context.Context, c Caller, in Input) (*models.Feedb
 		f.AssistantMessageID = new(in.AssistantMessageID)
 	}
 	if err := s.repo.Create(ctx, f, in.AttachmentIDs); err != nil {
-		if errors.Is(err, repository.ErrFeedbackAttachmentInvalid) {
+		switch {
+		case errors.Is(err, repository.ErrFeedbackAttachmentInvalid):
 			return nil, ErrAttachmentInvalid
+		case errors.Is(err, repository.ErrPromptAnswered):
+			return nil, ErrPromptNotAvailable
 		}
 		return nil, err
 	}

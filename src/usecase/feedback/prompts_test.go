@@ -167,6 +167,17 @@ func TestPromptAnswers(t *testing.T) {
 	}
 }
 
+func TestConcurrentPromptAnswerIsRefused(t *testing.T) {
+	repo := newPromptRepo()
+	repo.facts = repository.FeedbackPromptFacts{PublishedPost: true}
+	repo.createErr = repository.ErrPromptAnswered
+	svc := New(repo, fakeUsers{}, "")
+	_, err := svc.Create(t.Context(), caller, Input{Source: models.FeedbackSourcePrompt, PromptKey: PromptFirstPost, Rating: new(5)})
+	if !errors.Is(err, ErrPromptNotAvailable) {
+		t.Fatalf("err = %v, want ErrPromptNotAvailable", err)
+	}
+}
+
 func TestPromptKeysMustBeKnown(t *testing.T) {
 	svc := New(newPromptRepo(), fakeUsers{}, "")
 	if err := svc.MarkPromptShown(t.Context(), caller, "nope"); !errors.Is(err, ErrUnknownPrompt) {
@@ -278,6 +289,34 @@ func TestRateAnswer(t *testing.T) {
 		}
 		if got := ratings.ratings["answer"]; got.Value != models.AssistantRatingUp || got.FeedbackID == nil {
 			t.Errorf("up vote dropped the report link: %+v", got)
+		}
+	})
+
+	t.Run("a down vote that loses a race updates the winner's report", func(t *testing.T) {
+		repo, ratings, svc := setup()
+		winner := &models.Feedback{ID: "fb-winner", Number: 77, Status: models.FeedbackStatusNew}
+		repo.raceReport = winner
+		res, err := svc.RateAnswer(t.Context(), caller, "answer", RatingInput{Value: models.AssistantRatingDown, Comment: "wrong"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if repo.created != nil || repo.updated["fb-winner"] != "wrong" || res.FeedbackDisplayID != "FB-77" {
+			t.Errorf("created %v, updated %v, display %q", repo.created, repo.updated, res.FeedbackDisplayID)
+		}
+		if got := ratings.ratings["answer"].FeedbackID; got == nil || *got != "fb-winner" {
+			t.Errorf("rating linked to %v", got)
+		}
+	})
+
+	t.Run("a retry after a failed save finds the report it sent", func(t *testing.T) {
+		repo, ratings, svc := setup()
+		repo.reports = map[string]*models.Feedback{"answer": {ID: "fb-sent", Number: 5, Status: models.FeedbackStatusNew}}
+		delete(ratings.ratings, "answer") // the rating row never saved
+		if _, err := svc.RateAnswer(t.Context(), caller, "answer", RatingInput{Value: models.AssistantRatingDown, Reasons: []string{"other"}}); err != nil {
+			t.Fatal(err)
+		}
+		if repo.created != nil || repo.updated["fb-sent"] == "" {
+			t.Errorf("created %v, updated %v", repo.created, repo.updated)
 		}
 	})
 

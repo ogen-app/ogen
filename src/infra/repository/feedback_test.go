@@ -301,6 +301,54 @@ func TestFeedbackPromptStates(t *testing.T) {
 	}
 }
 
+func TestFeedbackPromptAnswerIsClaimedOnce(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	ctx := tctx("t1")
+	answer := func() error {
+		f := newFeedback("a1", models.FeedbackTypeIdea)
+		f.Source, f.PromptKey = models.FeedbackSourcePrompt, new("day_14")
+		return repo.Create(ctx, f, nil)
+	}
+	if err := answer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := answer(); !errors.Is(err, repository.ErrPromptAnswered) {
+		t.Fatalf("second answer: %v", err)
+	}
+	rows, _ := repo.ListMine(ctx, "a1", repository.FeedbackListFilter{})
+	if len(rows) != 1 {
+		t.Errorf("%d items, want the first answer only", len(rows))
+	}
+}
+
+func TestFeedbackOneAssistantReportPerAnswer(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	ctx := tctx("t1")
+	report := func(account string) error {
+		f := newFeedback(account, models.FeedbackTypeBug)
+		f.Source, f.AssistantMessageID = models.FeedbackSourceAssistant, new("m1")
+		return repo.Create(ctx, f, nil)
+	}
+	if err := report("a1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := report("a1"); !errors.Is(err, repository.ErrAssistantReportExists) {
+		t.Fatalf("second report: %v", err)
+	}
+	if err := report("a2"); err != nil {
+		t.Fatalf("another account's report: %v", err)
+	}
+	got, err := repo.AssistantReport(ctx, "m1", "a1")
+	if err != nil || got.AccountID != "a1" {
+		t.Fatalf("lookup: %v %v", got, err)
+	}
+	if _, err := repo.AssistantReport(ctx, "m2", "a1"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("no report: %v", err)
+	}
+}
+
 func TestFeedbackPromptFacts(t *testing.T) {
 	db := openNotifDB(t)
 	repo := repository.NewFeedbackRepository(db)
