@@ -265,6 +265,41 @@ func TestAssetSetImageResult_KeepsMidRunEdit(t *testing.T) {
 	}
 }
 
+// A save that read the asset before its ideas were switched off must not
+// switch them back on: only SetIdeasOff writes the column.
+func TestAssetUpdate_LeavesIdeasSwitchAlone(t *testing.T) {
+	db := openMigratedDB(t)
+	ctx := tenantCtx()
+	repo := repository.NewAssetRepository(db, repository.NewTagRepository(db), repository.NewAssetFileRepository(db))
+	mdType := models.AssetTypeMarkdown
+	if _, err := db.NewInsert().Model(&models.Asset{
+		ID: "md-switch", Title: "Note", Content: "text", Status: models.AssetStatusReady,
+		Type: &mdType, TagIDs: models.StringSlice{}, CreatedBy: "user-1",
+	}).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := repo.GetByID(ctx, "md-switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetIdeasOff(ctx, "md-switch", true); err != nil {
+		t.Fatal(err)
+	}
+
+	stale.Title = "Renamed"
+	if err := repo.Update(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.GetByID(ctx, "md-switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Renamed" || !got.IdeasOff {
+		t.Fatalf("after a stale save: title %q, ideas_off %v; want the rename and ideas still off", got.Title, got.IdeasOff)
+	}
+}
+
 func equalStrings(a, b []string) bool {
 	if len(a) != len(b) {
 		return false
