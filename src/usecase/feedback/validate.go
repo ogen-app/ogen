@@ -45,6 +45,8 @@ type Input struct {
 	AttachmentIDs []string
 	Context       ClientContext
 	PromptKey     string
+	// AssistantMessageID links a report from a thumbs-down to the answer.
+	AssistantMessageID string
 }
 
 // normalize trims and validates in, returning the message and details to

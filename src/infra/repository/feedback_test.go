@@ -253,6 +253,117 @@ func TestFeedbackSettingsAreSeeded(t *testing.T) {
 	}
 }
 
+func TestFeedbackPromptStates(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	ctx := tctx("t1")
+
+	if err := repo.MarkPromptShown(ctx, "u1", "first_post"); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := repo.PromptStates(ctx, "u1")
+	if len(first) != 1 || first[0].ShownAt == nil || first[0].DismissedAt != nil {
+		t.Fatalf("after shown: %+v", first)
+	}
+	shownAt := *first[0].ShownAt
+	if err := repo.MarkPromptShown(ctx, "u1", "first_post"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.MarkPromptDismissed(ctx, "u1", "first_post"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.MarkPromptDismissed(ctx, "u1", "day_14"); err != nil {
+		t.Fatal(err)
+	}
+	f := newFeedback("a1", models.FeedbackTypeIdea)
+	f.UserID, f.Source, f.PromptKey = new("u1"), models.FeedbackSourcePrompt, new("first_campaign")
+	mustCreateFeedback(t, repo, ctx, f)
+
+	states, err := repo.PromptStates(ctx, "u1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byKey := map[string]models.FeedbackPromptState{}
+	for _, s := range states {
+		byKey[s.Key] = s
+	}
+	if s := byKey["first_post"]; !s.ShownAt.Equal(shownAt) || s.DismissedAt == nil {
+		t.Errorf("first_post = %+v, shown at %v", s, shownAt)
+	}
+	if s := byKey["day_14"]; s.ShownAt == nil || s.DismissedAt == nil {
+		t.Errorf("day_14 dismissed unseen = %+v", s)
+	}
+	if s := byKey["first_campaign"]; s.AnsweredAt == nil || s.ShownAt == nil {
+		t.Errorf("first_campaign answered = %+v", s)
+	}
+	if other, _ := repo.PromptStates(tctx("t2"), "u1"); len(other) != 0 {
+		t.Errorf("another workspace sees %d states", len(other))
+	}
+}
+
+func TestFeedbackPromptFacts(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	joined := time.Now().UTC().Add(-15 * 24 * time.Hour).Truncate(time.Microsecond)
+	u := &models.User{ID: "user-1", AccountID: "user-1", TenantID: models.DefaultTenantID, Name: "U", Email: "u@example.com", CreatedAt: joined, UpdatedAt: joined}
+	if _, err := db.NewInsert().Model(u).Exec(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	facts, err := repo.PromptFacts(tenantCtx(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if facts.PublishedPost || facts.LiveCampaign || !facts.MemberSince.Equal(joined) {
+		t.Errorf("before = %+v", facts)
+	}
+	// seedPost publishes a post created by user-1.
+	seedPost(t, db, "p1", "zernio", "", time.Now().UTC())
+	now := time.Now().UTC()
+	c := &models.Campaign{
+		ID: "c1", Name: "C", Description: "d", TargetPersona: "p", KeyMessages: "m", ToneGuidelines: "t",
+		AssetIDs: models.StringSlice{}, TargetPlatforms: models.CampaignPlatforms{}, CampaignTypeID: "ctype-1",
+		Language: "en", PublishingTime: "09:00", PublishingDays: models.StringSlice{}, SpreadMinutes: 15,
+		GoalCadence: "month", Status: models.StatusActive, Currency: "USD", TagIDs: models.StringSlice{},
+		CreatedBy: "user-1", CreatedAt: now, UpdatedAt: now,
+	}
+	if _, err := db.NewInsert().Model(c).Exec(tenantCtx()); err != nil {
+		t.Fatal(err)
+	}
+	facts, err = repo.PromptFacts(tenantCtx(), "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !facts.PublishedPost || !facts.LiveCampaign {
+		t.Errorf("after = %+v", facts)
+	}
+	if other, _ := repo.PromptFacts(tctx("t2"), "user-1"); other.PublishedPost || other.LiveCampaign {
+		t.Errorf("another workspace = %+v", other)
+	}
+}
+
+func TestFeedbackUpdateNewOnlyWhileNew(t *testing.T) {
+	db := openNotifDB(t)
+	repo := repository.NewFeedbackRepository(db)
+	ctx := tctx("t1")
+	f := newFeedback("a1", models.FeedbackTypeBug)
+	mustCreateFeedback(t, repo, ctx, f)
+	ok, err := repo.UpdateNew(ctx, f.ID, "edited", models.JSONMap{"reasons": []string{"too_long"}})
+	if err != nil || !ok {
+		t.Fatalf("new item: %v %v", ok, err)
+	}
+	if _, err := db.NewUpdate().Model((*models.Feedback)(nil)).Set("status = 'in_review'").Where("fb.id = ?", f.ID).Exec(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := repo.UpdateNew(ctx, f.ID, "again", models.JSONMap{}); ok {
+		t.Error("updated an item in review")
+	}
+	got, _ := repo.GetMine(ctx, f.ID, "a1")
+	if got.Message != "edited" {
+		t.Errorf("message = %q", got.Message)
+	}
+}
+
 func TestFeedbackFinalizeAttachmentConsumesTheUpload(t *testing.T) {
 	db := openNotifDB(t)
 	repo := repository.NewFeedbackRepository(db)

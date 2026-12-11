@@ -1292,6 +1292,111 @@
                 }
             }
         },
+        "/api/assistant/messages/{id}/rating": {
+            "put": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "One rating per answer and user. A down vote with reasons\n(made_up, off_brand, ignored_request, too_long, other) or a\ncomment sends a bug report linked to the answer, or updates it\nwhile the Ogen team hasn't started on it; a later change of vote\nkeeps the report.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Rate an Assistant answer up or down",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Assistant message id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Rating",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.assistantRatingRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.assistantRatingResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "not an Assistant answer in the workspace, or code feature_off",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackRejection"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited, with Retry-After",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "A report the rating sent stays.",
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Remove the caller's rating of an Assistant answer",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Assistant message id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/assistant/proposals/{id}/confirm": {
             "post": {
                 "security": [
@@ -7994,6 +8099,103 @@
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/handlers.feedbackConfigResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/prompts": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "null when none is due. Each prompt is shown once, at most one a\nday, and none after three dismissals in a row. Answer with\nPOST /api/feedback, source prompt and the prompt_key: a faces\nprompt takes a rating (1–5) and an optional message, a text\nprompt a message.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "The one-tap question to show the caller now",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackPromptResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/prompts/{key}/dismiss": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Dismiss a prompt (\"Not now\")",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Prompt key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/prompts/{key}/shown": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Record that a prompt was shown",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Prompt key",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     }
                 }
@@ -17933,6 +18135,42 @@
                 }
             }
         },
+        "handlers.assistantRatingRequest": {
+            "type": "object",
+            "properties": {
+                "comment": {
+                    "type": "string"
+                },
+                "reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "value": {
+                    "enum": [
+                        "up",
+                        "down"
+                    ],
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AssistantRatingValue"
+                        }
+                    ]
+                }
+            }
+        },
+        "handlers.assistantRatingResponse": {
+            "type": "object",
+            "properties": {
+                "feedback_display_id": {
+                    "type": "string"
+                },
+                "value": {
+                    "$ref": "#/definitions/models.AssistantRatingValue"
+                }
+            }
+        },
         "handlers.assistantThreadRow": {
             "type": "object",
             "properties": {
@@ -19732,12 +19970,17 @@
                 "message": {
                     "type": "string"
                 },
+                "prompt_key": {
+                    "description": "PromptKey is the prompt a source prompt answers.",
+                    "type": "string"
+                },
                 "rating": {
                     "type": "integer"
                 },
                 "source": {
                     "enum": [
-                        "form"
+                        "form",
+                        "prompt"
                     ],
                     "allOf": [
                         {
@@ -19917,6 +20160,37 @@
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackPromptDTO": {
+            "type": "object",
+            "properties": {
+                "answer": {
+                    "type": "string",
+                    "enum": [
+                        "faces",
+                        "text"
+                    ]
+                },
+                "key": {
+                    "type": "string"
+                },
+                "question": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackPromptResponse": {
+            "type": "object",
+            "properties": {
+                "prompt": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handlers.feedbackPromptDTO"
+                        }
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -23007,6 +23281,17 @@
                     ]
                 }
             }
+        },
+        "models.AssistantRatingValue": {
+            "type": "string",
+            "enum": [
+                "up",
+                "down"
+            ],
+            "x-enum-varnames": [
+                "AssistantRatingUp",
+                "AssistantRatingDown"
+            ]
         },
         "models.AssistantScopeKind": {
             "type": "string",
