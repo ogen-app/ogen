@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ogen-app/ogen/src/domain/campaignphase"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/reschedule"
 	"github.com/ogen-app/ogen/src/usecase/scheduling"
@@ -274,11 +273,8 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 	var out []Finding
 	redistribute := Fix{Kind: FixRedistribute, Title: "Even out the calendar"}
 
-	var start, end time.Time
-	dated := c.StartDate != nil && c.EndDate != nil
-	if dated {
-		start, end = campaignphase.Date(*c.StartDate), campaignphase.Date(*c.EndDate)
-	}
+	s := spanOf(c, today)
+	start, end := s.start, s.end
 	enabled := scheduling.EnabledWeekdays(c.PublishingDays)
 
 	var outside, offDay []string
@@ -301,7 +297,7 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 			continue
 		}
 		movable := reschedule.Eligible(p.Status)
-		if dated && movable && (d.Before(start) || d.After(end)) {
+		if s.dated && movable && (d.Before(start) || !s.open && d.After(end)) {
 			outside = append(outside, p.ID)
 			outsideDays = append(outsideDays, d)
 		}
@@ -318,10 +314,15 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 		}
 	}
 	if len(outside) > 0 {
-		out = append(out, Finding{Code: CodeOutsideWindow, Severity: SeverityWarning, PostIDs: sorted(outside),
+		f := Finding{Code: CodeOutsideWindow, Severity: SeverityWarning, PostIDs: sorted(outside),
 			Message: fmt.Sprintf("%d post(s) are dated outside the campaign (%s to %s)", len(outside), start.Format("2 Jan"), end.Format("2 Jan")),
 			Detail:  fmt.Sprintf("Set for %s; the campaign runs %s to %s.", dayList(outsideDays), start.Format("2 Jan"), end.Format("2 Jan")),
-			Fixes:   []Fix{redistribute}})
+			Fixes:   []Fix{redistribute}}
+		if s.open {
+			f.Message = fmt.Sprintf("%d post(s) are dated before the campaign starts (%s)", len(outside), start.Format("2 Jan"))
+			f.Detail = fmt.Sprintf("Set for %s; the campaign starts %s.", dayList(outsideDays), start.Format("2 Jan"))
+		}
+		out = append(out, f)
 	}
 	if len(offDay) > 0 {
 		out = append(out, Finding{Code: CodeDisabledDay, Severity: SeverityWarning, PostIDs: sorted(offDay),
@@ -330,25 +331,31 @@ func dateChecks(c *models.Campaign, posts []models.Post, day func(time.Time) tim
 			Fixes:   []Fix{redistribute}})
 	}
 	out = append(out, crowded(crowd, movableCrowd, redistribute)...)
-	if dated {
-		out = append(out, silences(start, end, filled, today)...)
+	if s.dated {
+		out = append(out, silences(s, filled, today)...)
 	}
 	return out
 }
 
-// silences are the gap findings of the campaign's days start..end with
-// filled days, each reported from today; one over before today is none.
-func silences(start, end time.Time, filled []time.Time, today time.Time) []Finding {
+// silences are the gap findings of the span's days with filled days, each
+// reported from today; one over before today is none. A silence running to
+// the end of an open span is keyed by its first day alone, as that end
+// moves on with today.
+func silences(s span, filled []time.Time, today time.Time) []Finding {
 	var out []Finding
-	for _, g := range gaps(start, end, filled) {
+	for _, g := range gaps(s.start, s.end, filled) {
 		if g[1].Before(today) {
 			continue
 		}
 		from := later(g[0], today)
+		// The whole silence keys the gap, so it keeps its key as today
+		// moves through it.
+		scope := g[0].Format(time.DateOnly) + g[1].Format(time.DateOnly)
+		if s.open && g[1].Equal(s.end) {
+			scope = g[0].Format(time.DateOnly) + "open"
+		}
 		f := Finding{Code: CodeGap, Severity: SeverityInfo, from: from, to: g[1], since: g[0],
-			// The whole silence keys the gap, so it keeps its key as today
-			// moves through it.
-			scope:   g[0].Format(time.DateOnly) + g[1].Format(time.DateOnly),
+			scope:   scope,
 			Message: gapMessage(from, g[1]),
 			Detail:  fmt.Sprintf("%d days with nothing on the calendar; the longest quiet the check lets pass is %d days.", days(g[0], g[1])+1, GapDays),
 			Fixes:   []Fix{{Kind: FixPlanWindow, Title: "Plan ideas for these days", From: from.Format(time.DateOnly), To: g[1].Format(time.DateOnly)}}}

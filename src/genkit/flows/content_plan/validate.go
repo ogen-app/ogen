@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/campaignphase"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 )
@@ -41,9 +42,6 @@ func validateInput(ctx context.Context, campaignID string, campaignRepo reposito
 	if c.StartDate == nil {
 		missing = append(missing, "start_date")
 	}
-	if c.EndDate == nil {
-		missing = append(missing, "end_date")
-	}
 	if len(c.TargetPlatforms) == 0 {
 		missing = append(missing, "target_platforms")
 	}
@@ -51,11 +49,18 @@ func validateInput(ctx context.Context, campaignID string, campaignRepo reposito
 		return nil, &ValidationError{Msg: "missing required campaign fields: " + strings.Join(missing, ", ")}
 	}
 
-	if !c.StartDate.Before(*c.EndDate) {
-		return nil, &ValidationError{Msg: "start_date must be before end_date"}
+	// With no end date the run plans a rolling horizon, which only a
+	// single-phase type can be laid over.
+	if campaignphase.NeedsEndDate(c) {
+		return nil, &ValidationError{Msg: campaignphase.EndDateRequiredMsg, Code: CodeEndDateRequired}
 	}
-	if c.EndDate.Sub(*c.StartDate) < 24*time.Hour {
-		return nil, &ValidationError{Msg: "date range must be at least 1 day"}
+	if c.EndDate != nil {
+		if !c.StartDate.Before(*c.EndDate) {
+			return nil, &ValidationError{Msg: "start_date must be before end_date"}
+		}
+		if c.EndDate.Sub(*c.StartDate) < 24*time.Hour {
+			return nil, &ValidationError{Msg: "date range must be at least 1 day"}
+		}
 	}
 
 	// NB: we deliberately do NOT hard-check that every id in c.AssetIDs still

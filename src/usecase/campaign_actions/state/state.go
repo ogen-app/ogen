@@ -10,6 +10,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/campaignphase"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/usecase/campaigngoal"
 	"github.com/ogen-app/ogen/src/usecase/settings"
@@ -70,10 +71,15 @@ type Goal struct {
 	Cadence   string `json:"cadence"`
 	PerPeriod int    `json:"perPeriod"`
 	Periods   int    `json:"periods"`
-	// Target is the posts the whole campaign aims for.
+	// OpenEnded is set when the campaign has no end date: Periods and
+	// Target then cover the next few periods a plan reaches, not the whole
+	// campaign.
+	OpenEnded bool `json:"openEnded,omitzero"`
+	// Target is the posts the campaign aims for over Periods.
 	Target int `json:"target"`
 	// Planned counts the posts already in the campaign that could still
-	// publish: everything but failed and not-published.
+	// publish: everything but failed and not-published, and, with no end
+	// date, published too, as those are behind it.
 	Planned int `json:"planned"`
 	// Room is how many more posts fit under the target; 0 once it is met.
 	Room int `json:"room"`
@@ -161,7 +167,11 @@ func Build(c *models.Campaign, posts []models.Post, sources *Sources) Snapshot {
 			s.ByStatus = append(s.ByStatus, StatusCount{Status: st, Count: n})
 		}
 	}
-	s.Goal = buildGoal(c, len(posts)-counts[models.PostStatusFailed]-counts[models.PostStatusNotPublished])
+	planned := len(posts) - counts[models.PostStatusFailed] - counts[models.PostStatusNotPublished]
+	if campaignphase.OpenEnded(c) {
+		planned -= counts[models.PostStatusPublished]
+	}
+	s.Goal = buildGoal(c, planned)
 	for _, tp := range c.TargetPlatforms {
 		s.Platforms = append(s.Platforms, Platform{ID: tp.ID, Name: platformName(c, tp.ID), PostTypes: AllowedPostTypes(c, tp.ID)})
 	}
@@ -209,6 +219,7 @@ func buildGoal(c *models.Campaign, planned int) *Goal {
 		Cadence:   c.GoalCadence,
 		PerPeriod: *c.EstimatedPostCount,
 		Periods:   campaigngoal.Periods(c.GoalCadence, c.StartDate, c.EndDate, loc),
+		OpenEnded: campaignphase.OpenEnded(c),
 		Target:    target,
 		Planned:   planned,
 		Room:      max(target-planned, 0),

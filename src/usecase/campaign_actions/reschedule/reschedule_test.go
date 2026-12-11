@@ -42,7 +42,7 @@ func mkPost(id, phase string, status models.PostStatus, created time.Time) model
 
 func planMap(c *models.Campaign, posts []models.Post) map[string]string {
 	m := map[string]string{}
-	for _, a := range Plan(c, posts) {
+	for _, a := range Plan(c, posts, planToday) {
 		m[a.PostID] = a.ScheduledAt.Format("2006-01-02")
 	}
 	return m
@@ -97,10 +97,44 @@ func TestPlan_ExcludesCommittedAndPublished(t *testing.T) {
 	}
 }
 
+// planToday is the clock the dated tests pass; their windows don't read it.
+var planToday = day("2026-01-01")
+
+func TestPlan_OpenEndedSpreadsOverTheHorizon(t *testing.T) {
+	c := &models.Campaign{
+		StartDate:    new(day("2025-06-01")),
+		GoalCadence:  "week",
+		CampaignType: &models.CampaignType{Phases: []models.CampaignTypePhase{{ID: "always", Sequence: 1}}},
+	}
+	posts := []models.Post{
+		mkPost("a", "always", models.PostStatusDraft, day("2025-01-01")),
+		mkPost("b", "always", models.PostStatusDraft, day("2025-01-02")),
+		mkPost("u", "", models.PostStatusDraft, day("2025-01-03")),
+	}
+	got := map[string]string{}
+	for _, a := range Plan(c, posts, day("2026-03-02")) {
+		got[a.PostID] = a.ScheduledAt.Format(time.DateOnly)
+	}
+	// Today through 4 weeks on: 2026-03-02 .. 2026-03-29.
+	for id, d := range got {
+		if d < "2026-03-02" || d > "2026-03-29" {
+			t.Errorf("%s dated %s, want inside the horizon 2026-03-02..2026-03-29", id, d)
+		}
+	}
+	if len(got) != 3 || got["a"] != "2026-03-02" {
+		t.Fatalf("plan = %v, want all three posts, the first on today", got)
+	}
+
+	c.CampaignType.Phases = append(c.CampaignType.Phases, models.CampaignTypePhase{ID: "later", Sequence: 2})
+	if got := Plan(c, posts, day("2026-03-02")); got != nil {
+		t.Fatalf("multi-phase with no end date = %v, want nil", got)
+	}
+}
+
 func TestPlan_NoDatesReturnsNil(t *testing.T) {
 	c := threePhaseCampaign()
 	c.StartDate, c.EndDate = nil, nil
-	if got := Plan(c, []models.Post{mkPost("a", "p1", models.PostStatusDraft, day("2025-01-01"))}); got != nil {
+	if got := Plan(c, []models.Post{mkPost("a", "p1", models.PostStatusDraft, day("2025-01-01"))}, planToday); got != nil {
 		t.Fatalf("no dates should return nil, got %v", got)
 	}
 }

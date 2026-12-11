@@ -15,6 +15,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/genkit/flows/content_plan"
 	"github.com/ogen-app/ogen/src/infra/publishers"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -73,6 +74,17 @@ func TestFlowError(t *testing.T) {
 				t.Fatalf("got %+v, want {%q %d}", got, tt.wantMsg, tt.wantCode)
 			}
 		})
+	}
+}
+
+func TestFlowError_CarriesTheValidationReason(t *testing.T) {
+	err := fmt.Errorf("run: %w", &content_plan.ValidationError{Msg: "needs an end date", Code: content_plan.CodeEndDateRequired})
+	got := flowError[*content_plan.ValidationError, *content_plan.AIError](err)
+	if got.Code != fiber.StatusBadRequest || got.Reason != content_plan.CodeEndDateRequired {
+		t.Fatalf("got %+v, want a 400 with reason %s", got, content_plan.CodeEndDateRequired)
+	}
+	if plain := flowError[*content_plan.ValidationError, *content_plan.AIError](&content_plan.ValidationError{Msg: "x"}); plain.Reason != "" {
+		t.Fatalf("no code: reason = %q, want empty", plain.Reason)
 	}
 }
 

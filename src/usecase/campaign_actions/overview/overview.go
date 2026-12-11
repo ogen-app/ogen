@@ -46,16 +46,42 @@ type Overview struct {
 // target, how many committed posts land in each period, and whether the goal is
 // met per period and overall. "Committed" posts are those scheduled or
 // published, bucketed by their scheduled_at.
+//
+// A campaign with no end date has no total to reach: Periods and TotalTarget
+// are null, the buckets run from its start through the current period, and
+// Reached and Percent describe the current period.
 type GoalProgress struct {
-	Cadence        string       `json:"cadence"`        // "week" | "month"
-	PostsPerPeriod int          `json:"postsPerPeriod"` // = estimated_post_count
-	Periods        int          `json:"periods"`
-	TotalTarget    int          `json:"totalTarget"` // postsPerPeriod × periods
-	TotalAchieved  int          `json:"totalAchieved"`
-	Reached        bool         `json:"reached"`
-	Percent        int          `json:"percent"` // 0..100, capped
-	Streak         int          `json:"streak"`  // trailing consecutive reached periods
-	Buckets        []GoalBucket `json:"buckets"`
+	Cadence        string `json:"cadence"`        // "week" | "month"
+	PostsPerPeriod int    `json:"postsPerPeriod"` // = estimated_post_count
+	// OpenEnded is set when the campaign has no end date.
+	OpenEnded     bool         `json:"openEnded"`
+	Periods       *int         `json:"periods"`
+	TotalTarget   *int         `json:"totalTarget"` // postsPerPeriod × periods
+	TotalAchieved int          `json:"totalAchieved"`
+	Reached       bool         `json:"reached"`
+	Percent       int          `json:"percent"` // 0..100, capped
+	Streak        int          `json:"streak"`  // trailing consecutive reached periods
+	Buckets       []GoalBucket `json:"buckets"`
+	// Current is the period today falls in; null before the campaign starts
+	// and after it ends.
+	Current *GoalPeriod `json:"current"`
+	// PublishedTotal counts the campaign's published posts.
+	PublishedTotal int `json:"publishedTotal"`
+}
+
+// GoalPeriod is the goal period today falls in, its committed posts split
+// into those already published and those still scheduled. Start is
+// inclusive, End exclusive. Reached is Published + Scheduled ≥ Target, as a
+// bucket counts it.
+type GoalPeriod struct {
+	Index     int       `json:"index"` // 1-based, as in Buckets
+	Label     string    `json:"label"`
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	Target    int       `json:"target"`
+	Published int       `json:"published"`
+	Scheduled int       `json:"scheduled"`
+	Reached   bool      `json:"reached"`
 }
 
 // GoalBucket is one goal period. Start is inclusive, End exclusive.

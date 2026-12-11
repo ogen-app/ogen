@@ -36,6 +36,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/overview"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/reschedule"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/state"
+	"github.com/ogen-app/ogen/src/usecase/campaigngoal"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 	"github.com/ogen-app/ogen/src/usecase/scheduling"
@@ -382,13 +383,19 @@ type DraftPostOutput struct {
 type SetCampaignDatesInput struct {
 	StartDate string `json:"startDate,omitempty" jsonschema:"description=New campaign start date (ISO YYYY-MM-DD); omit to leave it unchanged."`
 	EndDate   string `json:"endDate,omitempty"   jsonschema:"description=New campaign end date (ISO YYYY-MM-DD); omit to leave it unchanged."`
+	// ClearEndDate removes the end date, so the campaign runs on with none.
+	ClearEndDate bool `json:"clearEndDate,omitempty" jsonschema:"description=True to remove the end date so the campaign runs on with no end (an ongoing campaign); leave endDate out then."`
 }
 
 // SetCampaignDatesOutput is returned to the model after the dates are saved.
 type SetCampaignDatesOutput struct {
-	StartDate         string `json:"startDate"`
+	StartDate string `json:"startDate"`
+	// EndDate is empty when the campaign has no end date.
 	EndDate           string `json:"endDate"`
 	PostsOutsideRange int    `json:"postsOutsideRange"` // eligible (draft/ready) posts now dated outside the new range
+	// Note says what the change leaves undone, e.g. that the campaign can't
+	// be planned without an end date.
+	Note string `json:"note,omitempty"`
 }
 
 // RedistributePostsOutput is returned to the model after redistribution.
@@ -1749,34 +1756,9 @@ func resolveWindow(startStr, endStr string, today time.Time) (string, string, er
 func toolSetCampaignDates(ctx context.Context, in SetCampaignDatesInput) (*SetCampaignDatesOutput, error) {
 	st := getRequestState(ctx)
 	c := st.campaign
-	const iso = "2006-01-02"
-
-	if strings.TrimSpace(in.StartDate) == "" && strings.TrimSpace(in.EndDate) == "" {
-		return nil, assistantkit.Refused("give a new start or end date")
-	}
-	start, end := c.StartDate, c.EndDate
-	if s := strings.TrimSpace(in.StartDate); s != "" {
-		t, err := time.Parse(iso, s)
-		if err != nil {
-			return nil, assistantkit.Refused("startDate must be an ISO date (YYYY-MM-DD)")
-		}
-		start = &t
-	}
-	if e := strings.TrimSpace(in.EndDate); e != "" {
-		t, err := time.Parse(iso, e)
-		if err != nil {
-			return nil, assistantkit.Refused("endDate must be an ISO date (YYYY-MM-DD)")
-		}
-		end = &t
-	}
-	if start == nil || end == nil {
-		return nil, assistantkit.Refused("the campaign needs both a start and an end date — please provide both")
-	}
-	if !start.Before(*end) {
-		return nil, assistantkit.Refused("the start date must be before the end date")
-	}
-	if end.Sub(*start) < 24*time.Hour {
-		return nil, assistantkit.Refused("the campaign must span at least one day")
+	start, end, err := newCampaignDates(c, in)
+	if err != nil {
+		return nil, err
 	}
 
 	// Count eligible (draft/ready) posts that will fall outside the new range.
@@ -1786,16 +1768,7 @@ func toolSetCampaignDates(ctx context.Context, in SetCampaignDatesInput) (*SetCa
 	if err != nil {
 		return nil, fmt.Errorf("list posts: %w", err)
 	}
-	lo, hi := dateOnly(*start), dateOnly(*end)
-	outside := 0
-	for _, p := range posts {
-		if reschedule.Eligible(p.Status) && p.ScheduledAt != nil {
-			d := dateOnly(*p.ScheduledAt)
-			if d.Before(lo) || d.After(hi) {
-				outside++
-			}
-		}
-	}
+	outside := postsOutside(posts, start, end)
 
 	// The dates are written only if they are still the ones this turn read,
 	// so the logged before is what the change replaced.
@@ -1815,10 +1788,84 @@ func toolSetCampaignDates(ctx context.Context, in SetCampaignDatesInput) (*SetCa
 		reboundPhasePlan(ctx, st, c)
 	}
 
-	st.datesResult = &DatesResult{StartDate: start.Format(iso), EndDate: end.Format(iso), PostsOutsideRange: outside,
+	startStr, endStr := isoDate(start), isoDate(end)
+	st.datesResult = &DatesResult{StartDate: startStr, EndDate: endStr, PostsOutsideRange: outside,
 		UndoID: st.logChange(ctx, models.AssistantActionCampaignDates, before, assistantundo.CampaignDates(c))}
 	st.recordWrite(actionDatesUpdated)
-	return &SetCampaignDatesOutput{StartDate: start.Format(iso), EndDate: end.Format(iso), PostsOutsideRange: outside}, nil
+	out := &SetCampaignDatesOutput{StartDate: startStr, EndDate: endStr, PostsOutsideRange: outside}
+	if campaignphase.NeedsEndDate(c) {
+		out.Note = "saved with no end date, but " + campaignphase.EndDateRequiredMsg
+	}
+	return out, nil
+}
+
+// newCampaignDates is the campaign's dates with the tool's changes applied:
+// a new start, a new end, or the end cleared. A campaign keeps a start
+// date; an end date, when it has one, is at least a day after it.
+func newCampaignDates(c *models.Campaign, in SetCampaignDatesInput) (start, end *time.Time, err error) {
+	startStr, endStr := strings.TrimSpace(in.StartDate), strings.TrimSpace(in.EndDate)
+	switch {
+	case startStr == "" && endStr == "" && !in.ClearEndDate:
+		return nil, nil, assistantkit.Refused("give a new start or end date, or clear the end date")
+	case endStr != "" && in.ClearEndDate:
+		return nil, nil, assistantkit.Refused("give a new end date or clear it, not both")
+	}
+	start, end = c.StartDate, c.EndDate
+	if startStr != "" {
+		t, perr := time.Parse(time.DateOnly, startStr)
+		if perr != nil {
+			return nil, nil, assistantkit.Refused("startDate must be an ISO date (YYYY-MM-DD)")
+		}
+		start = &t
+	}
+	if endStr != "" {
+		t, perr := time.Parse(time.DateOnly, endStr)
+		if perr != nil {
+			return nil, nil, assistantkit.Refused("endDate must be an ISO date (YYYY-MM-DD)")
+		}
+		end = &t
+	}
+	if in.ClearEndDate {
+		end = nil
+	}
+	if start == nil {
+		return nil, nil, assistantkit.Refused("the campaign needs a start date — please provide one")
+	}
+	if end == nil {
+		return start, nil, nil
+	}
+	if !start.Before(*end) {
+		return nil, nil, assistantkit.Refused("the start date must be before the end date")
+	}
+	if end.Sub(*start) < 24*time.Hour {
+		return nil, nil, assistantkit.Refused("the campaign must span at least one day")
+	}
+	return start, end, nil
+}
+
+// postsOutside counts the eligible (draft/ready) posts dated outside
+// [start, end], or before start when there is no end.
+func postsOutside(posts []models.Post, start, end *time.Time) int {
+	lo := dateOnly(*start)
+	outside := 0
+	for _, p := range posts {
+		if !reschedule.Eligible(p.Status) || p.ScheduledAt == nil {
+			continue
+		}
+		d := dateOnly(*p.ScheduledAt)
+		if d.Before(lo) || end != nil && d.After(dateOnly(*end)) {
+			outside++
+		}
+	}
+	return outside
+}
+
+// isoDate is t as YYYY-MM-DD, empty when nil.
+func isoDate(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.DateOnly)
 }
 
 // reboundPhasePlan re-anchors the campaign's manual phase plan to its new
@@ -1842,10 +1889,14 @@ func reboundPhasePlan(ctx context.Context, st *requestState, c *models.Campaign)
 }
 
 // checkCampaignDated refuses redistribution until the campaign has a
-// timeline to spread posts across.
+// timeline to spread posts across: a start date, and an end date when its
+// type has more than one phase.
 func checkCampaignDated(c *models.Campaign) error {
-	if c.StartDate == nil || c.EndDate == nil {
-		return assistantkit.Refused("set the campaign's start and end dates first, then I can redistribute the posts")
+	if c.StartDate == nil {
+		return assistantkit.Refused("set the campaign's start date first, then I can redistribute the posts")
+	}
+	if campaignphase.NeedsEndDate(c) {
+		return assistantkit.Refused(campaignphase.EndDateRequiredMsg)
 	}
 	return nil
 }
@@ -1862,7 +1913,7 @@ func toolRedistributePosts(ctx context.Context) (*RedistributePostsOutput, error
 		return nil, fmt.Errorf("list posts: %w", err)
 	}
 
-	batch, phaseOf := redistributeMoves(c, posts)
+	batch, phaseOf := redistributeMoves(c, posts, time.Now())
 	moved := []string{}
 	if len(batch) > 0 {
 		// The write re-checks each post's schedule, so a post edited since
@@ -1885,7 +1936,7 @@ func toolRedistributePosts(ctx context.Context) (*RedistributePostsOutput, error
 // lands on its planned date at the campaign's publishing time in its
 // timezone, a minute later per post already holding that instant. phaseOf
 // maps each moving post to its phase id ("" for none).
-func redistributeMoves(c *models.Campaign, posts []models.Post) ([]repository.ScheduleMove, map[string]string) {
+func redistributeMoves(c *models.Campaign, posts []models.Post, now time.Time) ([]repository.ScheduleMove, map[string]string) {
 	loc := calendarcheck.Location(c)
 	byID := make(map[string]*models.Post, len(posts))
 	for i := range posts {
@@ -1897,7 +1948,7 @@ func redistributeMoves(c *models.Campaign, posts []models.Post) ([]repository.Sc
 	}
 	var targets []target
 	moving := map[string]bool{}
-	for _, a := range reschedule.Plan(c, posts) {
+	for _, a := range reschedule.Plan(c, posts, campaigngoal.Today(now, loc)) {
 		p := byID[a.PostID]
 		date := a.ScheduledAt.Format(time.DateOnly)
 		if p == nil || p.ScheduledAt != nil && p.ScheduledAt.In(loc).Format(time.DateOnly) == date {

@@ -30,6 +30,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/platforms"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/reschedule"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/state"
+	"github.com/ogen-app/ogen/src/usecase/campaigngoal"
 	"github.com/ogen-app/ogen/src/usecase/editors"
 	"github.com/ogen-app/ogen/src/usecase/scheduling"
 )
@@ -365,7 +366,7 @@ func offerFix(ctx context.Context, d Deps, c *models.Campaign, posts []models.Po
 	switch fix.Kind {
 	case calendarcheck.FixRedistribute:
 		if *redistributeID == "" {
-			*redistributeID, err = offerMoves(ctx, c, posts)
+			*redistributeID, err = offerMoves(ctx, c, posts, d.now())
 		}
 		offer.ProposalID = *redistributeID
 	case calendarcheck.FixPlanWindow:
@@ -568,7 +569,7 @@ func gapPhase(c *models.Campaign, from, to string) (phaseID, end string) {
 		if !w.Contains(start) {
 			continue
 		}
-		if last, err := time.Parse(time.DateOnly, to); err == nil && last.After(w.End) {
+		if last, err := time.Parse(time.DateOnly, to); err == nil && !w.Open() && last.After(w.End) {
 			to = w.End.Format(time.DateOnly)
 		}
 		return w.Phase.ID, to
@@ -602,14 +603,14 @@ type Move struct {
 
 // moves is how reschedule would even the campaign out, as moves; dates are
 // the campaign's local days.
-func moves(c *models.Campaign, posts []models.Post) []Move {
+func moves(c *models.Campaign, posts []models.Post, now time.Time) []Move {
 	byID := make(map[string]models.Post, len(posts))
 	for _, p := range posts {
 		byID[p.ID] = p
 	}
 	loc := calendarcheck.Location(c)
 	var out []Move
-	for _, a := range reschedule.Plan(c, posts) {
+	for _, a := range reschedule.Plan(c, posts, campaigngoal.Today(now, loc)) {
 		p := byID[a.PostID]
 		to := a.ScheduledAt.Format(time.DateOnly)
 		from := ""
@@ -629,8 +630,8 @@ func moves(c *models.Campaign, posts []models.Post) []Move {
 }
 
 // offerMoves offers evening the campaign out; "" when nothing would move.
-func offerMoves(ctx context.Context, c *models.Campaign, posts []models.Post) (string, error) {
-	ms := moves(c, posts)
+func offerMoves(ctx context.Context, c *models.Campaign, posts []models.Post, now time.Time) (string, error) {
+	ms := moves(c, posts, now)
 	if len(ms) == 0 {
 		return "", nil
 	}
@@ -724,21 +725,26 @@ func optimiseCalendar(ctx context.Context, d Deps, in CampaignRef) (*OptimiseOut
 	if err != nil {
 		return nil, err
 	}
-	if c.StartDate == nil || c.EndDate == nil {
-		return nil, assistantkit.Refused("the campaign has no start and end dates to spread posts over; set them first")
+	if c.StartDate == nil {
+		return nil, assistantkit.Refused("the campaign has no start date to spread posts from; set its dates first")
+	}
+	if campaignphase.NeedsEndDate(c) {
+		return nil, assistantkit.Refused(campaignphase.EndDateRequiredMsg)
 	}
 	posts, err := d.Posts.ListByCampaign(ctx, c.ID)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	out := &OptimiseOutput{CampaignID: c.ID, Moves: moves(c, posts), Locked: locked(c, posts), CheckedAt: now,
-		Window: Window{From: campaignphase.Date(*c.StartDate).Format(time.DateOnly), To: campaignphase.Date(*c.EndDate).Format(time.DateOnly)}}
+	now := d.now()
+	cadence := cmp.Or(c.GoalCadence, campaigngoal.DefaultCadence)
+	from, to, _ := campaigngoal.PlanWindow(cadence, c.StartDate, c.EndDate, campaigngoal.Today(now, calendarcheck.Location(c)))
+	out := &OptimiseOutput{CampaignID: c.ID, Moves: moves(c, posts, now), Locked: locked(c, posts), CheckedAt: now,
+		Window: Window{From: from.Format(time.DateOnly), To: to.Format(time.DateOnly)}}
 	if len(out.Moves) == 0 {
 		out.Note = "the calendar is already even; nothing would move"
 		return out, nil
 	}
-	if out.ProposalID, err = offerMoves(ctx, c, posts); err != nil {
+	if out.ProposalID, err = offerMoves(ctx, c, posts, now); err != nil {
 		return nil, err
 	}
 	return out, nil

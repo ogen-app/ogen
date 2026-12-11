@@ -124,11 +124,14 @@ type contentPlanTemplateData struct {
 	ToneGuidelines          string
 	// BrandBlock is the resolved brand voice/audience/guardrails prompt block;
 	// supersedes TargetPersona/ToneGuidelines in the template.
-	BrandBlock         string
-	Language           string
-	StartDate          string
-	EndDate            string
-	DayCount           int
+	BrandBlock string
+	Language   string
+	StartDate  string
+	EndDate    string
+	DayCount   int
+	// OpenEnded is set when the campaign has no end date, so StartDate and
+	// EndDate are only the stretch this run plans.
+	OpenEnded          bool
 	EstimatedPostCount int
 	Platforms          []resolvedPlatform
 	Assets             []resolvedPiece
@@ -141,10 +144,21 @@ type contentPlanTemplateData struct {
 }
 
 // ValidationError is returned by the flow when preconditions are not met.
-// Handlers map this to HTTP 400.
-type ValidationError struct{ Msg string }
+// Handlers map this to HTTP 400. Code, when set, names the precondition for
+// a client to word its own way.
+type ValidationError struct {
+	Msg  string
+	Code string
+}
 
 func (e *ValidationError) Error() string { return e.Msg }
+
+// Reason is the error's Code.
+func (e *ValidationError) Reason() string { return e.Code }
+
+// CodeEndDateRequired is a campaign with no end date whose type has more
+// than one phase: its phases need an end date to be laid out.
+const CodeEndDateRequired = "end_date_required"
 
 // AIError is returned when the Anthropic API call fails.
 // Handlers map this to HTTP 502.

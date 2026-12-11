@@ -108,6 +108,8 @@ var _ = Describe("Campaign phases (CON-166)", Ordered, func() {
 		m := fiber.Map{"name": "Phased", "campaign_type_id": typeID}
 		if start != "" {
 			m["start_date"] = start + "T00:00:00Z"
+		}
+		if end != "" {
 			m["end_date"] = end + "T00:00:00Z"
 		}
 		return m
@@ -217,6 +219,17 @@ var _ = Describe("Campaign phases (CON-166)", Ordered, func() {
 			code, body := do("PUT", "/api/campaigns/"+id+"/phases", plan("2026-10-01", "2026-10-05", "2026-10-06", "2026-10-31"))
 			Expect(code).To(Equal(409))
 			Expect(body["code"]).To(Equal("campaign_unscheduled"))
+		})
+
+		It("409s on a campaign with no end date, whose phases have no range to split", func() {
+			id := createCampaign(awareness, "2026-10-01", "")
+			code, body := do("PUT", "/api/campaigns/"+id+"/phases", plan("2026-10-01", "2026-10-05", "2026-10-06", "2026-10-31"))
+			Expect(code).To(Equal(409))
+			Expect(body["code"]).To(Equal("campaign_open_ended"))
+
+			_, got := do("GET", "/api/campaigns/"+id+"/phases", nil)
+			Expect(got["source"]).To(Equal("open_ended"))
+			Expect(windows(got)).To(Equal([][3]any{{awareness1, nil, nil}, {awareness2, nil, nil}}))
 		})
 
 		It("re-anchors a manual plan when the campaign dates widen, and resets it when a window would empty", func() {

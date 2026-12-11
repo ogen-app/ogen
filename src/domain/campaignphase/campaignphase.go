@@ -9,6 +9,11 @@
 // plan stored whole in campaign_phase_windows). A stored plan is honoured only
 // while it is still valid for the campaign's current type and dates; otherwise
 // the derived plan applies, so a stale plan can never mis-date content.
+//
+// A campaign with a start date and no end date is open-ended. Its phases
+// can't be split over an endless range: a single-phase type gets one window
+// with no end, a multi-phase type gets none and can't be planned until an end
+// date is set.
 package campaignphase
 
 import (
@@ -29,23 +34,54 @@ const (
 	SourceDerived Source = "derived"
 	// SourceManual: a user-edited plan from campaign_phase_windows.
 	SourceManual Source = "manual"
-	// SourceUnscheduled: the campaign has no start/end date, so no windows.
+	// SourceUnscheduled: the campaign has no start date, so no windows.
 	SourceUnscheduled Source = "unscheduled"
+	// SourceOpenEnded: the campaign has a start date and no end date. A
+	// single-phase type has one window with no end; a multi-phase type none.
+	SourceOpenEnded Source = "open_ended"
 )
 
 // Window is one phase's inclusive calendar-day range. Start and End are dates
-// at 00:00 UTC.
+// at 00:00 UTC; End is zero when the window has no end.
 type Window struct {
 	Phase models.CampaignTypePhase
 	Start time.Time
 	End   time.Time
 }
 
+// Open reports whether the window runs on with no end date.
+func (w Window) Open() bool { return w.End.IsZero() }
+
+// Dates are the window's first and last days as YYYY-MM-DD; end is nil when
+// the window has no end.
+func (w Window) Dates() (start, end *string) {
+	start = new(w.Start.Format(time.DateOnly))
+	if !w.Open() {
+		end = new(w.End.Format(time.DateOnly))
+	}
+	return start, end
+}
+
 // Contains reports whether t's calendar date falls inside the window.
 func (w Window) Contains(t time.Time) bool {
 	d := Date(t)
-	return !d.Before(w.Start) && !d.After(w.End)
+	return !d.Before(w.Start) && (w.Open() || !d.After(w.End))
 }
+
+// OpenEnded reports whether the campaign has a start date and no end date.
+func OpenEnded(c *models.Campaign) bool {
+	return c != nil && c.StartDate != nil && c.EndDate == nil
+}
+
+// NeedsEndDate reports whether the campaign is open-ended but its type has
+// more than one phase, so its phases can't be laid out and it can't be
+// planned until an end date is set.
+func NeedsEndDate(c *models.Campaign) bool {
+	return OpenEnded(c) && len(SortedPhases(c)) > 1
+}
+
+// EndDateRequiredMsg says why a campaign that NeedsEndDate can't be planned.
+const EndDateRequiredMsg = "the campaign has no end date, and its type has more than one phase, which needs an end date to be laid out; set an end date to plan it"
 
 // Date truncates t to its calendar date at 00:00 UTC — the normalisation every
 // window computation runs on.
@@ -117,11 +153,18 @@ func Derive(c *models.Campaign) []Window {
 
 // Resolve returns the campaign's effective phase windows and their source: the
 // stored plan (c.PhaseWindows) when it is still valid for the campaign's
-// current type and dates, else the derived plan. The campaign must be hydrated
-// with its type (and, for manual plans, its PhaseWindows).
+// current type and dates, else the derived plan. An open-ended campaign's
+// single phase runs from its start date with no end. The campaign must be
+// hydrated with its type (and, for manual plans, its PhaseWindows).
 func Resolve(c *models.Campaign) ([]Window, Source) {
-	if c == nil || c.StartDate == nil || c.EndDate == nil {
+	if c == nil || c.StartDate == nil {
 		return nil, SourceUnscheduled
+	}
+	if c.EndDate == nil {
+		if phases := SortedPhases(c); len(phases) == 1 {
+			return []Window{{Phase: phases[0], Start: Date(*c.StartDate)}}, SourceOpenEnded
+		}
+		return nil, SourceOpenEnded
 	}
 	if len(c.PhaseWindows) > 0 {
 		entries := make([]Entry, len(c.PhaseWindows))
@@ -177,6 +220,10 @@ func (e *PlanError) Error() string { return e.Msg }
 // plan can be anchored to it.
 var ErrUnscheduled = &PlanError{Msg: "campaign has no start_date/end_date; set them before editing phase dates"}
 
+// ErrOpenEnded is returned by Validate when the campaign has no end date, so
+// its phases have no range to be split over.
+var ErrOpenEnded = &PlanError{Msg: "campaign has no end_date, so its phases have no range to split; set an end date before editing phase dates"}
+
 // Validate checks a manual plan against the campaign's current type and dates
 // and returns it as windows in sequence order. The rules: exactly one window
 // per phase of the campaign's type; windows contiguous in sequence order (each
@@ -184,6 +231,9 @@ var ErrUnscheduled = &PlanError{Msg: "campaign has no start_date/end_date; set t
 // starts on start_date and the last ends on end_date; each spans at least one
 // day. Entry dates are normalised to calendar dates.
 func Validate(c *models.Campaign, entries []Entry) ([]Window, error) {
+	if OpenEnded(c) {
+		return nil, ErrOpenEnded
+	}
 	if c == nil || c.StartDate == nil || c.EndDate == nil {
 		return nil, ErrUnscheduled
 	}

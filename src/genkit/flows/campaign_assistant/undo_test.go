@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -175,6 +176,59 @@ func TestSetCampaignDates_ReanchorsAManualPlan(t *testing.T) {
 	w := campaigns.c.PhaseWindows
 	if len(w) != 3 || !w[1].StartDate.Equal(day("2026-01-06")) || !w[1].EndDate.Equal(day("2026-01-25")) || !w[2].EndDate.Equal(day("2026-03-31")) {
 		t.Fatalf("phase windows = %+v; want the manual plan re-anchored to the new end", w)
+	}
+}
+
+// Clearing the end date leaves the campaign running on from its start; a
+// multi-phase type is told it now can't be planned.
+func TestSetCampaignDates_ClearsTheEndDate(t *testing.T) {
+	c := timelineCampaign()
+	c.ID = "c1"
+	campaigns := &storedCampaign{c: c}
+	st := &requestState{campaignID: "c1", campaign: c, repos: CampaignAssistantRepos{Campaigns: campaigns, Posts: noPosts{}}}
+	if out := runTool(t, st, "setCampaignDates", map[string]any{"clearEndDate": true}); out.Status != "ok" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	if campaigns.c.EndDate != nil || st.datesResult == nil || st.datesResult.EndDate != "" {
+		t.Fatalf("end date = %v, result = %+v; want it cleared", campaigns.c.EndDate, st.datesResult)
+	}
+	if out := datesOutcome(st.datesResult); !strings.Contains(out.explanation, "no end date") {
+		t.Fatalf("explanation = %q", out.explanation)
+	}
+}
+
+func TestNewCampaignDates(t *testing.T) {
+	c := timelineCampaign() // 2026-01-01 .. 2026-01-30
+	for _, tc := range []struct {
+		name     string
+		in       SetCampaignDatesInput
+		start    string
+		end      string
+		refusing bool
+	}{
+		{"a new start alone keeps the end", SetCampaignDatesInput{StartDate: "2026-01-05"}, "2026-01-05", "2026-01-30", false},
+		{"clear the end", SetCampaignDatesInput{ClearEndDate: true}, "2026-01-01", "", false},
+		{"a new start with the end cleared", SetCampaignDatesInput{StartDate: "2026-02-01", ClearEndDate: true}, "2026-02-01", "", false},
+		{"an end and clearing it", SetCampaignDatesInput{EndDate: "2026-03-01", ClearEndDate: true}, "", "", true},
+		{"nothing to change", SetCampaignDatesInput{}, "", "", true},
+		{"start after the end", SetCampaignDatesInput{StartDate: "2026-02-15"}, "", "", true},
+	} {
+		start, end, err := newCampaignDates(c, tc.in)
+		if tc.refusing {
+			if err == nil {
+				t.Errorf("%s: got %v..%v, want a refusal", tc.name, start, end)
+			}
+			continue
+		}
+		if err != nil || isoDate(start) != tc.start || isoDate(end) != tc.end {
+			t.Errorf("%s: got %s..%s (%v), want %s..%s", tc.name, isoDate(start), isoDate(end), err, tc.start, tc.end)
+		}
+	}
+
+	open := timelineCampaign()
+	open.EndDate = nil
+	if _, _, err := newCampaignDates(open, SetCampaignDatesInput{StartDate: "2026-02-01"}); err != nil {
+		t.Errorf("moving an open-ended campaign's start: %v", err)
 	}
 }
 

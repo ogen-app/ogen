@@ -239,6 +239,33 @@ func TestCheck_KeysPerFinding(t *testing.T) {
 	}
 }
 
+// A campaign with no end date is read from its start through the horizon a
+// plan covers: a post long after today isn't outside it, one before the
+// start is, and the trailing silence keeps its key as today moves on.
+func TestCheck_OpenEndedCampaign(t *testing.T) {
+	c := &models.Campaign{ID: "c", StartDate: at("2026-12-01T00:00"), GoalCadence: "week"}
+	posts := []models.Post{
+		{ID: "early", Status: models.PostStatusDraft, PlatformID: "li", ScheduledAt: at("2026-11-20T09:00")},
+		{ID: "far", Status: models.PostStatusDraft, PlatformID: "li", ScheduledAt: at("2027-06-01T09:00")},
+		{ID: "pub", Status: models.PostStatusPublished, PlatformID: "li", ScheduledAt: at("2026-12-09T09:00")},
+	}
+	got := Check(c, posts, nil, *at("2026-12-10T08:00"))
+	out := find(got, CodeOutsideWindow)
+	if out == nil || !slices.Equal(out.PostIDs, []string{"early"}) || !strings.Contains(out.Message, "before the campaign starts") {
+		t.Fatalf("outside = %+v, want only the post before the start", out)
+	}
+
+	// Nothing planned from today through four weeks on.
+	gap := find(got, CodeGap)
+	if gap == nil || gap.Fixes[0].From != "2026-12-10" || gap.Fixes[0].To != "2027-01-06" {
+		t.Fatalf("gap = %+v, want today to the horizon's end", gap)
+	}
+	tomorrow := find(Check(c, posts, nil, *at("2026-12-11T08:00")), CodeGap)
+	if tomorrow == nil || tomorrow.Key != gap.Key {
+		t.Fatalf("the trailing silence's key moved with today: %v vs %s", tomorrow, gap.Key)
+	}
+}
+
 func TestCheck_UndatedCampaign(t *testing.T) {
 	c := &models.Campaign{ID: "c"}
 	got := Check(c, []models.Post{{ID: "p", Status: models.PostStatusDraft, ScheduledAt: at("2026-12-05T09:00")}}, nil, *at("2026-01-01T00:00"))

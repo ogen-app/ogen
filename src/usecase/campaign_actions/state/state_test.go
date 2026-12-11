@@ -61,6 +61,17 @@ func TestBuild_GoalRoom(t *testing.T) {
 	}
 }
 
+// With no end date the goal covers the plan's horizon, and posts already
+// published are behind it, so they don't use up its room.
+func TestBuild_OpenEndedGoal(t *testing.T) {
+	c := campaign()
+	c.EndDate, c.GoalCadence = nil, "week"
+	s := Build(c, posts(models.PostStatusPublished, models.PostStatusPublished, models.PostStatusDraft, models.PostStatusScheduled), nil)
+	if g := s.Goal; g == nil || !g.OpenEnded || g.Periods != 4 || g.Target != 20 || g.Planned != 2 || g.Room != 18 {
+		t.Fatalf("goal = %+v, want open-ended, 5 a week over 4 weeks, 2 planned", s.Goal)
+	}
+}
+
 // Posts that could not be read leave the room unknown, not the whole target.
 func TestSnapshot_WithoutPosts(t *testing.T) {
 	s := Build(campaign(), nil, nil).WithoutPosts()
