@@ -37,6 +37,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/secrets"
+	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/jobs/outbox"
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/config"
@@ -231,6 +232,20 @@ func initSecrets(ctx context.Context, cfg *config.Config, db *bun.DB) (secrets.S
 // only when both an address and an auth token are configured, and any failure
 // is logged and non-fatal so the primary HTTP surface still comes up. It
 // returns the running server, or nil when it is disabled or failed to start.
+// feedbackAdmin is what FeedbackAdminService reads with. Without object
+// storage, attachment URLs are left out.
+func feedbackAdmin(cfg *config.Config, db *bun.DB) grpcserver.FeedbackAdmin {
+	objects, err := storage.New(cfg)
+	if err != nil {
+		slog.Error("feedback admin: storage init failed; attachment urls disabled", logging.AttrComponent, "boot", logging.AttrError, err)
+	}
+	return grpcserver.FeedbackAdmin{
+		Repo:       repository.NewFeedbackAdminRepository(db),
+		Storage:    objects,
+		PublicRead: cfg.StoragePublicRead,
+	}
+}
+
 func startInternalGRPC(cfg *config.Config, db *bun.DB, store secrets.Store, hub eventhub.Hub) *grpc.Server {
 	if cfg.GRPCAddr == "" || cfg.GRPCAuthToken == "" {
 		return nil
@@ -284,6 +299,7 @@ func startInternalGRPC(cfg *config.Config, db *bun.DB, store secrets.Store, hub 
 		AdminEmailEnqueuer: adminEmailEnqueuer,
 		HarborBaseURL:      cfg.HarborBaseURL,
 		Announcements:      repository.NewAnnouncementRepository(db),
+		Feedback:           feedbackAdmin(cfg, db),
 		Billing:            billingAdmin,
 		TenantInvites:      server.NewSignupAccessService(db, cfg, adminEmailEnqueuer),
 		Receipts:           receiptSvc,

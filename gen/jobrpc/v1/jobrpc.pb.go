@@ -185,11 +185,13 @@ type RunRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The sweep: "cleanup_post_logs", "cleanup_notifications",
 	// "cleanup_login_security", "cleanup_plugin_pairings",
-	// "sweep_pending_uploads", "cleanup_email_logs",
+	// "sweep_pending_uploads", "cleanup_feedback_attachments",
+	// "feedback_reply_emails", "cleanup_email_logs",
 	// "cleanup_zernio_connect_sessions", "reconcile_scheduled_posts",
 	// "detect_manual_publish_due", "backfill_asset_analyses",
-	// "billing_webhook_events_sweep" or "expire_brand_distills". Any other name
-	// is INVALID_ARGUMENT.
+	// "backfill_display_copies", "billing_webhook_events_sweep",
+	// "expire_brand_distills" or "assess_due_posts". Any other name is
+	// INVALID_ARGUMENT.
 	Task          string `protobuf:"bytes,1,opt,name=task,proto3" json:"task,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

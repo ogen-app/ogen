@@ -127,6 +127,14 @@ type Feedback struct {
 	TesterSeenAt       *time.Time     `bun:"tester_seen_at"`
 	CreatedAt          time.Time      `bun:"created_at,notnull,default:current_timestamp"`
 	UpdatedAt          time.Time      `bun:"updated_at,notnull,default:current_timestamp"`
+
+	// The admin side, written from Harbor.
+	AssigneeEmail       *string    `bun:"assignee_email"`
+	ClosedAt            *time.Time `bun:"closed_at"`
+	FirstReplyAt        *time.Time `bun:"first_reply_at"`
+	StatusChangedByKind string     `bun:"status_changed_by_kind,notnull"`
+	StatusChangedAt     *time.Time `bun:"status_changed_at"`
+	ReplyEmailSentAt    *time.Time `bun:"reply_email_sent_at"`
 }
 
 // DisplayID is the item's number as everyone sees it: FB-<number>.
@@ -160,17 +168,20 @@ type FeedbackMessage struct {
 	bun.BaseModel `bun:"table:feedback_messages,alias:fbm" swaggerignore:"true"`
 	TenantScoped
 
-	ID          string    `bun:"id,pk"`
-	FeedbackID  string    `bun:"feedback_id,notnull"`
-	Body        string    `bun:"body,notnull"`
-	Internal    bool      `bun:"internal,notnull"`
-	Author      string    `bun:"author,notnull"`
-	AuthorLabel string    `bun:"author_label,notnull"`
-	CreatedAt   time.Time `bun:"created_at,notnull,default:current_timestamp"`
+	ID          string     `bun:"id,pk"`
+	FeedbackID  string     `bun:"feedback_id,notnull"`
+	Body        string     `bun:"body,notnull"`
+	Internal    bool       `bun:"internal,notnull"`
+	Author      string     `bun:"author,notnull"`
+	AuthorName  string     `bun:"author_name,notnull"`
+	AuthorLabel string     `bun:"author_label,notnull"`
+	CreatedAt   time.Time  `bun:"created_at,notnull,default:current_timestamp"`
+	EditedAt    *time.Time `bun:"edited_at"`
 }
 
 // FeedbackEvent is one change in an item's history. Kind FeedbackEventStatus
-// carries FromStatus and ToStatus.
+// carries FromStatus and ToStatus. Actor is the actor's email, ActorKind
+// admin, linear or system.
 type FeedbackEvent struct {
 	bun.BaseModel `bun:"table:feedback_events,alias:fbe" swaggerignore:"true"`
 	TenantScoped
@@ -182,6 +193,8 @@ type FeedbackEvent struct {
 	ToStatus   FeedbackStatus `bun:"to_status,notnull"`
 	Reason     string         `bun:"reason,notnull"`
 	Actor      string         `bun:"actor,notnull"`
+	ActorKind  string         `bun:"actor_kind,notnull"`
+	ActorName  string         `bun:"actor_name,notnull"`
 	Payload    JSONMap        `bun:"payload,type:jsonb,notnull"`
 	CreatedAt  time.Time      `bun:"created_at,notnull,default:current_timestamp"`
 }
@@ -208,7 +221,35 @@ type FeedbackSettings struct {
 	Prompts                 map[string]bool `bun:"prompts,type:jsonb,notnull"`
 	AssistantThumbs         bool            `bun:"assistant_thumbs,notnull"`
 	AttachmentRetentionDays int             `bun:"attachment_retention_days,notnull"`
-	UpdatedAt               time.Time       `bun:"updated_at,notnull,default:current_timestamp"`
+	// SignAs labels a reply for the tester; {first_name} is the admin's.
+	SignAs    string    `bun:"sign_as,notnull"`
+	UpdatedAt time.Time `bun:"updated_at,notnull,default:current_timestamp"`
+}
+
+// FeedbackTag is one tag on an item.
+type FeedbackTag struct {
+	bun.BaseModel `bun:"table:feedback_tags,alias:fbt" swaggerignore:"true"`
+	TenantScoped
+
+	FeedbackID string `bun:"feedback_id,pk"`
+	Tag        string `bun:"tag,pk"`
+}
+
+// FeedbackIssueLink is a Linear issue an item is linked to, as Harbor last saw
+// it.
+type FeedbackIssueLink struct {
+	bun.BaseModel `bun:"table:feedback_issue_links,alias:fbl" swaggerignore:"true"`
+	TenantScoped
+
+	FeedbackID string    `bun:"feedback_id,pk"`
+	Provider   string    `bun:"provider,notnull"`
+	IssueID    string    `bun:"issue_id,pk"`
+	Key        string    `bun:"key,notnull"`
+	URL        string    `bun:"url,notnull"`
+	Title      string    `bun:"title,notnull"`
+	StateType  string    `bun:"state_type,notnull"`
+	StateName  string    `bun:"state_name,notnull"`
+	SyncedAt   time.Time `bun:"synced_at,notnull,default:current_timestamp"`
 }
 
 // DefaultFeedbackSettings are the settings the migration seeds, used when the
@@ -219,5 +260,9 @@ func DefaultFeedbackSettings() FeedbackSettings {
 		Prompts:                 map[string]bool{"first_post": true, "first_campaign": true, "day_14": false},
 		AssistantThumbs:         true,
 		AttachmentRetentionDays: 180,
+		SignAs:                  DefaultFeedbackSignAs,
 	}
 }
+
+// DefaultFeedbackSignAs labels a reply when the settings name no other way.
+const DefaultFeedbackSignAs = "{first_name} · Ogen team"
