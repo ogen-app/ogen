@@ -18,19 +18,15 @@ func TestEngagementRateFromCounts(t *testing.T) {
 		t.Fatalf("migrate analytics: %v", err)
 	}
 
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := db.DB.ExecContext(ctx, query, args...); err != nil {
-			t.Fatalf("exec %q: %v", query, err)
-		}
-	}
+	q := newMigrationSQL(t, db)
+
 	body, err := analyticsMigrations.ReadFile(engagementRateUp)
 	if err != nil {
 		t.Fatalf("read %s: %v", engagementRateUp, err)
 	}
 
 	// The repro post: Zernio's 1.229 is 33 / 2685 * 100.
-	exec(`INSERT INTO post_analytics_current
+	q.exec(`INSERT INTO post_analytics_current
 		(tenant_id, post_id, publisher, publisher_post_id, impressions, reach, likes, comments, shares, saves, engagement_rate, platform_analytics)
 		VALUES
 		('t', 'p1', 'zernio', 'z1', 2685, 1817, 30, 2, 1, 4, 1.229,
@@ -38,7 +34,7 @@ func TestEngagementRateFromCounts(t *testing.T) {
 		   {"platform":"x","analytics":{"impressions":50,"reach":0,"likes":5,"engagement_rate":10}},
 		   {"platform":"threads","error_message":"scope"}]'),
 		('t', 'p2', 'zernio', 'z2', 90, 0, 3, 0, 0, 0, 3.33, '[]')`)
-	exec(`INSERT INTO post_analytics_snapshots
+	q.exec(`INSERT INTO post_analytics_snapshots
 		(id, tenant_id, post_id, impressions, reach, likes, comments, shares, engagement_rate)
 		VALUES ('s1', 't', 'p1', 2000, 1369, 25, 2, 1, 1.4), ('s2', 't', 'p2', 90, 0, 3, 0, 0, 3.33)`)
 
@@ -89,8 +85,8 @@ func TestEngagementRateFromCounts(t *testing.T) {
 		}
 	}
 
-	exec(string(body))
+	q.exec(string(body))
 	check()
-	exec(string(body))
+	q.exec(string(body))
 	check()
 }

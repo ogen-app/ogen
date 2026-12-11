@@ -21,20 +21,8 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 		t.Fatalf("migrate up: %v", err)
 	}
 
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := db.DB.ExecContext(ctx, query, args...); err != nil {
-			t.Fatalf("exec %q: %v", query, err)
-		}
-	}
-	execFile := func(path string) {
-		t.Helper()
-		body, err := sqlMigrations.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read %s: %v", path, err)
-		}
-		exec(string(body))
-	}
+	q := newMigrationSQL(t, db)
+
 	changedAt := func(campaign string) sql.NullTime {
 		t.Helper()
 		var v sql.NullTime
@@ -44,18 +32,18 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 		return v
 	}
 
-	exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('acc', 'o@x.test', 'x', 'Owner')`)
-	exec(`INSERT INTO users (id, name, email, tenant_id, account_id) VALUES ('u', 'Owner', 'o@x.test', 'default', 'acc')`)
-	exec(`INSERT INTO campaigns_types (id, name, is_system, tenant_id) VALUES ('launch', 'launch', FALSE, 'default')`)
+	q.exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('acc', 'o@x.test', 'x', 'Owner')`)
+	q.exec(`INSERT INTO users (id, name, email, tenant_id, account_id) VALUES ('u', 'Owner', 'o@x.test', 'default', 'acc')`)
+	q.exec(`INSERT INTO campaigns_types (id, name, is_system, tenant_id) VALUES ('launch', 'launch', FALSE, 'default')`)
 
 	// Backfill: re-run the migration over campaigns that already have posts.
-	execFile(con353Down)
-	exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES
+	q.execFile(con353Down)
+	q.exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES
 		('c-old', 'Old', 'launch', 'u', 'default'), ('c-empty', 'Empty', 'launch', 'u', 'default')`)
-	exec(`INSERT INTO posts (id, campaign_id, title, created_by, tenant_id, updated_at) VALUES
+	q.exec(`INSERT INTO posts (id, campaign_id, title, created_by, tenant_id, updated_at) VALUES
 		('p-old1', 'c-old', 'a', 'u', 'default', '2026-01-01T00:00:00Z'),
 		('p-old2', 'c-old', 'b', 'u', 'default', '2026-02-01T00:00:00Z')`)
-	execFile(con353Up)
+	q.execFile(con353Up)
 	if got := changedAt("c-old"); !got.Valid || !got.Time.Equal(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("backfilled posts_changed_at = %v, want the latest post update", got)
 	}
@@ -63,7 +51,7 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 		t.Fatalf("a campaign without posts has posts_changed_at %v, want NULL", got.Time)
 	}
 
-	exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES
+	q.exec(`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES
 		('c1', 'One', 'launch', 'u', 'default'), ('c2', 'Two', 'launch', 'u', 'default')`)
 
 	// moves runs a write and reports whether it moved each campaign's stamp.
@@ -73,7 +61,7 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 		for i, c := range campaigns {
 			before[i] = changedAt(c)
 		}
-		exec(query)
+		q.exec(query)
 		for i, c := range campaigns {
 			after := changedAt(c)
 			if !after.Valid || before[i].Valid && !after.Time.After(before[i].Time) {
@@ -84,7 +72,7 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 	stays := func(name, query, campaign string) {
 		t.Helper()
 		before := changedAt(campaign)
-		exec(query)
+		q.exec(query)
 		if after := changedAt(campaign); after != before {
 			t.Errorf("%s: posts_changed_at %v -> %v, want it unchanged", name, before, after)
 		}
@@ -103,6 +91,6 @@ func TestCampaignPostsChangedAt(t *testing.T) {
 
 	// Deleting a campaign cascades to its posts; their trigger must not fail
 	// on the campaign row being deleted.
-	exec(`INSERT INTO posts (id, campaign_id, title, created_by, tenant_id) VALUES ('p2', 'c1', 'x', 'u', 'default')`)
-	exec(`DELETE FROM campaigns WHERE id = 'c1'`)
+	q.exec(`INSERT INTO posts (id, campaign_id, title, created_by, tenant_id) VALUES ('p2', 'c1', 'x', 'u', 'default')`)
+	q.exec(`DELETE FROM campaigns WHERE id = 'c1'`)
 }
