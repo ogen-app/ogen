@@ -100,13 +100,18 @@ func (r *feedbackAdminRepository) RepliesAwaitingEmail(ctx context.Context, repl
 	return rows, err
 }
 
-func (r *feedbackAdminRepository) MarkReplyEmailSent(ctx context.Context, ids []string) error {
-	if len(ids) == 0 {
+func (r *feedbackAdminRepository) MarkReplyEmailSent(ctx context.Context, sent map[string]time.Time) error {
+	if len(sent) == 0 {
 		return nil
 	}
-	_, err := r.db.NewUpdate().Model((*models.Feedback)(nil)).
-		Set("reply_email_sent_at = now()").
-		Where("fb.id IN (?)", bun.List(ids)).
+	values := make([]string, 0, len(sent))
+	args := make([]any, 0, 2*len(sent))
+	for id, at := range sent {
+		values = append(values, "(?, ?::timestamptz)")
+		args = append(args, id, at)
+	}
+	_, err := r.db.NewRaw("UPDATE feedback AS fb SET reply_email_sent_at = v.at FROM (VALUES "+
+		strings.Join(values, ", ")+") AS v(id, at) WHERE fb.id = v.id", args...).
 		Exec(adminCtx(ctx))
 	return err
 }
@@ -248,8 +253,9 @@ func (r *feedbackAdminRepository) insightRejects(ctx context.Context, f Feedback
 }
 
 func (r *feedbackAdminRepository) insightWeekly(ctx context.Context, f FeedbackInsightsFilter, out *FeedbackInsights) error {
+	// To is exclusive: the last week shown is the one holding its last instant.
 	start := weekStart(f.From)
-	if earliest := weekStart(f.To).AddDate(0, 0, -7*7); earliest.Before(start) {
+	if earliest := weekStart(f.To.Add(-time.Nanosecond)).AddDate(0, 0, -7*7); earliest.Before(start) {
 		start = earliest
 	}
 	scope, args := insightsScope(f)
@@ -310,11 +316,15 @@ func (r *feedbackAdminRepository) insightWorkspaces(ctx context.Context, f Feedb
 func (r *feedbackAdminRepository) insightIssues(ctx context.Context, f FeedbackInsightsFilter, out *FeedbackInsights) error {
 	scope, args := insightsScope(f)
 	from, where, _ := strings.Cut(scope, " WHERE ")
-	q := `SELECT l.key, max(l.title) AS title, max(l.url) AS url, max(l.state_type) AS state_type,
+	// An issue's title, URL and state are the ones Harbor synced last.
+	q := `SELECT k.key, d.title, d.url, d.state_type, k.testers, k.open_items FROM (SELECT l.key,
 		count(DISTINCT fb.account_id) AS testers,
 		count(DISTINCT fb.id) FILTER (WHERE fb.status IN (?)) AS open_items` +
 		from + " JOIN feedback_issue_links AS l ON l.feedback_id = fb.id WHERE " + where +
-		" GROUP BY l.key ORDER BY 5 DESC, 6 DESC, 1 LIMIT ?"
+		` GROUP BY l.key) AS k
+		JOIN LATERAL (SELECT title, url, state_type FROM feedback_issue_links
+			WHERE key = k.key ORDER BY synced_at DESC, feedback_id DESC LIMIT 1) AS d ON true
+		ORDER BY 5 DESC, 6 DESC, 1 LIMIT ?`
 	all := append([]any{bun.List(models.OpenFeedbackStatuses)}, args...)
 	return r.db.NewRaw(q, append(all, insightsTop)...).Scan(ctx, &out.TopIssues)
 }

@@ -3,7 +3,7 @@ package feedback
 import (
 	"context"
 	"errors"
-	"slices"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +18,7 @@ type settingsRepo struct {
 	saved    *models.FeedbackSettings
 	awaiting []repository.FeedbackReplyAwaiting
 	cutoff   time.Time
-	marked   []string
+	marked   map[string]time.Time
 }
 
 func (r *settingsRepo) UpdateSettings(_ context.Context, s models.FeedbackSettings) (models.FeedbackSettings, error) {
@@ -31,8 +31,18 @@ func (r *settingsRepo) RepliesAwaitingEmail(_ context.Context, before time.Time,
 	return r.awaiting, nil
 }
 
-func (r *settingsRepo) MarkReplyEmailSent(_ context.Context, ids []string) error {
-	r.marked = append(r.marked, ids...)
+func (r *settingsRepo) MarkReplyEmailSent(_ context.Context, sent map[string]time.Time) error {
+	if r.marked == nil {
+		r.marked = map[string]time.Time{}
+	}
+	maps.Copy(r.marked, sent)
+	return nil
+}
+
+type replyEmailer struct{ sent []sentEmail }
+
+func (e *replyEmailer) EnqueueFeedbackEmail(_ context.Context, userID, _, templateKey, _ string, view models.FeedbackEmailView) error {
+	e.sent = append(e.sent, sentEmail{userID, templateKey, view.Items})
 	return nil
 }
 
@@ -106,6 +116,7 @@ func awaiting(id, member, tenant, reply string, typ models.FeedbackType) reposit
 	r := repository.FeedbackReplyAwaiting{
 		Feedback: models.Feedback{ID: id, Number: 3, Type: typ, Status: models.FeedbackStatusInReview, Message: "Item " + id},
 		MemberID: member, ReplyID: "r-" + id, ReplyBody: reply, ReplyAuthorLabel: "Serhii · Ogen team",
+		ReplyAt: time.Date(2026, 12, 9, 10, int(id[0]-'a'), 0, 0, time.UTC),
 	}
 	r.TenantID = tenant
 	return r
@@ -117,7 +128,7 @@ func TestReplyEmailsOneEmailPerTester(t *testing.T) {
 		awaiting("b", "cat", "t2", "Thanks!", models.FeedbackTypePraise),
 		awaiting("c", "ann", "t1", "Can you share a file?", models.FeedbackTypeBug),
 	}}
-	e := &fakeEmailer{}
+	e := &replyEmailer{}
 	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
 	s := NewReplyEmails(repo, e, "https://app.example/")
 	s.Now = func() time.Time { return now }
@@ -134,7 +145,11 @@ func TestReplyEmailsOneEmailPerTester(t *testing.T) {
 	if e.sent[0].template != templates.KeyFeedbackReply || it.Message != "Which browser?" || it.Label != "Under review" || it.URL != "https://app.example/feedback/a" {
 		t.Errorf("item = %+v", it)
 	}
-	if want := []string{"a", "c", "b"}; !slices.Equal(repo.marked, want) {
-		t.Errorf("marked = %v, want %v", repo.marked, want)
+	// Each item is stamped with the time of the reply its tester was told
+	// about, so only a later reply emails them again.
+	for _, r := range repo.awaiting {
+		if at, ok := repo.marked[r.ID]; !ok || !at.Equal(r.ReplyAt) {
+			t.Errorf("%s marked at %v, want %v", r.ID, at, r.ReplyAt)
+		}
 	}
 }
