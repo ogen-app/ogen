@@ -189,6 +189,16 @@ func TestIdeasOffRefusesRetryAndDistill(t *testing.T) {
 	if len(f.jobs.analyses) != 0 || len(f.jobs.distills) != 0 {
 		t.Fatalf("queued analyses %+v, distills %v; want none", f.jobs.analyses, f.jobs.distills)
 	}
+
+	t.Run("an asset never read says ideas are off, not that it isn't analysed", func(t *testing.T) {
+		f.seedAsset(t, "md-2", models.AssetTypeMarkdown, models.AssetStatusReady, "text")
+		f.setIdeasOff(t, "md-2", true)
+		f.svc.ScheduleAsset(f.ctx, tenant, "md-2")
+		_, err := f.svc.RequestDistill(f.ctx, assetanalysis.DistillInput{TenantID: tenant, AssetID: "md-2", UserID: new("user-1")})
+		if !errors.Is(err, assetanalysis.ErrIdeasOff) {
+			t.Fatalf("distill err = %v, want ErrIdeasOff", err)
+		}
+	})
 }
 
 func TestIdeasOffSkipsAQueuedDistill(t *testing.T) {

@@ -1210,9 +1210,14 @@ func (h *AssetsHandler) Update(c *fiber.Ctx) error {
 		return err
 	}
 
-	if ideasSwitched && h.ideas != nil {
-		tid, _ := tenantctx.From(reqCtx(c))
-		h.ideas.SwitchIdeas(reqCtx(c), tid, asset.ID, asset.IdeasOff)
+	if ideasSwitched {
+		if err := h.repo.SetIdeasOff(reqCtx(c), asset.ID, asset.IdeasOff); err != nil {
+			return err
+		}
+		if h.ideas != nil {
+			tid, _ := tenantctx.From(reqCtx(c))
+			h.ideas.SwitchIdeas(reqCtx(c), tid, asset.ID, asset.IdeasOff)
+		}
 	}
 	h.reembed(c, asset, reembed)
 

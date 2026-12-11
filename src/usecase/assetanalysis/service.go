@@ -414,12 +414,18 @@ func (s *Service) stillAttached(ctx context.Context, tx bun.Tx, campaignID, asse
 }
 
 // ideasTurnedOff reads the asset's ideas switch inside tx, so a run that
-// finishes after the owner turned ideas off writes none.
+// finishes after the owner turned ideas off writes none. The share lock
+// holds a switch being saved until tx commits, so the save and the switch
+// happen one after the other: ideas written before it, none after.
 func ideasTurnedOff(ctx context.Context, tx bun.Tx, assetID string) (bool, error) {
-	return repository.RowsExist(ctx, tx.NewSelect().
+	var off []bool
+	err := tx.NewSelect().
 		Model((*models.Asset)(nil)).
+		Column("a.ideas_off").
 		Where("a.id = ?", assetID).
-		Where("a.ideas_off"))
+		For("SHARE").
+		Scan(ctx, &off)
+	return len(off) > 0 && off[0], err
 }
 
 func (s *Service) setStatus(ctx context.Context, t *target, status models.AssetAnalysisStatus, code, reason string) {

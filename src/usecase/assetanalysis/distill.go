@@ -89,9 +89,6 @@ func (s *Service) RequestDistill(ctx context.Context, in DistillInput) (*models.
 	if err != nil {
 		return nil, err
 	}
-	if err := s.requireIdeas(ctx, in.AssetID); err != nil {
-		return nil, err
-	}
 	if s.jobs == nil || s.distiller.Load() == nil {
 		return nil, ErrUnavailable
 	}
@@ -144,7 +141,10 @@ func distillParams(focus string, count int) (string, int, error) {
 }
 
 // readyLens returns the asset's lens when its analysis is ready. A campaign
-// lens needs a live campaign that holds the asset (else sql.ErrNoRows).
+// lens needs a live campaign that holds the asset (else sql.ErrNoRows). An
+// asset with ideas off is refused before its lens is looked at
+// (ErrIdeasOff): its lens is usually skipped for that very reason, and
+// "not ready" would send the caller to analyse it.
 func (s *Service) readyLens(ctx context.Context, assetID string, campaignID *string) (*models.AssetAnalysis, error) {
 	if campaignID != nil {
 		campaign, err := s.repos.Campaigns.GetByID(ctx, *campaignID)
@@ -154,6 +154,9 @@ func (s *Service) readyLens(ctx context.Context, assetID string, campaignID *str
 		if !hasAsset(campaign, assetID) {
 			return nil, sql.ErrNoRows
 		}
+	}
+	if err := s.requireIdeas(ctx, assetID); err != nil {
+		return nil, err
 	}
 	lens, err := s.repos.Analyses.GetLens(ctx, assetID, campaignID)
 	if errors.Is(err, sql.ErrNoRows) {
