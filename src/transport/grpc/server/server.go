@@ -75,6 +75,10 @@ type Deps struct {
 	HarborBaseURL      string
 
 	Announcements repository.AnnouncementRepository
+
+	// Feedback backs FeedbackAdminService; a nil Repo leaves it
+	// Unimplemented.
+	Feedback FeedbackAdmin
 	// Billing backs BillingAdminService and the tenant list's billing_status;
 	// nil leaves both off.
 	Billing BillingAdmin
@@ -132,6 +136,7 @@ func New(d Deps) (*grpc.Server, error) {
 	registerPlanAdmin(srv, d.TierVersions, d.TierAssignments, catalog, resolver, d.Hub, afterPublish)
 	registerEmailAdmin(srv, d.EmailLogs, d.EmailEvents, d.EmailBodies, d.LiveEmailBodies, d.Tenants, d.Users, d.AdminEmailEnqueuer, d.HarborBaseURL)
 	registerAnnouncementAdmin(srv, d.Announcements)
+	registerFeedbackAdmin(srv, d.Feedback)
 	registerBillingAdmin(srv, d.Billing)
 	registerTenantInviteAdmin(srv, d.TenantInvites)
 	registerReceipts(srv, d.Receipts)
