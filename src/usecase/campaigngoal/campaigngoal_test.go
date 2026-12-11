@@ -201,4 +201,17 @@ func TestThrough(t *testing.T) {
 	if ws := Through(CadenceWeek, *d(2026, 4, 18), *d(2026, 4, 17), time.UTC); ws != nil {
 		t.Errorf("before launch = %v, want nil", ws)
 	}
+
+	// The start date keeps its day in a zone behind UTC; only "today" is read there.
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	if ws := Through(CadenceWeek, *d(2026, 4, 18), time.Date(2026, 4, 17, 23, 0, 0, 0, ny), ny); ws != nil {
+		t.Errorf("the evening before launch in New York = %v, want nil", ws)
+	}
+	ws = Through(CadenceWeek, *d(2026, 4, 18), time.Date(2026, 4, 18, 9, 0, 0, 0, ny), ny)
+	if len(ws) != 1 || !ws[0].Start.Equal(time.Date(2026, 4, 18, 0, 0, 0, 0, ny)) {
+		t.Errorf("launch day in New York = %v, want week 1 from Apr 18 local midnight", ws)
+	}
 }

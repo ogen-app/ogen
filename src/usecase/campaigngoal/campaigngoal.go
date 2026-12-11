@@ -209,13 +209,16 @@ func Windows(cadence string, start, end *time.Time, loc *time.Location) []Window
 
 // Through returns the goal periods from start through the one holding day,
 // that last one whole, as Windows lays them out: the periods a campaign with
-// no end date has run so far. Nil when day is before start or the cadence is
+// no end date has run so far. start is a calendar date and keeps its day,
+// so a zone behind UTC doesn't move the launch a day early; day is an
+// instant, read in loc. Nil when day is before start or the cadence is
 // unrecognized.
 func Through(cadence string, start, day time.Time, loc *time.Location) []Window {
 	if loc == nil {
 		loc = time.UTC
 	}
-	s, d := dateOnly(start, loc), dateOnly(day, loc)
+	s := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, loc)
+	d := dateOnly(day, loc)
 	if d.Before(s) {
 		return nil
 	}

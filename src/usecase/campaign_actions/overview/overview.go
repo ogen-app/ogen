@@ -55,8 +55,8 @@ type GoalProgress struct {
 	PostsPerPeriod int    `json:"postsPerPeriod"` // = estimated_post_count
 	// OpenEnded is set when the campaign has no end date.
 	OpenEnded     bool         `json:"openEnded"`
-	Periods       *int         `json:"periods"`
-	TotalTarget   *int         `json:"totalTarget"` // postsPerPeriod × periods
+	Periods       *int         `json:"periods"     extensions:"x-nullable"`
+	TotalTarget   *int         `json:"totalTarget" extensions:"x-nullable"` // postsPerPeriod × periods
 	TotalAchieved int          `json:"totalAchieved"`
 	Reached       bool         `json:"reached"`
 	Percent       int          `json:"percent"` // 0..100, capped
@@ -64,7 +64,7 @@ type GoalProgress struct {
 	Buckets       []GoalBucket `json:"buckets"`
 	// Current is the period today falls in; null before the campaign starts
 	// and after it ends.
-	Current *GoalPeriod `json:"current"`
+	Current *GoalPeriod `json:"current" extensions:"x-nullable"`
 	// PublishedTotal counts the campaign's published posts.
 	PublishedTotal int `json:"publishedTotal"`
 }
