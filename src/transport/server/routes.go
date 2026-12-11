@@ -58,7 +58,7 @@ func registerRoutes(app *fiber.App, d *deps) {
 // and usage metering.
 func registerBillingRoutes(app *fiber.App, d *deps) {
 	e := d.entitlements
-	pricing := handlers.NewPricingHandler(e.resolver, d.r.tierVersionRepo, e.catalog, d.auth, e.limiter)
+	pricing := handlers.NewPricingHandler(e.resolver, d.r.tierVersionRepo, d.r.tierRepo, e.catalog, d.auth, e.limiter)
 	// Always wired: with billing off the reads add nothing but the
 	// complimentary flag of a tester's workspace.
 	if d.billing != nil {

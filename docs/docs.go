@@ -19633,6 +19633,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/entitlements.EntitlementValue"
                     }
                 },
+                "name": {
+                    "description": "Name is the tier's display name (tenant_tiers.name).",
+                    "type": "string"
+                },
                 "prices": {
                     "type": "array",
                     "items": {
@@ -20837,6 +20841,10 @@ const docTemplate = `{
                 "free_trial": {
                     "description": "FreeTrial marks the tier carrying the marketing free month; TrialDays is\nits length (null without the offer).",
                     "type": "boolean"
+                },
+                "name": {
+                    "description": "Name is the tier's display name (tenant_tiers.name), as an operator sets\nit in Harbor. tier_id stays the stable key; this is what to show.",
+                    "type": "string"
                 },
                 "prices": {
                     "type": "array",
