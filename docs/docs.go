@@ -7849,6 +7849,138 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/feedback/attachments/finalize": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Saves a copy of the upload the PUT URL can no longer change and\ndeletes the upload: an image without its metadata (location,\ncamera), any other file as uploaded, checked against 10 MB.\nThe attachment is the caller's until feedback is sent\nwith its id; one never sent is deleted after a day. Repeating a\nfinalize that succeeded returns the same attachment.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Finalize a feedback upload",
+                "parameters": [
+                    {
+                        "description": "The upload",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackFinalizeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackFinalizedResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "unknown or another user's upload_id",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "code: upload_expired | too_large | empty_file | invalid_file | unsupported_media_type",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "code: processing_unavailable; retry finalize",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/feedback/attachments/presign": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Returns a PUT URL valid for 30 minutes. After the PUT, call\nfinalize with the upload_id. Up to 10 MB; PNG, JPEG, GIF, WebP,\nMP4, QuickTime or PDF.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "feedback"
+                ],
+                "summary": "Presign an upload of a file to attach to feedback",
+                "parameters": [
+                    {
+                        "description": "The file",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackPresignRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.feedbackPresignResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "code: unsupported_media_type | too_large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited, with Retry-After",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/feedback/config": {
             "get": {
                 "security": [
@@ -19702,6 +19834,34 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.feedbackFinalizeRequest": {
+            "type": "object",
+            "properties": {
+                "upload_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackFinalizedResponse": {
+            "type": "object",
+            "properties": {
+                "attachment_id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/models.FeedbackAttachmentKind"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "preview_url": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
         "handlers.feedbackListResponse": {
             "type": "object",
             "properties": {
@@ -19722,6 +19882,46 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "display_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.feedbackPresignRequest": {
+            "type": "object",
+            "properties": {
+                "content_type": {
+                    "type": "string"
+                },
+                "filename": {
+                    "type": "string"
+                },
+                "size": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handlers.feedbackPresignResponse": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "headers": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
+                },
+                "method": {
+                    "type": "string",
+                    "enum": [
+                        "PUT"
+                    ]
+                },
+                "upload_id": {
+                    "type": "string"
+                },
+                "url": {
                     "type": "string"
                 }
             }
