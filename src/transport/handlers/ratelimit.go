@@ -172,7 +172,12 @@ func (l *keyedRateLimiter) sweep(now time.Time) {
 // user-facing message (the login/signup forms surface the response body
 // verbatim), matching the Zernio connect-link limiter's contract.
 func tooManyRequests(c *fiber.Ctx, retry time.Duration, message string) error {
-	sec := max(int(math.Ceil(retry.Seconds())), 1)
-	c.Set("Retry-After", strconv.Itoa(sec))
+	setRetryAfter(c, retry)
 	return fiber.NewError(fiber.StatusTooManyRequests, message)
+}
+
+// setRetryAfter sets Retry-After to retry rounded up to whole seconds, at
+// least 1.
+func setRetryAfter(c *fiber.Ctx, retry time.Duration) {
+	c.Set("Retry-After", strconv.Itoa(max(int(math.Ceil(retry.Seconds())), 1)))
 }

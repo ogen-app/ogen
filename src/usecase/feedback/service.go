@@ -1,0 +1,252 @@
+// Package feedback is the feedback users send from inside Ogen: the rules for
+// creating an item, the status labels testers see, and the reads behind "Your
+// feedback".
+package feedback
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"expvar"
+	"slices"
+	"time"
+
+	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
+)
+
+var (
+	// ErrNotFound is an item that isn't the caller's.
+	ErrNotFound = errors.New("feedback not found")
+	// ErrAttachmentInvalid is more than MaxAttachments ids, or an id that is
+	// unknown, another account's, already sent or purged.
+	ErrAttachmentInvalid = errors.New("an attachment is missing, already sent, or not yours")
+	// ErrContextTooLarge is a context over MaxContextBytes.
+	ErrContextTooLarge = errors.New("context is too large")
+)
+
+var createdTotal = expvar.NewMap("ogen_feedback_created_total")
+
+// UserLookup reads a workspace member, for the author snapshot.
+type UserLookup interface {
+	GetByID(ctx context.Context, id string) (*models.User, error)
+}
+
+// Caller is who is sending or reading: a member of the workspace in context.
+type Caller struct {
+	TenantID  string
+	AccountID string
+	UserID    string
+	UserAgent string
+}
+
+// Service is the feedback use case.
+type Service struct {
+	repo       repository.FeedbackRepository
+	users      UserLookup
+	apiVersion string
+	now        func() time.Time
+}
+
+// New returns the service. apiVersion is the release stamped on every
+// item's context; empty reads "dev".
+func New(repo repository.FeedbackRepository, users UserLookup, apiVersion string) *Service {
+	return &Service{repo: repo, users: users, apiVersion: cmp.Or(apiVersion, "dev"), now: time.Now}
+}
+
+// Create validates in and stores it as a new item of the caller's.
+func (s *Service) Create(ctx context.Context, c Caller, in Input) (*models.Feedback, error) {
+	if in.Source == "" {
+		in.Source = models.FeedbackSourceForm
+	}
+	msg, details, err := normalize(in)
+	if err != nil {
+		return nil, err
+	}
+	fctx, err := s.buildContext(ctx, c, in.Context)
+	if err != nil {
+		return nil, err
+	}
+	u, err := s.users.GetByID(ctx, c.UserID)
+	if err != nil {
+		return nil, err
+	}
+	f := &models.Feedback{
+		AccountID:   c.AccountID,
+		UserID:      new(c.UserID),
+		AuthorName:  u.Name,
+		AuthorEmail: u.Email,
+		Type:        in.Type,
+		Source:      in.Source,
+		Message:     msg,
+		Details:     details,
+		Rating:      in.Rating,
+		Context:     fctx,
+		Status:      models.FeedbackStatusNew,
+	}
+	if in.PromptKey != "" {
+		f.PromptKey = new(in.PromptKey)
+	}
+	if err := s.repo.Create(ctx, f, in.AttachmentIDs); err != nil {
+		if errors.Is(err, repository.ErrFeedbackAttachmentInvalid) {
+			return nil, ErrAttachmentInvalid
+		}
+		return nil, err
+	}
+	createdTotal.Add(string(f.Type)+"."+string(f.Source), 1)
+	return f, nil
+}
+
+// Summary is a list row as a tester sees it.
+type Summary struct {
+	Feedback    models.Feedback
+	StatusLabel string
+	Title       string
+	ReplyCount  int
+	Unread      bool
+}
+
+// Page is one page of a tester's items. NextActivity / NextID are the cursor
+// of the next page, zero on the last.
+type Page struct {
+	Items        []Summary
+	NextActivity time.Time
+	NextID       string
+}
+
+// List pages the caller's items in the workspace in context.
+func (s *Service) List(ctx context.Context, c Caller, f repository.FeedbackListFilter) (Page, error) {
+	rows, err := s.repo.ListMine(ctx, c.AccountID, f)
+	if err != nil {
+		return Page{}, err
+	}
+	page := Page{Items: make([]Summary, 0, len(rows))}
+	for _, r := range rows {
+		page.Items = append(page.Items, Summary{
+			Feedback:    r.Feedback,
+			StatusLabel: StatusLabel(r.Status, r.Type),
+			Title:       Title(r.Message),
+			ReplyCount:  r.ReplyCount,
+			Unread:      unread(&r.Feedback),
+		})
+	}
+	if f.Limit > 0 && len(rows) == f.Limit {
+		last := rows[len(rows)-1]
+		page.NextActivity, page.NextID = last.ActivityAt, last.ID
+	}
+	return page, nil
+}
+
+// unread reports public activity the tester hasn't opened the item since.
+func unread(f *models.Feedback) bool {
+	seen := f.CreatedAt
+	if f.TesterSeenAt != nil {
+		seen = *f.TesterSeenAt
+	}
+	return f.ActivityAt.After(seen)
+}
+
+// TimelineEntry is one reply or status change a tester sees. Kind is
+// "message" or "status".
+type TimelineEntry struct {
+	Kind        string
+	Body        string
+	AuthorLabel string
+	FromLabel   string
+	ToLabel     string
+	ReasonLabel string
+	At          time.Time
+}
+
+// Detail is one item as its tester sees it. For a duplicate, Status and
+// StatusLabel are the original's, the timeline includes the original's, and
+// MergedInto is its display id.
+type Detail struct {
+	Feedback    *models.Feedback
+	Status      models.FeedbackStatus
+	StatusLabel string
+	Attachments []models.FeedbackAttachment
+	Timeline    []TimelineEntry
+	MergedInto  string
+}
+
+// Get reads one of the caller's items and marks it seen.
+func (s *Service) Get(ctx context.Context, c Caller, id string) (*Detail, error) {
+	f, err := s.repo.GetMine(ctx, id, c.AccountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	atts, err := s.repo.Attachments(ctx, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	own, err := s.repo.PublicTimeline(ctx, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	d := &Detail{
+		Feedback:    f,
+		Status:      f.Status,
+		StatusLabel: StatusLabel(f.Status, f.Type),
+		Attachments: atts,
+		Timeline:    timeline(own, f.Type),
+	}
+	if err := s.redirect(ctx, d); err != nil {
+		return nil, err
+	}
+	if err := s.repo.MarkSeen(ctx, f.ID); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// redirect shows a merged item through its original: the original's status
+// and public timeline, never its author, message or files.
+func (s *Service) redirect(ctx context.Context, d *Detail) error {
+	f := d.Feedback
+	if f.Status != models.FeedbackStatusDuplicate || f.MergedIntoID == nil {
+		return nil
+	}
+	orig, t, err := s.repo.Original(ctx, *f.MergedIntoID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	d.Status = orig.Status
+	d.StatusLabel = StatusLabel(orig.Status, f.Type)
+	d.MergedInto = orig.DisplayID()
+	d.Timeline = append(d.Timeline, timeline(t, f.Type)...)
+	slices.SortStableFunc(d.Timeline, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
+	return nil
+}
+
+// timeline maps replies and status changes to entries, oldest first, with
+// status labels read for type t.
+func timeline(t repository.FeedbackTimeline, typ models.FeedbackType) []TimelineEntry {
+	out := make([]TimelineEntry, 0, len(t.Messages)+len(t.Events))
+	for _, m := range t.Messages {
+		out = append(out, TimelineEntry{Kind: "message", Body: m.Body, AuthorLabel: m.AuthorLabel, At: m.CreatedAt})
+	}
+	for _, e := range t.Events {
+		out = append(out, TimelineEntry{
+			Kind:        models.FeedbackEventStatus,
+			FromLabel:   StatusLabel(e.FromStatus, typ),
+			ToLabel:     StatusLabel(e.ToStatus, typ),
+			ReasonLabel: e.Reason,
+			At:          e.CreatedAt,
+		})
+	}
+	slices.SortStableFunc(out, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
+	return out
+}
+
+// Settings reads the platform's feedback settings.
+func (s *Service) Settings(ctx context.Context) (models.FeedbackSettings, error) {
+	return s.repo.Settings(ctx)
+}

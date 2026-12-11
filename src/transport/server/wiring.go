@@ -91,6 +91,7 @@ type repos struct {
 	emailBodyRepo            repository.EmailBodyRepository
 	notificationRepo         repository.NotificationRepository
 	announcementRepo         repository.AnnouncementRepository
+	feedbackRepo             repository.FeedbackRepository
 	invitationRepo           repository.InvitationRepository
 	tierVersionRepo          repository.TenantTierVersionRepository
 	tierAssignmentRepo       repository.TenantTierAssignmentRepository
@@ -174,6 +175,7 @@ func wireRepositories(db, analyticsDB *bun.DB) *repos {
 		emailBodyRepo:            repository.NewEmailBodyRepository(db),
 		notificationRepo:         repository.NewNotificationRepository(db),
 		announcementRepo:         repository.NewAnnouncementRepository(db),
+		feedbackRepo:             repository.NewFeedbackRepository(db),
 		invitationRepo:           repository.NewInvitationRepository(db),
 		knownDeviceRepo:          repository.NewKnownDeviceRepository(db),
 		loginAlertTokenRepo:      repository.NewLoginAlertTokenRepository(db),

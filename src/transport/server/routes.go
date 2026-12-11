@@ -19,6 +19,7 @@ import (
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/assets"
 	"github.com/ogen-app/ogen/src/usecase/assistantundo"
+	"github.com/ogen-app/ogen/src/usecase/feedback"
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/linkpreview"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
@@ -79,13 +80,15 @@ func (d *deps) billingGate() handlers.BillingGate {
 }
 
 // registerNotificationRoutes serves the ephemeral event stream, the durable
-// per-user inbox, and operator announcements. The hub is shared with the
+// per-user inbox, operator announcements, and the feedback users send back. The hub is shared with the
 // internal gRPC server, so an operator tier change reaches open tabs.
 func registerNotificationRoutes(app *fiber.App, d *deps) {
 	r := d.r
 	handlers.NewEventsHandler(d.hub, r.sessionRepo, d.auth, 0).Register(app)
 	handlers.NewNotificationsHandler(r.notificationRepo, d.hub, r.sessionRepo, d.auth, 0).Register(app)
 	handlers.NewAnnouncementsHandler(r.announcementRepo, r.tenantRepo, d.auth).Register(app)
+	handlers.NewFeedbackHandler(feedback.New(r.feedbackRepo, r.userRepo, d.cfg.SentryRelease),
+		d.store, d.cfg.StoragePublicRead, d.activity.recorder, d.auth).Register(app)
 }
 
 // registerSystemRoutes serves health, settings, the auto-publish allowlist and
