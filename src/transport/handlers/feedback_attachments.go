@@ -24,6 +24,9 @@ import (
 // process now; the client retries finalize.
 const FeedbackCodeProcessingUnavailable = "processing_unavailable"
 
+// savedDir holds, under an attachment's folder, the copies finalize saves.
+const savedDir = "saved/"
+
 const (
 	feedbackPresignsPerHour = 30
 	maxFeedbackNameRunes    = 100
@@ -172,35 +175,78 @@ func (h *FeedbackHandler) FinalizeAttachment(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	att, err := h.prepareAttachment(ctx, pu, caller.AccountID)
+	att, fresh, err := h.savedCopy(ctx, pu, caller.AccountID)
 	if err != nil {
 		return feedbackUploadFailure(c, err)
 	}
-	// The upload goes before its pending record does: if deleting it fails,
-	// the record stays and the sweep deletes it, so an image's original never
-	// outlives a finalize unrecorded.
-	if err := h.store.Delete(ctx, pu.S3Key); err != nil {
-		h.deleteObject(ctx, att.S3Key)
+	if fresh {
+		// The copy is recorded before the upload goes: a retry resumes from
+		// it, and if none comes the sweep deletes the upload's whole folder.
+		if err := h.repo.RecordSavedCopy(ctx, pu.ID, att.S3Key, att.MimeType); err != nil {
+			h.deleteObject(ctx, att.S3Key)
+			return h.lostFinalize(c, pu.ID, caller.AccountID, err)
+		}
+	}
+	// The upload goes before its pending record does, so an image's original
+	// never outlives a finalize unrecorded. A failure leaves both recorded
+	// for the retry or the sweep.
+	if err := h.store.Delete(ctx, feedback.KeyPrefix(ctx, pu.ID)+att.Name); err != nil {
 		return rejectCode(c, fiber.StatusServiceUnavailable, FeedbackCodeProcessingUnavailable, "the upload couldn't be finalized; retry finalize")
 	}
 	if err := h.repo.FinalizeAttachment(ctx, pu.ID, att); err != nil {
-		// This attempt's copy only: a concurrent finalize saved its own.
-		h.deleteObject(ctx, att.S3Key)
 		if !errors.Is(err, repository.ErrPendingUploadGone) {
+			// The copy stays recorded: a retry finishes without a new upload.
 			return err
 		}
-		// Swept meanwhile, or a concurrent finalize of the same upload won.
-		done, err := h.finalizedAttachment(ctx, pu.ID, caller.AccountID)
-		if err != nil {
-			return err
+		// A concurrent finalize won. Delete this attempt's copy unless the
+		// winner saved that same copy.
+		if fresh {
+			if done, ferr := h.finalizedAttachment(ctx, pu.ID, caller.AccountID); ferr != nil || done == nil || done.S3Key != att.S3Key {
+				h.deleteObject(ctx, att.S3Key)
+			}
 		}
-		if done == nil {
-			return rejectCode(c, fiber.StatusUnprocessableEntity, models.UploadCodeUploadExpired, "the upload expired; attach the file again")
-		}
-		return h.respondFinalized(c, done)
+		return h.lostFinalize(c, pu.ID, caller.AccountID, err)
 	}
 	feedbackAttachmentBytes.Add(att.SizeBytes)
 	return h.respondFinalized(c, att)
+}
+
+// lostFinalize answers a finalize whose pending record went meanwhile: the
+// attachment a concurrent finalize saved, or upload_expired when the sweep
+// took it. Any other err is returned as is.
+func (h *FeedbackHandler) lostFinalize(c *fiber.Ctx, uploadID, accountID string, err error) error {
+	if !errors.Is(err, repository.ErrPendingUploadGone) {
+		return err
+	}
+	done, err := h.finalizedAttachment(reqCtx(c), uploadID, accountID)
+	if err != nil {
+		return err
+	}
+	if done == nil {
+		return rejectCode(c, fiber.StatusUnprocessableEntity, models.UploadCodeUploadExpired, "the upload expired; attach the file again")
+	}
+	return h.respondFinalized(c, done)
+}
+
+// savedCopy is the attachment to save for pu: the copy an earlier attempt
+// recorded, or a fresh one (fresh true) prepared now.
+func (h *FeedbackHandler) savedCopy(ctx context.Context, pu *models.PendingUpload, accountID string) (*models.FeedbackAttachment, bool, error) {
+	if !strings.HasPrefix(pu.S3Key, feedback.KeyPrefix(ctx, pu.ID)+savedDir) {
+		att, err := h.prepareAttachment(ctx, pu, accountID)
+		return att, true, err
+	}
+	kind, ok := feedback.AttachmentKind(pu.ContentType)
+	if !ok {
+		return nil, false, rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeUnsupportedMediaType, "file type is not accepted")
+	}
+	info, err := h.store.Head(ctx, pu.S3Key)
+	if err != nil {
+		return nil, false, rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeUploadExpired, "the upload expired; attach the file again")
+	}
+	return &models.FeedbackAttachment{
+		ID: pu.ID, AccountID: accountID, Kind: kind, Name: path.Base(pu.S3Key),
+		MimeType: pu.ContentType, SizeBytes: info.Size, S3Key: pu.S3Key,
+	}, false, nil
 }
 
 // finalizedAttachment is the account's attachment from an upload finalized
@@ -236,7 +282,7 @@ func (h *FeedbackHandler) prepareAttachment(ctx context.Context, pu *models.Pend
 		return nil, err
 	}
 	name := path.Base(pu.S3Key)
-	saved := feedback.KeyPrefix(ctx, pu.ID) + "saved/" + attempt + "/" + name
+	saved := feedback.KeyPrefix(ctx, pu.ID) + savedDir + attempt + "/" + name
 	att := &models.FeedbackAttachment{
 		ID: pu.ID, AccountID: accountID, Kind: kind, Name: name, MimeType: pu.ContentType, S3Key: saved,
 	}

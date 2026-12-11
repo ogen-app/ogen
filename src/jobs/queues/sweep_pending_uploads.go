@@ -3,6 +3,7 @@ package queues
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -11,6 +12,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
+	"github.com/ogen-app/ogen/src/usecase/feedback"
 )
 
 // SweepPendingUploadsQueue is the recurring abandoned-upload sweep's queue
@@ -80,6 +82,11 @@ func (p *SweepPendingUploadsProcessor) settle(ctx context.Context, u models.Pend
 		return
 	}
 	outcome, err := p.Repo.Reap(ctx, u.ID, cutoff, func(ctx context.Context, u models.PendingUpload) error {
+		// A feedback upload lives in its own folder with the copies finalize
+		// saved, which go with it.
+		if folder := feedback.KeyPrefix(tenantctx.With(ctx, u.TenantID), u.ID); strings.HasPrefix(u.S3Key, folder) {
+			return p.Storage.DeletePrefix(ctx, folder)
+		}
 		return p.Storage.Delete(ctx, u.S3Key)
 	})
 	switch {
