@@ -85,12 +85,13 @@ func (d *delivery) recipients(ctx context.Context, rows []repository.FeedbackAdm
 
 // status tells the testers of moved items, and of the items merged into them,
 // about a status they care about, and queues one email per tester for done and
-// rejected. A change that only carried a reply is told as a reply.
+// rejected. A change that only carried a reply, or whose move was skipped
+// after its reply was saved, is told as a reply.
 func (d *delivery) status(ctx context.Context, changes []repository.FeedbackChange, to models.FeedbackStatus, reason string) error {
 	byID := map[string]repository.FeedbackChange{}
 	var ids []string
 	for _, c := range changes {
-		if c.Skipped == "" {
+		if c.Skipped == "" || c.Message != nil {
 			byID[c.ID] = c
 			ids = append(ids, c.ID)
 		}
@@ -103,7 +104,7 @@ func (d *delivery) status(ctx context.Context, changes []repository.FeedbackChan
 	for _, r := range rows {
 		c := byID[r.ID]
 		switch {
-		case !c.Unchanged && notifiesStatus(to):
+		case c.Skipped == "" && !c.Unchanged && notifiesStatus(to):
 			moved = append(moved, r)
 		case c.Message != nil:
 			if err := d.reply(ctx, r, c.Message); err != nil {
