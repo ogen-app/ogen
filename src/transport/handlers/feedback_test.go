@@ -29,6 +29,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		db         *bun.DB
 		ann, bob   *http.Cookie
 		annAccount string
+		annID      string
 		store      *stubStorage
 		images     *strippingImagePreparer
 	)
@@ -61,13 +62,14 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
 		feedbackRepo := repository.NewFeedbackRepository(db)
-		svc := feedback.New(feedbackRepo, userRepo, "1.2.3")
+		svc := feedback.New(feedbackRepo, userRepo, "1.2.3").WithRatings(repository.NewAssistantRatingRepository(db))
 		store = &stubStorage{objects: map[string][]byte{}}
 		images = &strippingImagePreparer{fakeImagePreparer: &fakeImagePreparer{store: store}}
 		handlers.NewFeedbackHandler(svc, store, false, nil, auth).
 			WithAttachments(feedbackRepo, repository.NewPendingUploadRepository(db), images).Register(app)
 
-		annAccount = seedTenantUser(db, "Ann", "ann@example.com", "ann-password").AccountID
+		annUser := seedTenantUser(db, "Ann", "ann@example.com", "ann-password")
+		annAccount, annID = annUser.AccountID, annUser.ID
 		seedTenantUser(db, "Bob", "bob@example.com", "bob-password")
 		ann = login("ann@example.com", "ann-password")
 		bob = login("bob@example.com", "bob-password")
@@ -75,9 +77,12 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 
 	AfterEach(func() {
 		ctx := context.Background()
-		for _, tbl := range []string{"feedback_messages", "feedback_events", "feedback_attachments", "feedback", "pending_uploads", "sessions", "users", "accounts"} {
+		for _, tbl := range []string{"assistant_message_ratings", "feedback_prompt_states", "feedback_messages", "feedback_events",
+			"feedback_attachments", "feedback", "assistant_messages", "pending_uploads", "sessions", "users", "accounts"} {
 			_, _ = db.NewDelete().TableExpr(tbl).Where("1 = 1").Exec(ctx)
 		}
+		_, _ = db.NewRaw(`UPDATE feedback_settings SET assistant_thumbs = true,
+			prompts = '{"first_post": true, "first_campaign": true, "day_14": false}'::jsonb`).Exec(ctx)
 	})
 
 	do := func(cookie *http.Cookie, method, path string, body any) (*http.Response, map[string]any) {
@@ -465,6 +470,105 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 			Expect(resp.StatusCode).To(Equal(fiber.StatusTooManyRequests))
 			Expect(out["code"]).To(Equal("rate_limited"))
 			Expect(resp.Header.Get("Retry-After")).NotTo(BeEmpty())
+		})
+	})
+	Context("prompts", func() {
+		It("offers a due prompt once and takes its answer", func() {
+			_, out := do(ann, "GET", "/api/feedback/prompts", nil)
+			Expect(out["prompt"]).To(BeNil())
+
+			_, err := db.NewRaw(`UPDATE feedback_settings SET prompts = prompts || '{"day_14": true}'::jsonb`).Exec(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			_, err = db.NewRaw(`UPDATE users SET created_at = now() - interval '20 days' WHERE id = ?`, annID).Exec(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+
+			_, out = do(ann, "GET", "/api/feedback/prompts", nil)
+			Expect(out["prompt"]).To(HaveKeyWithValue("key", "day_14"))
+			Expect(out["prompt"]).To(HaveKeyWithValue("answer", "text"))
+			resp, _ := do(ann, "POST", "/api/feedback/prompts/day_14/shown", nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
+			_, out = do(ann, "GET", "/api/feedback/prompts", nil)
+			Expect(out["prompt"]).To(BeNil())
+
+			created := send(ann, fiber.Map{"type": "bug", "source": "prompt", "prompt_key": "day_14", "message": "Bulk edit"})
+			var f models.Feedback
+			Expect(db.NewSelect().Model(&f).Where("fb.id = ?", created["id"]).Scan(tenantCtx())).To(Succeed())
+			Expect(f.Type).To(Equal(models.FeedbackTypeIdea))
+			Expect(f.Source).To(Equal(models.FeedbackSourcePrompt))
+
+			resp, out = do(ann, "POST", "/api/feedback", fiber.Map{"type": "idea", "source": "prompt", "prompt_key": "day_14", "message": "again"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+			Expect(out["code"]).To(Equal("prompt_not_available"))
+		})
+
+		It("refuses unknown keys and a key without source prompt", func() {
+			resp, _ := do(ann, "POST", "/api/feedback/prompts/nope/dismiss", nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
+			resp, out := do(ann, "POST", "/api/feedback", fiber.Map{"type": "idea", "prompt_key": "day_14", "message": "x"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["field"]).To(Equal("prompt_key"))
+			resp, _ = do(ann, "POST", "/api/feedback/prompts/first_post/dismiss", nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
+		})
+	})
+
+	Context("Assistant ratings", func() {
+		BeforeEach(func() {
+			for _, m := range []*models.AssistantMessage{
+				{ID: "answer", ScopeKind: "workspace", ScopeID: models.DefaultTenantID, Role: "model", Content: "Here is a plan", CreatedBy: annID},
+				{ID: "question", ScopeKind: "workspace", ScopeID: models.DefaultTenantID, Role: "user", Content: "Plan my week", CreatedBy: annID},
+			} {
+				_, err := db.NewInsert().Model(m).Exec(tenantCtx())
+				Expect(err).NotTo(HaveOccurred())
+			}
+		})
+
+		feedbackCount := func() int {
+			GinkgoHelper()
+			n, err := repository.CountRows(tenantCtx(), db.NewSelect().Model((*models.Feedback)(nil)))
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}
+
+		It("reports a down vote with reasons, not an up vote", func() {
+			resp, out := do(ann, "PUT", "/api/assistant/messages/answer/rating", fiber.Map{"value": "up"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), "%v", out)
+			Expect(out["value"]).To(Equal("up"))
+			Expect(feedbackCount()).To(Equal(0))
+
+			resp, out = do(ann, "PUT", "/api/assistant/messages/answer/rating", fiber.Map{"value": "down", "reasons": []string{"too_long"}})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK), "%v", out)
+			Expect(out["feedback_display_id"]).To(MatchRegexp(`^FB-\d+$`))
+			var f models.Feedback
+			Expect(db.NewSelect().Model(&f).Scan(tenantCtx())).To(Succeed())
+			Expect(f.Source).To(Equal(models.FeedbackSourceAssistant))
+			Expect(*f.AssistantMessageID).To(Equal("answer"))
+
+			resp, _ = do(ann, "PUT", "/api/assistant/messages/answer/rating", fiber.Map{"value": "down", "comment": "dates wrong"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			Expect(feedbackCount()).To(Equal(1))
+			Expect(db.NewSelect().Model(&f).Scan(tenantCtx())).To(Succeed())
+			Expect(f.Message).To(Equal("dates wrong"))
+
+			resp, _ = do(ann, "DELETE", "/api/assistant/messages/answer/rating", nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
+			Expect(feedbackCount()).To(Equal(1))
+		})
+
+		It("rates only Assistant answers, while thumbs are on", func() {
+			resp, _ := do(ann, "PUT", "/api/assistant/messages/question/rating", fiber.Map{"value": "up"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
+			resp, out := do(ann, "PUT", "/api/assistant/messages/answer/rating", fiber.Map{"value": "down", "reasons": []string{"rude"}})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+			Expect(out["field"]).To(Equal("reasons"))
+
+			_, err := db.NewRaw(`UPDATE feedback_settings SET assistant_thumbs = false`).Exec(context.Background())
+			Expect(err).NotTo(HaveOccurred())
+			resp, out = do(ann, "PUT", "/api/assistant/messages/answer/rating", fiber.Map{"value": "up"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
+			Expect(out["code"]).To(Equal("feature_off"))
+			_, out = do(ann, "GET", "/api/feedback/config", nil)
+			Expect(out["assistant_thumbs"]).To(BeFalse())
 		})
 	})
 })

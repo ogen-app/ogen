@@ -3,10 +3,12 @@ package feedback
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
 // Context limits.
@@ -14,6 +16,8 @@ const (
 	MaxContextBytes    = 32 * 1024
 	maxConsoleErrors   = 20
 	maxConsoleErrRunes = 500
+	recentActionsLimit = 10
+	recentActionsSince = 30 * time.Minute
 )
 
 // ClientContext is what the ui captured and showed the user before sending.
@@ -45,6 +49,18 @@ type storedContext struct {
 	TenantID   string    `json:"tenant_id"`
 	UserID     string    `json:"user_id"`
 	ReceivedAt time.Time `json:"received_at"`
+	// RecentActions are the sender's latest activity events, when they chose
+	// to include them.
+	RecentActions []recentAction `json:"recent_actions,omitempty"`
+}
+
+// recentAction is one of the sender's activity events.
+type recentAction struct {
+	Category   string    `json:"category"`
+	Type       string    `json:"type"`
+	EntityType string    `json:"entity_type,omitempty"`
+	EntityID   string    `json:"entity_id,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // buildContext drops what the user excluded and ids that aren't the caller's
@@ -71,13 +87,17 @@ func (s *Service) buildContext(ctx context.Context, c Caller, cc ClientContext) 
 	if !postOK {
 		cc.PostID = ""
 	}
+	now := s.now().UTC()
 	sc := storedContext{
 		ClientContext: cc,
 		APIVersion:    s.apiVersion,
 		UserAgent:     c.UserAgent,
 		TenantID:      c.TenantID,
 		UserID:        c.UserID,
-		ReceivedAt:    s.now().UTC(),
+		ReceivedAt:    now,
+	}
+	if cc.IncludeRecentActions {
+		sc.RecentActions = s.recentActions(ctx, c.UserID, now)
 	}
 	raw, err := json.Marshal(sc)
 	if err != nil {
@@ -91,6 +111,27 @@ func (s *Service) buildContext(ctx context.Context, c Caller, cc ClientContext) 
 		return nil, err
 	}
 	return out, nil
+}
+
+// recentActions reads the user's last recentActionsLimit events of the past
+// recentActionsSince. Activity is best-effort context: a failed read is
+// logged and the feedback is sent without it.
+func (s *Service) recentActions(ctx context.Context, userID string, now time.Time) []recentAction {
+	if s.recent == nil {
+		return nil
+	}
+	events, err := s.recent.RecentForUser(ctx, userID, now.Add(-recentActionsSince), recentActionsLimit)
+	if err != nil {
+		slog.WarnContext(ctx, "feedback: recent activity not read", logging.AttrComponent, "feedback", logging.AttrError, err)
+		return nil
+	}
+	out := make([]recentAction, 0, len(events))
+	for _, e := range events {
+		out = append(out, recentAction{
+			Category: e.Category, Type: e.Type, EntityType: e.EntityType, EntityID: e.EntityID, At: e.OccurredAt.UTC(),
+		})
+	}
+	return out
 }
 
 // trimConsoleErrors keeps the last maxConsoleErrors errors, each cut to

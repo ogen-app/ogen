@@ -186,6 +186,19 @@ type FeedbackEvent struct {
 	CreatedAt  time.Time      `bun:"created_at,notnull,default:current_timestamp"`
 }
 
+// FeedbackPromptState is when one user was shown, dismissed or answered one
+// prompt.
+type FeedbackPromptState struct {
+	bun.BaseModel `bun:"table:feedback_prompt_states,alias:fbp" swaggerignore:"true"`
+	TenantScoped
+
+	UserID      string     `bun:"user_id,pk"`
+	Key         string     `bun:"key,pk"`
+	ShownAt     *time.Time `bun:"shown_at"`
+	DismissedAt *time.Time `bun:"dismissed_at"`
+	AnsweredAt  *time.Time `bun:"answered_at"`
+}
+
 // FeedbackSettings is the platform's single feedback settings row. Prompts
 // maps a prompt key to whether it is on.
 type FeedbackSettings struct {

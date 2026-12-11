@@ -87,7 +87,12 @@ func registerNotificationRoutes(app *fiber.App, d *deps) {
 	handlers.NewEventsHandler(d.hub, r.sessionRepo, d.auth, 0).Register(app)
 	handlers.NewNotificationsHandler(r.notificationRepo, d.hub, r.sessionRepo, d.auth, 0).Register(app)
 	handlers.NewAnnouncementsHandler(r.announcementRepo, r.tenantRepo, d.auth).Register(app)
-	handlers.NewFeedbackHandler(feedback.New(r.feedbackRepo, r.userRepo, d.cfg.SentryRelease),
+	feedbackSvc := feedback.New(r.feedbackRepo, r.userRepo, d.cfg.SentryRelease).
+		WithRatings(repository.NewAssistantRatingRepository(d.db))
+	if d.activity.events != nil {
+		feedbackSvc.WithRecentActivity(d.activity.events)
+	}
+	handlers.NewFeedbackHandler(feedbackSvc,
 		d.store, d.cfg.StoragePublicRead, d.activity.recorder, d.auth).
 		WithAttachments(r.feedbackRepo, r.pendingUploadRepo, d.clients.imagePreparer()).Register(app)
 }

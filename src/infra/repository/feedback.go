@@ -111,6 +111,31 @@ type FeedbackRepository interface {
 	// runs remove under the row's lock; a remove error rolls the delete back.
 	// False when it was sent or deleted meanwhile.
 	DeleteOrphanAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error)
+
+	// UpdateNew replaces the message and details of an item that is still
+	// new; false when it isn't (the Ogen team may be on it).
+	UpdateNew(ctx context.Context, id, message string, details models.JSONMap) (bool, error)
+
+	// PromptStates lists the user's prompt states.
+	PromptStates(ctx context.Context, userID string) ([]models.FeedbackPromptState, error)
+	// MarkPromptShown stamps when the user was first shown the prompt.
+	MarkPromptShown(ctx context.Context, userID, key string) error
+	// MarkPromptDismissed stamps that the user dismissed the prompt, and that
+	// it was shown if that wasn't recorded.
+	MarkPromptDismissed(ctx context.Context, userID, key string) error
+	// PromptFacts reads what the prompt rules need about the user.
+	PromptFacts(ctx context.Context, userID string) (FeedbackPromptFacts, error)
+}
+
+// FeedbackPromptFacts is what decides which prompts are due for a user.
+type FeedbackPromptFacts struct {
+	// PublishedPost: the user created a post that was published.
+	PublishedPost bool
+	// LiveCampaign: the workspace has a campaign scheduled, active or
+	// completed.
+	LiveCampaign bool
+	// MemberSince is when the user joined the workspace.
+	MemberSince time.Time
 }
 
 type feedbackRepository struct {
@@ -143,6 +168,11 @@ func (r *feedbackRepository) Create(ctx context.Context, f *models.Feedback, att
 			Returning("number, activity_at, created_at, updated_at").
 			Exec(ctx); err != nil {
 			return err
+		}
+		if f.PromptKey != nil && f.UserID != nil {
+			if err := upsertPromptState(ctx, tx, *f.UserID, *f.PromptKey, "answered_at"); err != nil {
+				return err
+			}
 		}
 		if len(ids) == 0 {
 			return nil
@@ -372,6 +402,77 @@ func (r *feedbackRepository) DeleteOrphanAttachment(ctx context.Context, a *mode
 			Where("fba.feedback_id IS NULL").
 			Exec(ctx)
 	})
+}
+
+func (r *feedbackRepository) UpdateNew(ctx context.Context, id, message string, details models.JSONMap) (bool, error) {
+	res, err := r.db.NewUpdate().Model((*models.Feedback)(nil)).
+		Set("message = ?", message).
+		Set("details = ?", details).
+		Set("updated_at = now()").
+		Where("fb.id = ?", id).
+		Where("fb.status = ?", models.FeedbackStatusNew).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+func (r *feedbackRepository) PromptStates(ctx context.Context, userID string) ([]models.FeedbackPromptState, error) {
+	var rows []models.FeedbackPromptState
+	err := r.db.NewSelect().Model(&rows).Where("fbp.user_id = ?", userID).Scan(ctx)
+	return rows, err
+}
+
+func (r *feedbackRepository) MarkPromptShown(ctx context.Context, userID, key string) error {
+	return upsertPromptState(ctx, r.db, userID, key, "shown_at")
+}
+
+func (r *feedbackRepository) MarkPromptDismissed(ctx context.Context, userID, key string) error {
+	return upsertPromptState(ctx, r.db, userID, key, "dismissed_at")
+}
+
+// upsertPromptState stamps column on the user's prompt state now, and
+// shown_at when it isn't set. An earlier shown_at is kept; a dismissal or an
+// answer takes the latest time.
+func upsertPromptState(ctx context.Context, db bun.IDB, userID, key, column string) error {
+	now := time.Now().UTC()
+	s := &models.FeedbackPromptState{UserID: userID, Key: key, ShownAt: &now}
+	switch column {
+	case "dismissed_at":
+		s.DismissedAt = &now
+	case "answered_at":
+		s.AnsweredAt = &now
+	}
+	q := db.NewInsert().Model(s).
+		On("CONFLICT (user_id, key) DO UPDATE").
+		Set("shown_at = COALESCE(fbp.shown_at, EXCLUDED.shown_at)")
+	if column != "shown_at" {
+		q = q.Set(column + " = EXCLUDED." + column)
+	}
+	_, err := q.Exec(ctx)
+	return err
+}
+
+func (r *feedbackRepository) PromptFacts(ctx context.Context, userID string) (FeedbackPromptFacts, error) {
+	var f FeedbackPromptFacts
+	var err error
+	f.PublishedPost, err = RowsExist(ctx, r.db.NewSelect().Model((*models.Post)(nil)).
+		Where("po.created_by = ?", userID).
+		Where("po.published_at IS NOT NULL"))
+	if err != nil {
+		return f, err
+	}
+	f.LiveCampaign, err = RowsExist(ctx, r.db.NewSelect().Model((*models.Campaign)(nil)).
+		Where("c.status IN (?)", bun.List([]models.CampaignStatus{models.StatusScheduled, models.StatusActive, models.StatusCompleted})).
+		Where("c.deleted_at IS NULL"))
+	if err != nil {
+		return f, err
+	}
+	err = r.db.NewSelect().Model((*models.User)(nil)).Column("created_at").
+		Where("u.id = ?", userID).Scan(ctx, &f.MemberSince)
+	return f, err
 }
 
 // settleAttachment runs change on a's row in its tenant and, when it touched

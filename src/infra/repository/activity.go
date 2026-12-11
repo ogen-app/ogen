@@ -26,6 +26,20 @@ type ActivityRepository interface {
 	// deletes recorded with their campaign count: none from before every
 	// delete recorded one.
 	DeletedPostsBetween(ctx context.Context, from, to time.Time, campaignID string, limit int) ([]DeletedPost, error)
+	// RecentForUser lists the user's events since since in the context's
+	// tenant, newest first, at most limit.
+	RecentForUser(ctx context.Context, userID string, since time.Time, limit int) ([]models.ActivityEvent, error)
+}
+
+func (r *activityRepository) RecentForUser(ctx context.Context, userID string, since time.Time, limit int) ([]models.ActivityEvent, error) {
+	var rows []models.ActivityEvent
+	err := r.db.NewSelect().Model(&rows).
+		Where("ae.user_id = ?", userID).
+		Where("ae.occurred_at >= ?", since).
+		OrderExpr("ae.occurred_at DESC").
+		Limit(limit).
+		Scan(ctx)
+	return rows, err
 }
 
 // ActivityPostDeleted is the type of the post-category event a post's

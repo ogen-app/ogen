@@ -44,12 +44,26 @@ type Caller struct {
 	UserAgent string
 }
 
+// RecentActivity reads a user's latest activity events.
+type RecentActivity interface {
+	RecentForUser(ctx context.Context, userID string, since time.Time, limit int) ([]models.ActivityEvent, error)
+}
+
 // Service is the feedback use case.
 type Service struct {
 	repo       repository.FeedbackRepository
 	users      UserLookup
+	ratings    repository.AssistantRatingRepository
+	recent     RecentActivity
 	apiVersion string
 	now        func() time.Time
+}
+
+// WithRecentActivity lets a sender include their recent actions in the
+// context. Without it the switch is ignored.
+func (s *Service) WithRecentActivity(r RecentActivity) *Service {
+	s.recent = r
+	return s
 }
 
 // New returns the service. apiVersion is the release stamped on every
@@ -62,6 +76,11 @@ func New(repo repository.FeedbackRepository, users UserLookup, apiVersion string
 func (s *Service) Create(ctx context.Context, c Caller, in Input) (*models.Feedback, error) {
 	if in.Source == "" {
 		in.Source = models.FeedbackSourceForm
+	}
+	if in.Source == models.FeedbackSourcePrompt {
+		if err := s.promptAnswer(ctx, c, &in); err != nil {
+			return nil, err
+		}
 	}
 	msg, details, err := normalize(in)
 	if err != nil {
@@ -90,6 +109,9 @@ func (s *Service) Create(ctx context.Context, c Caller, in Input) (*models.Feedb
 	}
 	if in.PromptKey != "" {
 		f.PromptKey = new(in.PromptKey)
+	}
+	if in.AssistantMessageID != "" {
+		f.AssistantMessageID = new(in.AssistantMessageID)
 	}
 	if err := s.repo.Create(ctx, f, in.AttachmentIDs); err != nil {
 		if errors.Is(err, repository.ErrFeedbackAttachmentInvalid) {

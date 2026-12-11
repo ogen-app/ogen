@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"strconv"
@@ -29,6 +30,7 @@ const activityFeedbackSent = "feedback_sent"
 
 const (
 	feedbackCreatesPerHour = 10
+	feedbackRatingsPerHour = 60
 	feedbackPageDefault    = 20
 	feedbackPageMax        = 100
 )
@@ -43,6 +45,7 @@ type FeedbackHandler struct {
 	auth       fiber.Handler
 	creates    *keyedRateLimiter
 	presigns   *keyedRateLimiter
+	ratings    *keyedRateLimiter
 
 	// repo, pending and image back attachment uploads; without repo and
 	// pending, uploads answer 503, and without image, images do.
@@ -58,6 +61,7 @@ func NewFeedbackHandler(svc *feedback.Service, store storage.Storage, publicRead
 		svc: svc, store: store, publicRead: publicRead, rec: rec, auth: auth,
 		creates:  newKeyedRateLimiter(feedbackCreatesPerHour, time.Hour),
 		presigns: newKeyedRateLimiter(feedbackPresignsPerHour, time.Hour),
+		ratings:  newKeyedRateLimiter(feedbackRatingsPerHour, time.Hour),
 	}
 }
 
@@ -72,6 +76,11 @@ func (h *FeedbackHandler) Register(app *fiber.App) {
 	g.Get("/config", h.Config)
 	g.Post("/attachments/presign", h.PresignAttachment)
 	g.Post("/attachments/finalize", h.FinalizeAttachment)
+	g.Get("/prompts", h.NextPrompt)
+	g.Post("/prompts/:key/shown", h.PromptShown)
+	g.Post("/prompts/:key/dismiss", h.DismissPrompt)
+	app.Put("/api/assistant/messages/:id/rating", h.auth, h.RateAnswer)
+	app.Delete("/api/assistant/messages/:id/rating", h.auth, h.ClearRating)
 	g.Get("/", h.List)
 	g.Post("/", h.Create)
 	g.Get("/:id", h.Get)
@@ -102,8 +111,12 @@ func feedbackFailure(c *fiber.Ctx, err error) error {
 		return rejectCode(c, fiber.StatusUnprocessableEntity, FeedbackCodeAttachmentInvalid, err.Error())
 	case errors.Is(err, feedback.ErrContextTooLarge):
 		return rejectCode(c, fiber.StatusUnprocessableEntity, FeedbackCodeContextTooLarge, err.Error())
-	case errors.Is(err, feedback.ErrNotFound):
+	case errors.Is(err, feedback.ErrNotFound), errors.Is(err, feedback.ErrUnknownPrompt):
 		return fiber.NewError(fiber.StatusNotFound, err.Error())
+	case errors.Is(err, feedback.ErrPromptNotAvailable):
+		return rejectCode(c, fiber.StatusConflict, FeedbackCodePromptNotAvailable, err.Error())
+	case errors.Is(err, feedback.ErrFeatureOff):
+		return rejectCode(c, fiber.StatusNotFound, FeedbackCodeFeatureOff, err.Error())
 	}
 	return err
 }
@@ -150,7 +163,9 @@ type feedbackCreateRequest struct {
 	Rating        *int                   `json:"rating,omitempty"`
 	AttachmentIDs []string               `json:"attachment_ids,omitempty"`
 	Context       feedback.ClientContext `json:"context"`
-	Source        models.FeedbackSource  `json:"source,omitempty" enums:"form"`
+	Source        models.FeedbackSource  `json:"source,omitempty" enums:"form,prompt"`
+	// PromptKey is the prompt a source prompt answers.
+	PromptKey string `json:"prompt_key,omitempty"`
 }
 
 // feedbackCreatedResponse is what the toast shows.
@@ -194,8 +209,12 @@ func (h *FeedbackHandler) Create(c *fiber.Ctx) error {
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid request body")
 	}
-	if req.Source != "" && req.Source != models.FeedbackSourceForm {
-		return feedbackFailure(c, &feedback.ValidationError{Field: "source", Msg: "must be form"})
+	source := cmp.Or(req.Source, models.FeedbackSourceForm)
+	if source != models.FeedbackSourceForm && source != models.FeedbackSourcePrompt {
+		return feedbackFailure(c, &feedback.ValidationError{Field: "source", Msg: "must be form or prompt"})
+	}
+	if (source == models.FeedbackSourcePrompt) != (req.PromptKey != "") {
+		return feedbackFailure(c, &feedback.ValidationError{Field: "prompt_key", Msg: "goes with source prompt, and only with it"})
 	}
 	if ok, retry := h.creates.allow(caller.UserID); !ok {
 		setRetryAfter(c, retry)
@@ -203,7 +222,8 @@ func (h *FeedbackHandler) Create(c *fiber.Ctx) error {
 	}
 	f, err := h.svc.Create(reqCtx(c), caller, feedback.Input{
 		Type:          req.Type,
-		Source:        models.FeedbackSourceForm,
+		Source:        source,
+		PromptKey:     req.PromptKey,
 		Message:       req.Message,
 		Details:       req.Details,
 		Rating:        req.Rating,
