@@ -1,6 +1,7 @@
 package feedback
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -144,8 +145,10 @@ func ratingDetails(in RatingInput) (models.StringSlice, string, error) {
 	return reasons, comment, nil
 }
 
-// reportAnswer creates the bug report of a down vote, returning its display
-// id, or updates the one it is linked to while that is still new.
+// reportAnswer creates the bug report of a down vote, or updates the
+// caller's existing report on the answer while it is still new, and links r
+// to it. There is one report per answer and account, kept by a unique index:
+// a concurrent or retried down vote finds it rather than sending another.
 func (s *Service) reportAnswer(ctx context.Context, c Caller, r *models.AssistantMessageRating) (string, error) {
 	msg := r.Comment
 	if msg == "" {
@@ -156,21 +159,44 @@ func (s *Service) reportAnswer(ctx context.Context, c Caller, r *models.Assistan
 		msg = "The Assistant's answer was " + strings.Join(labels, ", ")
 	}
 	details := map[string]any{"reasons": []string(r.Reasons)}
-	if r.FeedbackID != nil {
-		_, err := s.repo.UpdateNew(ctx, *r.FeedbackID, msg, details)
-		return "", err
-	}
-	f, err := s.Create(ctx, c, Input{
-		Type:               models.FeedbackTypeBug,
-		Source:             models.FeedbackSourceAssistant,
-		Message:            msg,
-		Details:            details,
-		Context:            ClientContext{Screen: "assistant"},
-		AssistantMessageID: r.MessageID,
-	})
+	report, err := s.assistantReport(ctx, c, r.MessageID)
 	if err != nil {
 		return "", err
 	}
-	r.FeedbackID = &f.ID
-	return f.DisplayID(), nil
+	if report == nil {
+		f, err := s.Create(ctx, c, Input{
+			Type:               models.FeedbackTypeBug,
+			Source:             models.FeedbackSourceAssistant,
+			Message:            msg,
+			Details:            details,
+			Context:            ClientContext{Screen: "assistant"},
+			AssistantMessageID: r.MessageID,
+		})
+		if err == nil {
+			r.FeedbackID = &f.ID
+			return f.DisplayID(), nil
+		}
+		if !errors.Is(err, repository.ErrAssistantReportExists) {
+			return "", err
+		}
+		// A concurrent down vote sent it first.
+		if report, err = s.assistantReport(ctx, c, r.MessageID); err != nil || report == nil {
+			return "", cmp.Or(err, repository.ErrAssistantReportExists)
+		}
+	}
+	if _, err := s.repo.UpdateNew(ctx, report.ID, msg, details); err != nil {
+		return "", err
+	}
+	r.FeedbackID = &report.ID
+	return report.DisplayID(), nil
+}
+
+// assistantReport is the caller's report on an answer, nil when there is
+// none.
+func (s *Service) assistantReport(ctx context.Context, c Caller, messageID string) (*models.Feedback, error) {
+	f, err := s.repo.AssistantReport(ctx, messageID, c.AccountID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return f, err
 }

@@ -7,15 +7,26 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
-// ErrFeedbackAttachmentInvalid is an attachment id on create that is unknown,
-// another account's, already bound, or purged.
-var ErrFeedbackAttachmentInvalid = errors.New("feedback attachment is not available")
+var (
+	// ErrFeedbackAttachmentInvalid is an attachment id on create that is
+	// unknown, another account's, already bound, or purged.
+	ErrFeedbackAttachmentInvalid = errors.New("feedback attachment is not available")
+	// ErrPromptAnswered is an answer to a prompt the user already answered.
+	ErrPromptAnswered = errors.New("prompt already answered")
+	// ErrAssistantReportExists is a second report by one account on one
+	// Assistant answer.
+	ErrAssistantReportExists = errors.New("this answer was already reported")
+)
+
+// assistantReportKey keeps one report per Assistant answer and account.
+const assistantReportKey = "feedback_assistant_report_key"
 
 // FeedbackState narrows a list to open, closed or all items.
 type FeedbackState string
@@ -112,6 +123,9 @@ type FeedbackRepository interface {
 	// False when it was sent or deleted meanwhile.
 	DeleteOrphanAttachment(ctx context.Context, a *models.FeedbackAttachment, remove func(context.Context) error) (bool, error)
 
+	// AssistantReport loads the account's report on an Assistant answer;
+	// sql.ErrNoRows when there is none.
+	AssistantReport(ctx context.Context, messageID, accountID string) (*models.Feedback, error)
 	// UpdateNew replaces the message and details of an item that is still
 	// new; false when it isn't (the Ogen team may be on it).
 	UpdateNew(ctx context.Context, id, message string, details models.JSONMap) (bool, error)
@@ -167,10 +181,13 @@ func (r *feedbackRepository) Create(ctx context.Context, f *models.Feedback, att
 			ExcludeColumn("number", "activity_at", "created_at", "updated_at").
 			Returning("number, activity_at, created_at, updated_at").
 			Exec(ctx); err != nil {
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23505" && pgErr.ConstraintName == assistantReportKey {
+				return ErrAssistantReportExists
+			}
 			return err
 		}
 		if f.PromptKey != nil && f.UserID != nil {
-			if err := upsertPromptState(ctx, tx, *f.UserID, *f.PromptKey, "answered_at"); err != nil {
+			if err := claimPromptAnswer(ctx, tx, *f.UserID, *f.PromptKey); err != nil {
 				return err
 			}
 		}
@@ -404,6 +421,18 @@ func (r *feedbackRepository) DeleteOrphanAttachment(ctx context.Context, a *mode
 	})
 }
 
+func (r *feedbackRepository) AssistantReport(ctx context.Context, messageID, accountID string) (*models.Feedback, error) {
+	f := new(models.Feedback)
+	err := r.db.NewSelect().Model(f).
+		Where("fb.assistant_message_id = ?", messageID).
+		Where("fb.account_id = ?", accountID).
+		Scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
 func (r *feedbackRepository) UpdateNew(ctx context.Context, id, message string, details models.JSONMap) (bool, error) {
 	res, err := r.db.NewUpdate().Model((*models.Feedback)(nil)).
 		Set("message = ?", message).
@@ -434,16 +463,13 @@ func (r *feedbackRepository) MarkPromptDismissed(ctx context.Context, userID, ke
 }
 
 // upsertPromptState stamps column on the user's prompt state now, and
-// shown_at when it isn't set. An earlier shown_at is kept; a dismissal or an
-// answer takes the latest time.
+// shown_at when it isn't set. An earlier shown_at is kept; a dismissal takes
+// the latest time.
 func upsertPromptState(ctx context.Context, db bun.IDB, userID, key, column string) error {
 	now := time.Now().UTC()
 	s := &models.FeedbackPromptState{UserID: userID, Key: key, ShownAt: &now}
-	switch column {
-	case "dismissed_at":
+	if column == "dismissed_at" {
 		s.DismissedAt = &now
-	case "answered_at":
-		s.AnsweredAt = &now
 	}
 	q := db.NewInsert().Model(s).
 		On("CONFLICT (user_id, key) DO UPDATE").
@@ -453,6 +479,27 @@ func upsertPromptState(ctx context.Context, db bun.IDB, userID, key, column stri
 	}
 	_, err := q.Exec(ctx)
 	return err
+}
+
+// claimPromptAnswer stamps answered_at on the user's prompt, or fails with
+// ErrPromptAnswered when it was already answered. A concurrent answer waits
+// on the row and then sees it answered, so only one ever commits.
+func claimPromptAnswer(ctx context.Context, db bun.IDB, userID, key string) error {
+	now := time.Now().UTC()
+	s := &models.FeedbackPromptState{UserID: userID, Key: key, ShownAt: &now, AnsweredAt: &now}
+	res, err := db.NewInsert().Model(s).
+		On("CONFLICT (user_id, key) DO UPDATE").
+		Set("shown_at = COALESCE(fbp.shown_at, EXCLUDED.shown_at)").
+		Set("answered_at = EXCLUDED.answered_at").
+		Where("fbp.answered_at IS NULL").
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrPromptAnswered
+	}
+	return nil
 }
 
 func (r *feedbackRepository) PromptFacts(ctx context.Context, userID string) (FeedbackPromptFacts, error) {

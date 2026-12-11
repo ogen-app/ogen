@@ -27,15 +27,39 @@ type fakeRepo struct {
 	seenThrough []time.Time
 	listRows    []repository.FeedbackSummary
 	refsAsked   [2]string
+	// reports are the Assistant reports by answer id; raceReport, when set,
+	// is a report a concurrent down vote commits just before Create.
+	reports    map[string]*models.Feedback
+	raceReport *models.Feedback
 }
 
 func (r *fakeRepo) Create(_ context.Context, f *models.Feedback, ids []string) error {
 	if r.createErr != nil {
 		return r.createErr
 	}
+	if f.AssistantMessageID != nil {
+		if r.reports == nil {
+			r.reports = map[string]*models.Feedback{}
+		}
+		if r.raceReport != nil {
+			r.reports[*f.AssistantMessageID], r.raceReport = r.raceReport, nil
+			return repository.ErrAssistantReportExists
+		}
+		if _, ok := r.reports[*f.AssistantMessageID]; ok {
+			return repository.ErrAssistantReportExists
+		}
+		r.reports[*f.AssistantMessageID] = f
+	}
 	f.ID, f.Number = "fb1", 1042
 	r.created, r.attachIDs = f, ids
 	return nil
+}
+
+func (r *fakeRepo) AssistantReport(_ context.Context, messageID, _ string) (*models.Feedback, error) {
+	if f, ok := r.reports[messageID]; ok {
+		return f, nil
+	}
+	return nil, sql.ErrNoRows
 }
 
 func (r *fakeRepo) TenantRefs(_ context.Context, campaignID, postID string) (bool, bool, error) {
