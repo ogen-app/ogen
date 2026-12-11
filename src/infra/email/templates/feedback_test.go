@@ -48,3 +48,24 @@ func TestRenderFeedbackStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderFeedbackReply(t *testing.T) {
+	tmpl := defaultByKey(t, KeyFeedbackReply)
+	r, err := Render(tmpl, Data{Name: "Ann", Feedback: &models.FeedbackEmailView{Items: []models.FeedbackEmailItem{{
+		DisplayID: "FB-9", Title: "Export fails", Label: "Under review",
+		Message: "Which browser?", MessageAuthor: "Serhii · Ogen team", URL: "https://app.example/feedback/f9",
+	}}}})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if r.Subject != "The Ogen team replied: Export fails" {
+		t.Errorf("subject = %q", r.Subject)
+	}
+	for _, body := range []string{r.HTML, r.Text} {
+		for _, want := range []string{"FB-9", "Under review", "Which browser?", "Serhii · Ogen team", "https://app.example/feedback/f9"} {
+			if !strings.Contains(body, want) {
+				t.Errorf("body missing %q", want)
+			}
+		}
+	}
+}

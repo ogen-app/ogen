@@ -1,0 +1,12 @@
+Hi [[ .Name ]],
+
+[[ with .Feedback ]][[ if eq (len .Items) 1 ]]The Ogen team replied to your feedback.[[ else ]]The Ogen team replied to [[ len .Items ]] of your reports.[[ end ]]
+[[ range .Items ]]
+[[ .DisplayID ]] · [[ .Title ]] ([[ .Label ]])
+
+[[ .MessageAuthor ]]:
+[[ .Message ]]
+
+Read it: [[ .URL ]]
+[[ end ]][[ end ]]
+— The Ogen team

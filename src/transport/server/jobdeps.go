@@ -9,6 +9,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/overview"
 	"github.com/ogen-app/ogen/src/usecase/displaycopy"
+	"github.com/ogen-app/ogen/src/usecase/feedback"
 	"github.com/ogen-app/ogen/src/usecase/weeklyreport"
 )
 
@@ -77,6 +78,7 @@ func queueDeps(d *deps) queues.Deps {
 		NotificationRetention: time.Duration(cfg.NotificationsRetentionDays) * 24 * time.Hour,
 		FeedbackRepo:          r.feedbackRepo,
 		FeedbackOrphanAfter:   time.Duration(cfg.FeedbackOrphanAttachmentHours) * time.Hour,
+		FeedbackReplyEmails:   feedback.NewReplyEmails(repository.NewFeedbackAdminRepository(d.db), d.enqueuer, cfg.AppBaseURL),
 		Jobs:                  d.enqueuer,
 	}
 }

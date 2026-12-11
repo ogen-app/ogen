@@ -41,6 +41,9 @@ const (
 	// answered, thanked for or not planned. Its body ranges over
 	// Data.Feedback.Items.
 	KeyFeedbackStatus = "feedback_status"
+	// KeyFeedbackReply tells a tester the Ogen team replied and they haven't
+	// opened it in a day. Its body ranges over Data.Feedback.Items.
+	KeyFeedbackReply = "feedback_reply"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -288,6 +291,9 @@ func feedbackVars() models.StringMap {
 // feedbackStatusSubject names the one item, or counts several.
 const feedbackStatusSubject = `[[ with .Feedback ]][[ if eq (len .Items) 1 ]][[ with index .Items 0 ]][[ .Label ]]: [[ .Title ]][[ end ]][[ else ]]Updates on [[ len .Items ]] of your reports[[ end ]][[ end ]]`
 
+// feedbackReplySubject quotes the one item, or counts several.
+const feedbackReplySubject = `[[ with .Feedback ]][[ if eq (len .Items) 1 ]][[ with index .Items 0 ]]The Ogen team replied: [[ .Title ]][[ end ]][[ else ]]The Ogen team replied to [[ len .Items ]] of your reports[[ end ]][[ end ]]`
+
 // weeklyReportVars documents the weekly_report template's placeholders.
 func weeklyReportVars() models.StringMap {
 	m := transactionalVars()
@@ -328,6 +334,7 @@ var defaultSpecs = []defaultSpec{
 	{KeyAdminTenantRegistered, models.EmailKindTransactional, "New tenant registered: [[ .WorkspaceName ]]", adminTenantRegisteredVars()},
 	{KeyWeeklyReport, models.EmailKindTransactional, weeklyReportSubject, weeklyReportVars()},
 	{KeyFeedbackStatus, models.EmailKindTransactional, feedbackStatusSubject, feedbackVars()},
+	{KeyFeedbackReply, models.EmailKindTransactional, feedbackReplySubject, feedbackVars()},
 }
 
 // Defaults returns the built-in default templates, reading each body from the
