@@ -343,7 +343,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 			Expect(store.objects[saved[0]]).To(Equal([]byte("%PDF-1.7")))
 		})
 
-		It("keeps the upload for a retry when deleting it fails", func() {
+		It("keeps the upload and its copy for a retry when deleting the upload fails", func() {
 			id, key := presign(ann, "report.pdf", "application/pdf", 9)
 			store.objects[key] = []byte("%PDF-1.7")
 			store.deleteErr = errors.New("storage down")
@@ -354,10 +354,18 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 			n, err := repository.CountRows(tenantCtx(), db.NewSelect().Model((*models.PendingUpload)(nil)).Where("pu.id = ?", id))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(n).To(Equal(1), "the pending record is kept so the sweep can delete the upload")
+			saved := savedKeys(id)
+			Expect(saved).To(HaveLen(1), "the saved copy is kept for the retry")
 
-			resp, _ = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
-			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
-			Expect(store.objects).NotTo(HaveKey(key))
+			// The retry resumes from the recorded copy, even with the upload
+			// itself gone, without the file being uploaded again.
+			delete(store.objects, key)
+			resp, out = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			Expect(out["size"]).To(BeEquivalentTo(8))
+			var a models.FeedbackAttachment
+			Expect(db.NewSelect().Model(&a).Where("fba.id = ?", id).Scan(tenantCtx())).To(Succeed())
+			Expect(a.S3Key).To(Equal(saved[0]))
 		})
 
 		It("keeps the winner's image when two finalizes race", func() {

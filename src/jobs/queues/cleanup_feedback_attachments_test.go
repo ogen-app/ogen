@@ -29,6 +29,58 @@ func (s *prefixStorage) DeletePrefix(_ context.Context, prefix string) error {
 	return nil
 }
 
+func TestSweepDeletesAFeedbackUploadsWholeFolder(t *testing.T) {
+	db := pgtest.MustDB()
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	if _, err := db.Exec("SET session_replication_role = replica"); err != nil {
+		t.Fatalf("disable fks: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	expired := time.Now().Add(-3 * time.Hour)
+	ctx := tenantctx.With(t.Context(), "t1")
+	for _, u := range []*models.PendingUpload{
+		// A finalize recorded its saved copy, then never finished.
+		{ID: "fb-up", S3Key: "t/t1/feedback/fb-up/saved/a1/x.png", ExpiresAt: expired},
+		{ID: "video-up", PostID: new("post-1"), S3Key: "t/t1/post-attachments/post-1/v.mp4", ExpiresAt: expired},
+	} {
+		if _, err := db.NewInsert().Model(u).Exec(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store := &folderStorage{}
+	p := &queues.SweepPendingUploadsProcessor{
+		Repo:    repository.NewPendingUploadRepository(db),
+		Storage: store,
+		Config:  queues.PendingUploadSweepConfig{Live: true, Grace: 2 * time.Hour},
+	}
+	if err := p.Process(tenantctx.WithSystem(t.Context()), queues.SweepPendingUploadsTask{}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"t/t1/feedback/fb-up/"}; !slices.Equal(store.prefixes, want) {
+		t.Errorf("prefixes = %v, want %v", store.prefixes, want)
+	}
+	if want := []string{"t/t1/post-attachments/post-1/v.mp4"}; !slices.Equal(store.keys, want) {
+		t.Errorf("keys = %v, want %v", store.keys, want)
+	}
+}
+
+// folderStorage records single and prefix deletes.
+type folderStorage struct {
+	fakeStorage
+	keys, prefixes []string
+}
+
+func (s *folderStorage) Delete(_ context.Context, key string) error {
+	s.keys = append(s.keys, key)
+	return nil
+}
+
+func (s *folderStorage) DeletePrefix(_ context.Context, prefix string) error {
+	s.prefixes = append(s.prefixes, prefix)
+	return nil
+}
+
 func TestCleanupFeedbackAttachments(t *testing.T) {
 	now := time.Now().UTC()
 	db := pgtest.MustDB()

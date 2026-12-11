@@ -88,6 +88,10 @@ type FeedbackRepository interface {
 	// att, unbound, in one transaction: ErrPendingUploadGone when the record
 	// is gone (swept, or finalized concurrently).
 	FinalizeAttachment(ctx context.Context, uploadID string, att *models.FeedbackAttachment) error
+	// RecordSavedCopy points the upload's pending record at the copy a
+	// finalize saved, so a retry resumes from it and the sweep finds it;
+	// ErrPendingUploadGone when the record is gone.
+	RecordSavedCopy(ctx context.Context, uploadID, key, contentType string) error
 	// Attachment loads one of the account's attachments; sql.ErrNoRows when
 	// there is none.
 	Attachment(ctx context.Context, id, accountID string) (*models.FeedbackAttachment, error)
@@ -299,6 +303,21 @@ func (r *feedbackRepository) FinalizeAttachment(ctx context.Context, uploadID st
 		_, err = tx.NewInsert().Model(att).ExcludeColumn("created_at").Returning("created_at").Exec(ctx)
 		return err
 	})
+}
+
+func (r *feedbackRepository) RecordSavedCopy(ctx context.Context, uploadID, key, contentType string) error {
+	res, err := r.db.NewUpdate().Model((*models.PendingUpload)(nil)).
+		Set("s3_key = ?", key).
+		Set("content_type = ?", contentType).
+		Where("pu.id = ?", uploadID).
+		Exec(ctx)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrPendingUploadGone
+	}
+	return nil
 }
 
 func (r *feedbackRepository) Attachment(ctx context.Context, id, accountID string) (*models.FeedbackAttachment, error) {
