@@ -129,9 +129,10 @@ type feedbackFinalizedResponse struct {
 
 // FinalizeAttachment godoc
 // @Summary  Finalize a feedback upload
-// @Description Checks the uploaded file's real size and, for an image, writes
-// @Description a copy without its metadata (location, camera) in place of the
-// @Description original. The attachment is the caller's until feedback is sent
+// @Description Saves a copy of the upload the PUT URL can no longer change and
+// @Description deletes the upload: an image without its metadata (location,
+// @Description camera), any other file as uploaded, checked against 10 MB.
+// @Description The attachment is the caller's until feedback is sent
 // @Description with its id; one never sent is deleted after a day. Repeating a
 // @Description finalize that succeeded returns the same attachment.
 // @Tags     feedback
@@ -175,10 +176,16 @@ func (h *FeedbackHandler) FinalizeAttachment(c *fiber.Ctx) error {
 	if err != nil {
 		return feedbackUploadFailure(c, err)
 	}
+	// The upload goes before its pending record does: if deleting it fails,
+	// the record stays and the sweep deletes it, so an image's original never
+	// outlives a finalize unrecorded.
+	if err := h.store.Delete(ctx, pu.S3Key); err != nil {
+		h.deleteObject(ctx, att.S3Key)
+		return rejectCode(c, fiber.StatusServiceUnavailable, FeedbackCodeProcessingUnavailable, "the upload couldn't be finalized; retry finalize")
+	}
 	if err := h.repo.FinalizeAttachment(ctx, pu.ID, att); err != nil {
-		if att.S3Key != pu.S3Key {
-			h.deleteObject(ctx, att.S3Key)
-		}
+		// This attempt's copy only: a concurrent finalize saved its own.
+		h.deleteObject(ctx, att.S3Key)
 		if !errors.Is(err, repository.ErrPendingUploadGone) {
 			return err
 		}
@@ -191,9 +198,6 @@ func (h *FeedbackHandler) FinalizeAttachment(c *fiber.Ctx) error {
 			return rejectCode(c, fiber.StatusUnprocessableEntity, models.UploadCodeUploadExpired, "the upload expired; attach the file again")
 		}
 		return h.respondFinalized(c, done)
-	}
-	if att.S3Key != pu.S3Key {
-		h.deleteObject(ctx, pu.S3Key)
 	}
 	feedbackAttachmentBytes.Add(att.SizeBytes)
 	return h.respondFinalized(c, att)
@@ -209,9 +213,12 @@ func (h *FeedbackHandler) finalizedAttachment(ctx context.Context, uploadID, acc
 	return a, err
 }
 
-// prepareAttachment checks the uploaded object and, for an image, writes the
-// copy without metadata. Refused objects are deleted; the pending record
-// stays for the sweep. Refusals come back as *attachmentReject.
+// prepareAttachment checks the upload and saves this attempt's own copy at a
+// key the caller's PUT URL can't reach: an image without its metadata, any
+// other file as uploaded. The copy's size is the one recorded and checked,
+// so a file replaced through the PUT URL meanwhile can't slip past the cap.
+// A refused upload is deleted; its pending record stays for the sweep.
+// Refusals come back as *attachmentReject.
 func (h *FeedbackHandler) prepareAttachment(ctx context.Context, pu *models.PendingUpload, accountID string) (*models.FeedbackAttachment, error) {
 	kind, ok := feedback.AttachmentKind(pu.ContentType)
 	if !ok {
@@ -221,35 +228,59 @@ func (h *FeedbackHandler) prepareAttachment(ctx context.Context, pu *models.Pend
 	if err != nil {
 		return nil, rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeUploadExpired, "the file wasn't uploaded, or the upload expired; attach it again")
 	}
-	switch {
-	case info.Size == 0:
-		h.deleteObject(ctx, pu.S3Key)
-		return nil, rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeEmptyFile, "the file is empty")
-	case info.Size > feedback.MaxFileBytes:
-		h.deleteObject(ctx, pu.S3Key)
-		return nil, rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeTooLarge, "a file can be at most 10 MB")
-	}
-	name := path.Base(pu.S3Key)
-	att := &models.FeedbackAttachment{
-		ID: pu.ID, AccountID: accountID, Kind: kind, Name: name,
-		MimeType: pu.ContentType, SizeBytes: info.Size, S3Key: pu.S3Key,
-	}
-	if kind != models.FeedbackAttachmentImage {
-		return att, nil
-	}
-	if h.image == nil {
-		return nil, rejectUpload(fiber.StatusServiceUnavailable, models.UploadCodeServiceUnavailable, "image processing is unavailable")
-	}
-	clean := path.Dir(pu.S3Key) + "/clean/" + name
-	prep, err := stripImageMetadata(ctx, h.store, h.image, pu.S3Key, clean, pu.ContentType, name)
-	if err != nil {
-		if r, ok := errors.AsType[*attachmentReject](err); !ok || r.code != models.UploadCodeServiceUnavailable {
-			h.deleteObject(ctx, pu.S3Key)
-		}
+	if err := h.checkSize(ctx, info.Size, pu.S3Key); err != nil {
 		return nil, err
 	}
-	att.S3Key, att.MimeType, att.SizeBytes = clean, cmp.Or(prep.Mime, pu.ContentType), prep.SizeBytes
+	attempt, err := models.NewID()
+	if err != nil {
+		return nil, err
+	}
+	name := path.Base(pu.S3Key)
+	saved := feedback.KeyPrefix(ctx, pu.ID) + "saved/" + attempt + "/" + name
+	att := &models.FeedbackAttachment{
+		ID: pu.ID, AccountID: accountID, Kind: kind, Name: name, MimeType: pu.ContentType, S3Key: saved,
+	}
+	if kind == models.FeedbackAttachmentImage {
+		if h.image == nil {
+			return nil, rejectUpload(fiber.StatusServiceUnavailable, models.UploadCodeServiceUnavailable, "image processing is unavailable")
+		}
+		prep, err := stripImageMetadata(ctx, h.store, h.image, pu.S3Key, saved, pu.ContentType, name)
+		if err != nil {
+			if r, ok := errors.AsType[*attachmentReject](err); !ok || r.code != models.UploadCodeServiceUnavailable {
+				h.deleteObject(ctx, pu.S3Key)
+			}
+			return nil, err
+		}
+		att.MimeType, att.SizeBytes = cmp.Or(prep.Mime, pu.ContentType), prep.SizeBytes
+	} else {
+		if err := h.store.Copy(ctx, pu.S3Key, saved); err != nil {
+			return nil, err
+		}
+		copied, err := h.store.Head(ctx, saved)
+		if err != nil {
+			h.deleteObject(ctx, saved)
+			return nil, err
+		}
+		att.SizeBytes = copied.Size
+	}
+	if err := h.checkSize(ctx, att.SizeBytes, pu.S3Key); err != nil {
+		h.deleteObject(ctx, saved)
+		return nil, err
+	}
 	return att, nil
+}
+
+// checkSize refuses an empty file or one over the cap, deleting the upload.
+func (h *FeedbackHandler) checkSize(ctx context.Context, size int64, uploadKey string) error {
+	switch {
+	case size == 0:
+		h.deleteObject(ctx, uploadKey)
+		return rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeEmptyFile, "the file is empty")
+	case size > feedback.MaxFileBytes:
+		h.deleteObject(ctx, uploadKey)
+		return rejectUpload(fiber.StatusUnprocessableEntity, models.UploadCodeTooLarge, "a file can be at most 10 MB")
+	}
+	return nil
 }
 
 // feedbackUploadFailure renders an upload refusal. image-service being

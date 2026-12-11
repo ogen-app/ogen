@@ -43,6 +43,23 @@ func (f *strippingImagePreparer) PrepareAttachment(_ context.Context, opts image
 	}, nil
 }
 
+// racingStorage runs overtake once, just before the first delete of key,
+// to let another finalize of the same upload win the race.
+type racingStorage struct {
+	*stubStorage
+	key      string
+	overtake func()
+}
+
+func (s *racingStorage) Delete(ctx context.Context, key string) error {
+	if key == s.key && s.overtake != nil {
+		run := s.overtake
+		s.overtake = nil
+		run()
+	}
+	return s.stubStorage.Delete(ctx, key)
+}
+
 // jpegWithGPS is a small JPEG carrying an EXIF segment with a GPS marker.
 func jpegWithGPS() []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 4, 4))

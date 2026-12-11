@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -289,7 +290,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 			Expect(store.objects).NotTo(HaveKey(key))
 			var cleaned []byte
 			for k, v := range store.objects {
-				if strings.Contains(k, "/feedback/"+id+"/clean/") {
+				if strings.Contains(k, "/feedback/"+id+"/saved/") {
 					cleaned = v
 				}
 			}
@@ -305,17 +306,97 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 			_, detail := do(ann, "GET", "/api/feedback/"+sent["id"].(string), nil)
 			atts := detail["attachments"].([]any)
 			Expect(atts).To(HaveLen(1))
-			Expect(atts[0].(map[string]any)["url"]).To(ContainSubstring("/clean/"))
+			Expect(atts[0].(map[string]any)["url"]).To(ContainSubstring("/saved/"))
 		})
 
-		It("keeps a PDF as uploaded", func() {
+		savedKeys := func(id string) []string {
+			GinkgoHelper()
+			var keys []string
+			for k := range store.objects {
+				if strings.Contains(k, "/feedback/"+id+"/saved/") {
+					keys = append(keys, k)
+				}
+			}
+			return keys
+		}
+
+		It("saves a PDF where its PUT URL can't replace it", func() {
 			id, key := presign(ann, "report.pdf", "application/pdf", 9)
 			store.objects[key] = []byte("%PDF-1.7")
 			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
 			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
 			Expect(out["kind"]).To(Equal("file"))
 			Expect(out).NotTo(HaveKey("preview_url"))
-			Expect(store.objects).To(HaveKey(key))
+			Expect(store.objects).NotTo(HaveKey(key))
+			saved := savedKeys(id)
+			Expect(saved).To(HaveLen(1))
+			Expect(store.objects[saved[0]]).To(Equal([]byte("%PDF-1.7")))
+
+			// A PUT through the still-valid URL after finalize lands beside
+			// the saved copy, never on it.
+			store.objects[key] = bytes.Repeat([]byte("x"), 64)
+			sent := send(ann, fiber.Map{"type": "bug", "message": "see pdf", "attachment_ids": []string{id}})
+			_, detail := do(ann, "GET", "/api/feedback/"+sent["id"].(string), nil)
+			att := detail["attachments"].([]any)[0].(map[string]any)
+			Expect(att["url"]).To(HaveSuffix(saved[0]))
+			Expect(att["size"]).To(BeEquivalentTo(8))
+			Expect(store.objects[saved[0]]).To(Equal([]byte("%PDF-1.7")))
+		})
+
+		It("keeps the upload for a retry when deleting it fails", func() {
+			id, key := presign(ann, "report.pdf", "application/pdf", 9)
+			store.objects[key] = []byte("%PDF-1.7")
+			store.deleteErr = errors.New("storage down")
+			resp, out := do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			store.deleteErr = nil
+			Expect(resp.StatusCode).To(Equal(fiber.StatusServiceUnavailable))
+			Expect(out["code"]).To(Equal("processing_unavailable"))
+			n, err := repository.CountRows(tenantCtx(), db.NewSelect().Model((*models.PendingUpload)(nil)).Where("pu.id = ?", id))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(n).To(Equal(1), "the pending record is kept so the sweep can delete the upload")
+
+			resp, _ = do(ann, "POST", "/api/feedback/attachments/finalize", fiber.Map{"upload_id": id})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated))
+			Expect(store.objects).NotTo(HaveKey(key))
+		})
+
+		It("keeps the winner's image when two finalizes race", func() {
+			raw := jpegWithGPS()
+			id, key := presign(ann, "shot.jpg", "image/jpeg", len(raw))
+			store.objects[key] = raw
+			// The first finalize, about to delete the upload, is overtaken by
+			// a second one that saves its own copy and commits first.
+			race := &racingStorage{stubStorage: store, key: key}
+			userRepo := repository.NewUserRepository(db)
+			feedbackRepo := repository.NewFeedbackRepository(db)
+			app2 := fiber.New()
+			handlers.NewFeedbackHandler(feedback.New(feedbackRepo, userRepo, "1.2.3"), race, false, nil,
+				handlers.RequireAuth(repository.NewSessionRepository(db), userRepo, testCookieName)).
+				WithAttachments(feedbackRepo, repository.NewPendingUploadRepository(db), images).Register(app2)
+			finalize := func() (*http.Response, map[string]any) {
+				body, _ := json.Marshal(fiber.Map{"upload_id": id})
+				req := httptest.NewRequest("POST", "/api/feedback/attachments/finalize", bytes.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.AddCookie(ann)
+				resp, err := app2.Test(req, -1)
+				Expect(err).NotTo(HaveOccurred())
+				var out map[string]any
+				_ = json.NewDecoder(resp.Body).Decode(&out)
+				return resp, out
+			}
+			race.overtake = func() {
+				resp, out := finalize()
+				Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			}
+
+			resp, out := finalize()
+			Expect(resp.StatusCode).To(Equal(fiber.StatusCreated), "%v", out)
+			Expect(out["attachment_id"]).To(Equal(id))
+			saved := savedKeys(id)
+			Expect(saved).To(HaveLen(1), "the loser deletes only its own copy")
+			var a models.FeedbackAttachment
+			Expect(db.NewSelect().Model(&a).Where("fba.id = ?", id).Scan(tenantCtx())).To(Succeed())
+			Expect(a.S3Key).To(Equal(saved[0]))
 		})
 
 		It("refuses types and sizes the form doesn't take", func() {
