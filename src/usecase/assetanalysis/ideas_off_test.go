@@ -172,6 +172,34 @@ func TestSwitchIdeas(t *testing.T) {
 	})
 }
 
+// A switch handled late — an off whose on came after it, or the reverse —
+// must not undo what the later one did: the lens follows the saved switch.
+func TestSwitchIdeasActsOnTheSavedSwitch(t *testing.T) {
+	f := newFixture(t, nil)
+	f.seedAsset(t, "md-1", models.AssetTypeMarkdown, models.AssetStatusReady, "First paragraph.")
+	f.svc.ScheduleAsset(f.ctx, tenant, "md-1")
+
+	// Ideas are on (a later on was saved), and the old off arrives.
+	f.svc.SwitchIdeas(f.ctx, tenant, "md-1", true)
+	if lens := f.lens(t, "md-1", nil); lens.Status != models.AssetAnalysisStatusPending {
+		t.Fatalf("lens = %s/%s after a stale off; want it left pending", lens.Status, lens.FailureCode)
+	}
+
+	t.Run("a stale on leaves a lens skipped while ideas are off", func(t *testing.T) {
+		f.setIdeasOff(t, "md-1", true)
+		f.svc.SwitchIdeas(f.ctx, tenant, "md-1", true)
+		assertSkippedIdeasOff(t, f.lens(t, "md-1", nil))
+		f.jobs.analyses = nil
+
+		// Ideas are off again (a later off was saved), and the old on arrives.
+		f.svc.SwitchIdeas(f.ctx, tenant, "md-1", false)
+		assertSkippedIdeasOff(t, f.lens(t, "md-1", nil))
+		if len(f.jobs.analyses) != 0 {
+			t.Fatalf("queued = %+v, want nothing", f.jobs.analyses)
+		}
+	})
+}
+
 func TestIdeasOffRefusesRetryAndDistill(t *testing.T) {
 	f := newFixture(t, nil)
 	withDistiller(f, distilled("More A"))
