@@ -156,18 +156,26 @@ func TestFeedbackGetMineIsTheCallersOnly(t *testing.T) {
 	if _, err := repo.GetMine(tctx("t2"), f.ID, "a1"); !errors.Is(err, sql.ErrNoRows) {
 		t.Errorf("another workspace: %v", err)
 	}
-	// Activity ahead of the clock still counts as seen once read.
-	ahead := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
-	if _, err := db.NewUpdate().Model((*models.Feedback)(nil)).Set("activity_at = ?", ahead).
+	// Seen through what the read saw; a reply landing after it stays unread.
+	read, _ := repo.GetMine(tctx("t1"), f.ID, "a1")
+	if _, err := db.NewUpdate().Model((*models.Feedback)(nil)).Set("activity_at = now() + interval '1 minute'").
 		Where("fb.id = ?", f.ID).Exec(tctx("t1")); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.MarkSeen(tctx("t1"), f.ID); err != nil {
+	if err := repo.MarkSeen(tctx("t1"), f.ID, read.ActivityAt); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := repo.GetMine(tctx("t1"), f.ID, "a1")
-	if got.TesterSeenAt == nil || got.TesterSeenAt.Before(ahead) {
-		t.Errorf("seen = %v, activity %v", got.TesterSeenAt, ahead)
+	if got.TesterSeenAt == nil || !got.TesterSeenAt.Equal(read.ActivityAt) || !got.ActivityAt.After(*got.TesterSeenAt) {
+		t.Errorf("seen = %v, read activity %v, activity now %v", got.TesterSeenAt, read.ActivityAt, got.ActivityAt)
+	}
+	// An older read never moves seen back.
+	if err := repo.MarkSeen(tctx("t1"), f.ID, read.ActivityAt.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = repo.GetMine(tctx("t1"), f.ID, "a1")
+	if !got.TesterSeenAt.Equal(read.ActivityAt) {
+		t.Errorf("seen moved back to %v", got.TesterSeenAt)
 	}
 }
 

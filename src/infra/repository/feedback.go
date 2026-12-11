@@ -27,7 +27,8 @@ const (
 )
 
 // FeedbackListFilter pages an account's items newest activity first. The
-// cursor is the last row's (ActivityAt, ID).
+// cursor is the last row's (ActivityAt, ID). Limit is taken as given (zero
+// is 20); callers bound it.
 type FeedbackListFilter struct {
 	State          FeedbackState
 	Limit          int
@@ -62,9 +63,10 @@ type FeedbackRepository interface {
 	// GetMine loads one of the account's items; sql.ErrNoRows when it is not
 	// theirs or not in the context's tenant.
 	GetMine(ctx context.Context, id, accountID string) (*models.Feedback, error)
-	// MarkSeen records that the tester read an item as it is now: seen is the
-	// later of now and its last activity, on the database's clock.
-	MarkSeen(ctx context.Context, id string) error
+	// MarkSeen records that the tester has read an item's activity up to
+	// through: the item's own activity_at as the read saw it, so activity
+	// that lands after the read stays unread. Seen never moves back.
+	MarkSeen(ctx context.Context, id string, through time.Time) error
 	// Attachments lists the files bound to an item, oldest first.
 	Attachments(ctx context.Context, feedbackID string) ([]models.FeedbackAttachment, error)
 	// PublicTimeline reads an item's replies and status changes.
@@ -136,7 +138,6 @@ func (r *feedbackRepository) ListMine(ctx context.Context, accountID string, f F
 	if limit <= 0 {
 		limit = 20
 	}
-	limit = min(limit, 100)
 	var rows []FeedbackSummary
 	q := r.db.NewSelect().Model(&rows).
 		ColumnExpr("fb.*").
@@ -170,9 +171,9 @@ func (r *feedbackRepository) GetMine(ctx context.Context, id, accountID string) 
 	return f, nil
 }
 
-func (r *feedbackRepository) MarkSeen(ctx context.Context, id string) error {
+func (r *feedbackRepository) MarkSeen(ctx context.Context, id string, through time.Time) error {
 	_, err := r.db.NewUpdate().Model((*models.Feedback)(nil)).
-		Set("tester_seen_at = GREATEST(now(), fb.activity_at)").
+		Set("tester_seen_at = GREATEST(COALESCE(fb.tester_seen_at, ?), ?)", through, through).
 		Where("fb.id = ?", id).
 		Exec(ctx)
 	return err

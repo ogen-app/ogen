@@ -14,18 +14,19 @@ import (
 
 type fakeRepo struct {
 	repository.FeedbackRepository
-	created    *models.Feedback
-	attachIDs  []string
-	createErr  error
-	campaignOK bool
-	postOK     bool
-	mine       map[string]*models.Feedback
-	timelines  map[string]repository.FeedbackTimeline
-	original   *models.Feedback
-	origTL     repository.FeedbackTimeline
-	seen       []string
-	listRows   []repository.FeedbackSummary
-	refsAsked  [2]string
+	created     *models.Feedback
+	attachIDs   []string
+	createErr   error
+	campaignOK  bool
+	postOK      bool
+	mine        map[string]*models.Feedback
+	timelines   map[string]repository.FeedbackTimeline
+	original    *models.Feedback
+	origTL      repository.FeedbackTimeline
+	seen        []string
+	seenThrough []time.Time
+	listRows    []repository.FeedbackSummary
+	refsAsked   [2]string
 }
 
 func (r *fakeRepo) Create(_ context.Context, f *models.Feedback, ids []string) error {
@@ -64,13 +65,14 @@ func (r *fakeRepo) Original(context.Context, string) (*models.Feedback, reposito
 	return r.original, r.origTL, nil
 }
 
-func (r *fakeRepo) MarkSeen(_ context.Context, id string) error {
+func (r *fakeRepo) MarkSeen(_ context.Context, id string, through time.Time) error {
 	r.seen = append(r.seen, id)
+	r.seenThrough = append(r.seenThrough, through)
 	return nil
 }
 
-func (r *fakeRepo) ListMine(context.Context, string, repository.FeedbackListFilter) ([]repository.FeedbackSummary, error) {
-	return r.listRows, nil
+func (r *fakeRepo) ListMine(_ context.Context, _ string, f repository.FeedbackListFilter) ([]repository.FeedbackSummary, error) {
+	return r.listRows[:min(len(r.listRows), f.Limit)], nil
 }
 
 type fakeUsers struct{}
@@ -285,7 +287,7 @@ func TestTitle(t *testing.T) {
 
 func TestGetMarksSeenAndMapsTimeline(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	f := &models.Feedback{ID: "fb1", Number: 7, Type: models.FeedbackTypeBug, Status: models.FeedbackStatusDone}
+	f := &models.Feedback{ID: "fb1", Number: 7, Type: models.FeedbackTypeBug, Status: models.FeedbackStatusDone, ActivityAt: t0.Add(2 * time.Hour)}
 	repo := &fakeRepo{
 		mine: map[string]*models.Feedback{"fb1": f},
 		timelines: map[string]repository.FeedbackTimeline{"fb1": {
@@ -306,8 +308,10 @@ func TestGetMarksSeenAndMapsTimeline(t *testing.T) {
 	if d.Timeline[0].ToLabel != "Under review" || d.Timeline[1].ToLabel != "Fixed" || d.Timeline[2].Kind != "message" {
 		t.Errorf("timeline = %+v", d.Timeline)
 	}
-	if len(repo.seen) != 1 {
-		t.Error("item not marked seen")
+	// Seen through the activity the read saw, not the time of the call: a
+	// reply landing after the read stays unread.
+	if len(repo.seen) != 1 || !repo.seenThrough[0].Equal(f.ActivityAt) {
+		t.Errorf("marked seen through %v, want the read's activity %v", repo.seenThrough, f.ActivityAt)
 	}
 	if _, err := newSvc(repo).Get(t.Context(), caller, "other"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("foreign id: %v", err)
@@ -355,6 +359,9 @@ func TestListLabelsAndUnread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if page.NextID != "" {
+		t.Errorf("last page offers another: %q", page.NextID)
+	}
 	got := page.Items
 	if !got[0].Unread || got[1].Unread || got[2].Unread {
 		t.Errorf("unread = %v %v %v", got[0].Unread, got[1].Unread, got[2].Unread)
@@ -362,7 +369,8 @@ func TestListLabelsAndUnread(t *testing.T) {
 	if got[0].StatusLabel != "Accepted" || got[0].Title != "Idea" || got[0].ReplyCount != 1 {
 		t.Errorf("row = %+v", got[0])
 	}
-	if page.NextID != "c" {
-		t.Errorf("full page has no cursor: %q", page.NextID)
+	page, _ = newSvc(repo).List(t.Context(), caller, repository.FeedbackListFilter{Limit: 2})
+	if len(page.Items) != 2 || page.NextID != "b" {
+		t.Errorf("page of 2: %d items, cursor %q", len(page.Items), page.NextID)
 	}
 }

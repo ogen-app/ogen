@@ -28,6 +28,9 @@ var (
 
 var createdTotal = expvar.NewMap("ogen_feedback_created_total")
 
+// defaultPageSize is the page size of a list that names none.
+const defaultPageSize = 20
+
 // UserLookup reads a workspace member, for the author snapshot.
 type UserLookup interface {
 	GetByID(ctx context.Context, id string) (*models.User, error)
@@ -115,12 +118,20 @@ type Page struct {
 	NextID       string
 }
 
-// List pages the caller's items in the workspace in context.
+// List pages the caller's items in the workspace in context. It reads one row
+// past the page to know whether another page follows.
 func (s *Service) List(ctx context.Context, c Caller, f repository.FeedbackListFilter) (Page, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = defaultPageSize
+	}
+	f.Limit = limit + 1
 	rows, err := s.repo.ListMine(ctx, c.AccountID, f)
 	if err != nil {
 		return Page{}, err
 	}
+	more := len(rows) > limit
+	rows = rows[:min(len(rows), limit)]
 	page := Page{Items: make([]Summary, 0, len(rows))}
 	for _, r := range rows {
 		page.Items = append(page.Items, Summary{
@@ -131,7 +142,7 @@ func (s *Service) List(ctx context.Context, c Caller, f repository.FeedbackListF
 			Unread:      unread(&r.Feedback),
 		})
 	}
-	if f.Limit > 0 && len(rows) == f.Limit {
+	if more {
 		last := rows[len(rows)-1]
 		page.NextActivity, page.NextID = last.ActivityAt, last.ID
 	}
@@ -198,7 +209,9 @@ func (s *Service) Get(ctx context.Context, c Caller, id string) (*Detail, error)
 	if err := s.redirect(ctx, d); err != nil {
 		return nil, err
 	}
-	if err := s.repo.MarkSeen(ctx, f.ID); err != nil {
+	// Seen through the activity this read covered: a reply that lands after
+	// it stays unread.
+	if err := s.repo.MarkSeen(ctx, f.ID, f.ActivityAt); err != nil {
 		return nil, err
 	}
 	return d, nil

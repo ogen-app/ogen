@@ -209,6 +209,10 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		cursor := page1["next_cursor"].(string)
 		_, page2 := do(ann, "GET", "/api/feedback?limit=2&cursor="+cursor, nil)
 		Expect(page2["items"]).To(HaveLen(1))
+		Expect(page2["next_cursor"]).To(BeNil())
+		_, whole := do(ann, "GET", "/api/feedback?limit=3", nil)
+		Expect(whole["items"]).To(HaveLen(3))
+		Expect(whole["next_cursor"]).To(BeNil())
 
 		_, closed := do(ann, "GET", "/api/feedback?state=closed", nil)
 		Expect(closed["items"]).To(BeEmpty())
