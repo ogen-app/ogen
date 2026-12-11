@@ -41,12 +41,76 @@ func Normalize(s string) (string, error) {
 	}
 }
 
+// How far ahead a campaign with no end date is planned, in goal periods.
+const (
+	horizonWeeks  = 4
+	horizonMonths = 1
+)
+
+// HorizonPeriods is how many goal periods a plan for a campaign with no end
+// date covers: four weeks for a weekly goal, one month otherwise.
+func HorizonPeriods(cadence string) int {
+	if cadence == CadenceWeek {
+		return horizonWeeks
+	}
+	return horizonMonths
+}
+
+// Horizon is the last day of the rolling window a campaign with no end date
+// is planned over: HorizonPeriods goal periods from the date from, inclusive.
+func Horizon(cadence string, from time.Time) time.Time {
+	if cadence == CadenceWeek {
+		return from.AddDate(0, 0, 7*horizonWeeks-1)
+	}
+	return addMonths(from, horizonMonths).AddDate(0, 0, -1)
+}
+
+// PlanWindow is the calendar days a campaign is planned over, as dates at
+// midnight UTC: its start and end dates or, with no end date, the Horizon
+// from the later of its start and today. today is the calendar date in the
+// campaign's timezone, at midnight UTC. ok is false without a start date.
+func PlanWindow(cadence string, start, end *time.Time, today time.Time) (from, to time.Time, ok bool) {
+	if start == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	from = dateOnly(*start, time.UTC)
+	if end != nil {
+		return from, dateOnly(*end, time.UTC), true
+	}
+	if today.After(from) {
+		from = today
+	}
+	return from, Horizon(cadence, from), true
+}
+
+// Today is now's calendar date in loc, at midnight UTC: the today PlanWindow
+// takes.
+func Today(now time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	y, m, d := now.In(loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// addMonths moves the date t n calendar months on, clamped to the last day
+// of the month it lands in, so Jan 31 + 1 is Feb 28.
+func addMonths(t time.Time, n int) time.Time {
+	first := time.Date(t.Year(), t.Month()+time.Month(n), 1, 0, 0, 0, 0, t.Location())
+	last := first.AddDate(0, 1, -1).Day()
+	return time.Date(first.Year(), first.Month(), min(t.Day(), last), 0, 0, 0, 0, t.Location())
+}
+
 // Periods is the number of cadence periods the [start, end] window spans,
 // rounding any partial trailing period UP (ceil). Bounds are read as calendar
-// days in loc. It returns 1 for a missing/empty window or an unrecognized
-// cadence, so a caller can safely treat the per-period count as an absolute
-// total in those cases.
+// days in loc. With a start and no end it is HorizonPeriods, the periods a
+// plan for an open-ended campaign covers. It returns 1 for a missing/empty
+// window or an unrecognized cadence, so a caller can safely treat the
+// per-period count as an absolute total in those cases.
 func Periods(cadence string, start, end *time.Time, loc *time.Location) int {
+	if start != nil && end == nil {
+		return HorizonPeriods(cadence)
+	}
 	if start == nil || end == nil {
 		return 1
 	}
@@ -69,7 +133,8 @@ func Periods(cadence string, start, end *time.Time, loc *time.Location) int {
 }
 
 // EffectiveCount is the total number of posts the goal implies over the whole
-// campaign: perPeriod × Periods. It returns 0 when perPeriod is unset or
+// campaign, or over the horizon of one with no end date: perPeriod × Periods.
+// It returns 0 when perPeriod is unset or
 // non-positive, letting the content-plan flow fall back to a model-decided
 // count (its behavior before goals existed).
 func EffectiveCount(perPeriod *int, cadence string, start, end *time.Time, loc *time.Location) int {
@@ -140,6 +205,30 @@ func Windows(cadence string, start, end *time.Time, loc *time.Location) []Window
 	default:
 		return nil
 	}
+}
+
+// Through returns the goal periods from start through the one holding day,
+// that last one whole, as Windows lays them out: the periods a campaign with
+// no end date has run so far. Nil when day is before start or the cadence is
+// unrecognized.
+func Through(cadence string, start, day time.Time, loc *time.Location) []Window {
+	if loc == nil {
+		loc = time.UTC
+	}
+	s, d := dateOnly(start, loc), dateOnly(day, loc)
+	if d.Before(s) {
+		return nil
+	}
+	var last time.Time
+	switch cadence {
+	case CadenceWeek:
+		last = s.AddDate(0, 0, 7*ceilDiv(daysInclusive(s, d), 7)-1)
+	case CadenceMonth:
+		last = time.Date(d.Year(), d.Month()+1, 0, 0, 0, 0, 0, loc)
+	default:
+		return nil
+	}
+	return Windows(cadence, &s, &last, loc)
 }
 
 // dateOnly is the calendar day of t in loc, at midnight.

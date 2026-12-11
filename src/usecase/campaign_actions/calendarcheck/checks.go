@@ -34,6 +34,23 @@ type calendar struct {
 	busy map[string]int
 }
 
+// span is the days the checks read a campaign over: its dates or, with no
+// end date, its start through the horizon a plan covers from today. open is
+// set in the second case, where no day is past the end.
+type span struct {
+	start, end  time.Time
+	dated, open bool
+}
+
+func spanOf(c *models.Campaign, today time.Time) span {
+	cadence := cmp.Or(c.GoalCadence, campaigngoal.DefaultCadence)
+	_, end, ok := campaigngoal.PlanWindow(cadence, c.StartDate, c.EndDate, today)
+	if !ok {
+		return span{}
+	}
+	return span{start: campaignphase.Date(*c.StartDate), end: end, dated: true, open: c.EndDate == nil}
+}
+
 // dated is a post with its day in the campaign's timezone.
 type dated struct {
 	*models.Post
@@ -42,9 +59,8 @@ type dated struct {
 
 func newCalendar(c *models.Campaign, posts []models.Post, day func(time.Time) time.Time, today time.Time) *calendar {
 	k := &calendar{c: c, day: day, today: today, enabled: scheduling.EnabledWeekdays(c.PublishingDays), busy: map[string]int{}}
-	if c.StartDate != nil && c.EndDate != nil {
-		k.dated, k.start, k.end = true, campaignphase.Date(*c.StartDate), campaignphase.Date(*c.EndDate)
-	}
+	s := spanOf(c, today)
+	k.dated, k.start, k.end = s.dated, s.start, s.end
 	for i := range posts {
 		p := &posts[i]
 		if p.ScheduledAt == nil {

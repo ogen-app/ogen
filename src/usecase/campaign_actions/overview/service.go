@@ -148,8 +148,9 @@ func (s *Service) Overview(ctx context.Context, campaignID string) (*Overview, e
 		}
 	}
 
-	ov := buildOverview(campaign, posts, names)
-	ov.GeneratedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	ov := buildOverview(campaign, posts, names, now)
+	ov.GeneratedAt = now
 	if err := s.problems(ctx, ov, campaign, posts); err != nil {
 		return nil, err
 	}
@@ -186,8 +187,9 @@ func (s *Service) problems(ctx context.Context, ov *Overview, c *models.Campaign
 }
 
 // buildOverview is the pure aggregation (no I/O), unit-testable with hand-built
-// inputs. GeneratedAt is stamped by the caller.
-func buildOverview(campaign *models.Campaign, posts []models.Post, platformNames map[string]string) *Overview {
+// inputs; now places the goal's current period. GeneratedAt is stamped by the
+// caller.
+func buildOverview(campaign *models.Campaign, posts []models.Post, platformNames map[string]string, now time.Time) *Overview {
 	typeName := campaign.CampaignTypeID
 	var phaseDefs []models.CampaignTypePhase
 	if campaign.CampaignType != nil {
@@ -237,8 +239,7 @@ func buildOverview(campaign *models.Campaign, posts []models.Post, platformNames
 			PostCount: phaseCount[ph.ID],
 		}
 		if w, ok := windowByPhase[ph.ID]; ok {
-			s, e := w.Start.Format(time.DateOnly), w.End.Format(time.DateOnly)
-			info.StartDate, info.EndDate = &s, &e
+			info.StartDate, info.EndDate = w.Dates()
 		}
 		phases = append(phases, info)
 	}
@@ -263,15 +264,17 @@ func buildOverview(campaign *models.Campaign, posts []models.Post, platformNames
 			ByPlatform:               platformBuckets(platformCount, platformNames),
 			ByContentType:            slugBuckets(typeCount),
 		},
-		Goal: buildGoalProgress(campaign, posts),
+		Goal: buildGoalProgress(campaign, posts, now),
 	}
 }
 
 // buildGoalProgress computes the goal recap: per-period buckets of
 // committed posts (scheduled/published, keyed by scheduled_at) against the
-// per-period target, plus overall reached/percent and a trailing streak.
+// per-period target, plus overall reached/percent, a trailing streak and the
+// period now falls in. A campaign with no end date is measured from its
+// start through the current period, which its reached/percent describe.
 // Returns nil when the campaign has no positive per-period target.
-func buildGoalProgress(campaign *models.Campaign, posts []models.Post) *GoalProgress {
+func buildGoalProgress(campaign *models.Campaign, posts []models.Post, now time.Time) *GoalProgress {
 	if campaign.EstimatedPostCount == nil || *campaign.EstimatedPostCount <= 0 {
 		return nil
 	}
@@ -283,24 +286,76 @@ func buildGoalProgress(campaign *models.Campaign, posts []models.Post) *GoalProg
 		loc = time.UTC
 	}
 
-	windows := campaigngoal.Windows(cadence, campaign.StartDate, campaign.EndDate, loc)
-	achieved, total := countByWindow(posts, windows, loc)
 	gp := &GoalProgress{
 		Cadence:        cadence,
 		PostsPerPeriod: perPeriod,
-		Periods:        campaigngoal.Periods(cadence, campaign.StartDate, campaign.EndDate, loc),
-		TotalTarget:    campaigngoal.EffectiveCount(campaign.EstimatedPostCount, cadence, campaign.StartDate, campaign.EndDate, loc),
-		TotalAchieved:  total,
+		OpenEnded:      campaignphase.OpenEnded(campaign),
+		PublishedTotal: countPublished(posts),
 	}
+	var windows []campaigngoal.Window
+	if gp.OpenEnded {
+		windows = campaigngoal.Through(cadence, *campaign.StartDate, now, loc)
+	} else {
+		windows = campaigngoal.Windows(cadence, campaign.StartDate, campaign.EndDate, loc)
+		gp.Periods = new(campaigngoal.Periods(cadence, campaign.StartDate, campaign.EndDate, loc))
+		gp.TotalTarget = new(campaigngoal.EffectiveCount(campaign.EstimatedPostCount, cadence, campaign.StartDate, campaign.EndDate, loc))
+	}
+	achieved, total := countByWindow(posts, windows, loc)
+	gp.TotalAchieved = total
 	if len(windows) > 0 {
 		gp.Buckets = goalBuckets(windows, achieved, perPeriod)
 		gp.Streak = trailingStreak(gp.Buckets)
 	}
-	if gp.TotalTarget > 0 {
-		gp.Reached = total >= gp.TotalTarget
-		gp.Percent = goalPercent(total, gp.TotalTarget)
+	gp.Current = currentPeriod(windows, posts, perPeriod, now, loc)
+	switch {
+	case gp.OpenEnded && gp.Current != nil:
+		gp.Reached = gp.Current.Reached
+		gp.Percent = goalPercent(gp.Current.Published+gp.Current.Scheduled, perPeriod)
+	case gp.TotalTarget != nil && *gp.TotalTarget > 0:
+		gp.Reached = total >= *gp.TotalTarget
+		gp.Percent = goalPercent(total, *gp.TotalTarget)
 	}
 	return gp
+}
+
+// currentPeriod is the goal period holding now, its committed posts split
+// into published and scheduled; nil when now is in none of the windows.
+func currentPeriod(windows []campaigngoal.Window, posts []models.Post, perPeriod int, now time.Time, loc *time.Location) *GoalPeriod {
+	i := slices.IndexFunc(windows, func(w campaigngoal.Window) bool { return inWindow(w, now, loc) })
+	if i < 0 {
+		return nil
+	}
+	w := windows[i]
+	cur := &GoalPeriod{Index: i + 1, Label: w.Label, Start: w.Start, End: w.End, Target: perPeriod}
+	for _, p := range posts {
+		if !isCommitted(p.Status) || p.ScheduledAt == nil || !inWindow(w, *p.ScheduledAt, loc) {
+			continue
+		}
+		if p.Status == models.PostStatusPublished {
+			cur.Published++
+		} else {
+			cur.Scheduled++
+		}
+	}
+	cur.Reached = cur.Published+cur.Scheduled >= perPeriod
+	return cur
+}
+
+// inWindow reports whether t falls in the half-open window, read in loc.
+func inWindow(w campaigngoal.Window, t time.Time, loc *time.Location) bool {
+	at := t.In(loc)
+	return !at.Before(w.Start) && at.Before(w.End)
+}
+
+// countPublished counts the published posts.
+func countPublished(posts []models.Post) int {
+	n := 0
+	for _, p := range posts {
+		if p.Status == models.PostStatusPublished {
+			n++
+		}
+	}
+	return n
 }
 
 // countByWindow counts committed, dated posts per window and in total.
@@ -316,9 +371,8 @@ func countByWindow(posts []models.Post, windows []campaigngoal.Window, loc *time
 			total++
 			continue
 		}
-		at := p.ScheduledAt.In(loc)
 		if i := slices.IndexFunc(windows, func(w campaigngoal.Window) bool {
-			return !at.Before(w.Start) && at.Before(w.End)
+			return inWindow(w, *p.ScheduledAt, loc)
 		}); i >= 0 {
 			achieved[i]++
 			total++

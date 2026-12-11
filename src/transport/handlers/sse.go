@@ -72,8 +72,8 @@ func streamFlow(c *fiber.Ctx, run func(emit sseEmit)) {
 type flowErrorPayload struct {
 	Message string `json:"message"`
 	Code    int    `json:"code"`
-	// Reason names a conflict the client draws its own way, e.g.
-	// offer_expired; empty for any other error.
+	// Reason names an error the client words its own way, e.g.
+	// offer_expired or end_date_required; empty for any other error.
 	Reason string `json:"reason,omitempty"`
 	// Offer is, on an offer_answered or offer_expired conflict, the offer
 	// as it stands, so its card can settle.
@@ -81,10 +81,15 @@ type flowErrorPayload struct {
 }
 
 // flowError classifies an AI-flow failure: the flow's validation error V is a
-// 400, its model-call error A a 502, anything else a 500 carrying err's text.
+// 400, carrying its Reason when it has one, its model-call error A a 502,
+// anything else a 500 carrying err's text.
 func flowError[V, A error](err error) flowErrorPayload {
 	if ve, ok := errors.AsType[V](err); ok {
-		return flowErrorPayload{Message: ve.Error(), Code: fiber.StatusBadRequest}
+		p := flowErrorPayload{Message: ve.Error(), Code: fiber.StatusBadRequest}
+		if r, ok := any(ve).(interface{ Reason() string }); ok {
+			p.Reason = r.Reason()
+		}
+		return p
 	}
 	if ae, ok := errors.AsType[A](err); ok {
 		return flowErrorPayload{Message: ae.Error(), Code: fiber.StatusBadGateway}

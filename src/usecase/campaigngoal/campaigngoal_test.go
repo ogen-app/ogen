@@ -56,6 +56,8 @@ func TestPeriods(t *testing.T) {
 		{"week single day", CadenceWeek, d(2026, 9, 1), d(2026, 9, 1), 1},
 		{"month across year boundary", CadenceMonth, d(2025, 12, 15), d(2026, 2, 3), 3},
 		{"missing dates → 1", CadenceWeek, nil, nil, 1},
+		{"no end date, weekly → the 4-week horizon", CadenceWeek, d(2026, 9, 1), nil, 4},
+		{"no end date, monthly → the 1-month horizon", CadenceMonth, d(2026, 9, 1), nil, 1},
 		{"end before start → 1", CadenceWeek, d(2026, 9, 10), d(2026, 9, 1), 1},
 		{"unknown cadence → 1", "day", d(2026, 6, 1), d(2026, 7, 31), 1},
 	}
@@ -80,6 +82,7 @@ func TestEffectiveCount(t *testing.T) {
 		{"nil count → 0", nil, CadenceMonth, d(2026, 6, 1), d(2026, 7, 31), 0},
 		{"zero count → 0", new(0), CadenceMonth, d(2026, 6, 1), d(2026, 7, 31), 0},
 		{"missing dates → count×1", new(10), CadenceMonth, nil, nil, 10},
+		{"no end date, 5/week → 4 weeks' worth", new(5), CadenceWeek, d(2026, 6, 1), nil, 20},
 	}
 	for _, c := range cases {
 		if got := EffectiveCount(c.perPeriod, c.cadence, c.start, c.end, time.UTC); got != c.want {
@@ -132,5 +135,70 @@ func TestWindowsMonthly(t *testing.T) {
 func TestWindowsMissingDates(t *testing.T) {
 	if ws := Windows(CadenceWeek, nil, d(2026, 7, 31), time.UTC); ws != nil {
 		t.Errorf("expected nil windows for missing start, got %v", ws)
+	}
+}
+
+func TestHorizon(t *testing.T) {
+	cases := []struct {
+		name    string
+		cadence string
+		from    *time.Time
+		want    *time.Time
+	}{
+		{"weekly: four weeks, inclusive", CadenceWeek, d(2026, 12, 11), d(2027, 1, 7)},
+		{"monthly: the day before the same day next month", CadenceMonth, d(2026, 12, 11), d(2027, 1, 10)},
+		{"monthly from the 31st clamps to the short month", CadenceMonth, d(2027, 1, 31), d(2027, 2, 27)},
+		{"unknown cadence plans a month", "day", d(2026, 6, 1), d(2026, 6, 30)},
+	}
+	for _, c := range cases {
+		if got := Horizon(c.cadence, *c.from); !got.Equal(*c.want) {
+			t.Errorf("%s: Horizon = %s, want %s", c.name, got.Format(time.DateOnly), c.want.Format(time.DateOnly))
+		}
+	}
+}
+
+func TestPlanWindow(t *testing.T) {
+	today := *d(2026, 12, 11)
+	cases := []struct {
+		name       string
+		cadence    string
+		start, end *time.Time
+		from, to   *time.Time
+		ok         bool
+	}{
+		{"dated: the campaign's own dates", CadenceWeek, d(2026, 6, 1), d(2027, 6, 1), d(2026, 6, 1), d(2027, 6, 1), true},
+		{"open-ended, launched: from today", CadenceWeek, d(2026, 4, 18), nil, d(2026, 12, 11), d(2027, 1, 7), true},
+		{"open-ended, not launched: from the start", CadenceMonth, d(2026, 12, 20), nil, d(2026, 12, 20), d(2027, 1, 19), true},
+		{"no start date", CadenceWeek, nil, d(2027, 6, 1), nil, nil, false},
+	}
+	for _, c := range cases {
+		from, to, ok := PlanWindow(c.cadence, c.start, c.end, today)
+		if ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v", c.name, ok, c.ok)
+			continue
+		}
+		if ok && (!from.Equal(*c.from) || !to.Equal(*c.to)) {
+			t.Errorf("%s: window = %s..%s, want %s..%s", c.name,
+				from.Format(time.DateOnly), to.Format(time.DateOnly), c.from.Format(time.DateOnly), c.to.Format(time.DateOnly))
+		}
+	}
+}
+
+func TestThrough(t *testing.T) {
+	ws := Through(CadenceWeek, *d(2026, 4, 18), *d(2026, 5, 3), time.UTC) // day 16 → week 3
+	if len(ws) != 3 {
+		t.Fatalf("got %d windows, want 3", len(ws))
+	}
+	if last := ws[2]; !last.Start.Equal(*d(2026, 5, 2)) || !last.End.Equal(*d(2026, 5, 9)) {
+		t.Errorf("current week = [%v,%v), want the whole [2026-05-02, 2026-05-09)", last.Start, last.End)
+	}
+
+	ms := Through(CadenceMonth, *d(2026, 4, 18), *d(2026, 6, 3), time.UTC)
+	if len(ms) != 3 || !ms[2].End.Equal(*d(2026, 7, 1)) || ms[2].Label != "Jun 2026" {
+		t.Errorf("monthly through Jun 3 = %v, want Apr..Jun with June whole", ms)
+	}
+
+	if ws := Through(CadenceWeek, *d(2026, 4, 18), *d(2026, 4, 17), time.UTC); ws != nil {
+		t.Errorf("before launch = %v, want nil", ws)
 	}
 }

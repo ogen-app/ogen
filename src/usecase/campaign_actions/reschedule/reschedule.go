@@ -14,6 +14,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/campaignphase"
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/usecase/campaigngoal"
 	"github.com/ogen-app/ogen/src/usecase/scheduling"
 )
 
@@ -33,23 +34,34 @@ func Eligible(status models.PostStatus) bool {
 	return slices.Contains(EligibleStatuses, status)
 }
 
-// Plan returns a new publish date for every eligible post. It returns nil when
-// the campaign has no start/end dates (the caller should ask the user to set
-// them first). Ordering is deterministic so runs are stable.
-func Plan(campaign *models.Campaign, posts []models.Post) []Assignment {
-	if campaign == nil || campaign.StartDate == nil || campaign.EndDate == nil {
+// Plan returns a new publish date for every eligible post. A campaign with
+// no end date spreads them over the horizon a plan covers from the later of
+// its start and today, the calendar date in its timezone at midnight UTC. It
+// returns nil when the campaign has no start date, or no end date and more
+// than one phase (the caller should ask the user to set the dates first).
+// Ordering is deterministic so runs are stable.
+func Plan(campaign *models.Campaign, posts []models.Post, today time.Time) []Assignment {
+	if campaign == nil || campaignphase.NeedsEndDate(campaign) {
 		return nil
 	}
-	start, end := campaignphase.Date(*campaign.StartDate), campaignphase.Date(*campaign.EndDate)
+	cadence := cmp.Or(campaign.GoalCadence, campaigngoal.DefaultCadence)
+	start, end, ok := campaigngoal.PlanWindow(cadence, campaign.StartDate, campaign.EndDate, today)
+	if !ok {
+		return nil
+	}
 	enabled := scheduling.EnabledWeekdays(campaign.PublishingDays)
 
 	// Each phase's slice is the campaign's effective phase plan — its
-	// manual plan when set, else the even split of the dates.
+	// manual plan when set, else the even split of the dates. A phase with
+	// no end takes the whole plan window.
 	phases := campaignphase.SortedPhases(campaign)
 	windows, _ := campaignphase.Resolve(campaign)
 	windowByPhase := make(map[string][2]time.Time, len(windows))
 	for _, w := range windows {
 		windowByPhase[w.Phase.ID] = [2]time.Time{w.Start, w.End}
+		if w.Open() {
+			windowByPhase[w.Phase.ID] = [2]time.Time{start, end}
+		}
 	}
 	known := make(map[string]bool, len(phases))
 	for _, ph := range phases {

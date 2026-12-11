@@ -42,6 +42,9 @@ Language: {{.Language}}
 {{.BrandBlock}}
 
 Date Range: {{.StartDate}} — {{.EndDate}} ({{.DayCount}} days)
+{{- if .OpenEnded}}
+The campaign is ongoing with no end date; this range is only the stretch this plan covers. Plan it as one part of a steady, continuing presence, not as a campaign that wraps up at the end of the range.
+{{- end}}
 {{- if and .Batch .Batch.Series}}
 
 This request is the series "{{.Batch.Series.Name}}", a recurring kind of post this campaign runs on a rhythm. Every post is one episode of it, each on a fresh subject.

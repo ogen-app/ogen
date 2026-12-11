@@ -152,6 +152,9 @@ func draftPostOutcome(r *DraftPostResult) outcome {
 
 func datesOutcome(r *DatesResult) outcome {
 	explanation := fmt.Sprintf("Updated the campaign dates to %s – %s.", r.StartDate, r.EndDate)
+	if r.EndDate == "" {
+		explanation = fmt.Sprintf("The campaign now starts %s and runs on with no end date.", r.StartDate)
+	}
 	if r.PostsOutsideRange > 0 {
 		explanation += fmt.Sprintf(" %d draft/ready post(s) now fall outside the new range — want me to redistribute them?", r.PostsOutsideRange)
 	}

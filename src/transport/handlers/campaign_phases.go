@@ -20,6 +20,7 @@ import (
 const (
 	codeCampaignTypeLocked         = "campaign_type_locked"
 	codeCampaignUnscheduled        = "campaign_unscheduled"
+	codeCampaignOpenEnded          = "campaign_open_ended"
 	codeInvalidPhasePlan           = "invalid_phase_plan"
 	codeInvalidCampaignTypePhaseID = "invalid_campaign_type_phase_id"
 	codePhaseInUse                 = "phase_in_use"
@@ -74,9 +75,11 @@ func (h *CampaignPhasesHandler) Register(app *fiber.App) {
 type campaignPhasePlan struct {
 	CampaignID     string `json:"campaign_id"`
 	CampaignTypeID string `json:"campaign_type_id"`
-	// Source is derived (even split of the campaign dates), manual (user-edited)
-	// or unscheduled (the campaign has no dates, so the phases have none).
-	Source     campaignphase.Source `json:"source" enums:"derived,manual,unscheduled"`
+	// Source is derived (even split of the campaign dates), manual (user-edited),
+	// unscheduled (the campaign has no start date, so the phases have no dates)
+	// or open_ended (no end date: a single phase runs from the start date with
+	// end_date null, a type with more phases has no dates).
+	Source     campaignphase.Source `json:"source" enums:"derived,manual,unscheduled,open_ended"`
 	TypeLocked bool                 `json:"type_locked"`
 	Phases     []campaignPhaseEntry `json:"phases"`
 }
@@ -110,7 +113,8 @@ type campaignPhaseWindowInput struct {
 // @Description  Returns each phase of the campaign's type with its inclusive date window and post count (CON-166).
 // @Description  With no stored plan the windows are derived: the campaign's start/end dates split evenly across
 // @Description  the phases (remainder days to the earliest) — the same windows content generation uses.
-// @Description  source is "unscheduled" (and the dates null) while the campaign has no dates.
+// @Description  source is "unscheduled" (and the dates null) while the campaign has no start date, and
+// @Description  "open_ended" when it has no end date: a single phase then runs from the start date with end_date null.
 // @Tags         campaigns
 // @Produce      json
 // @Security     CookieAuth
@@ -133,7 +137,8 @@ func (h *CampaignPhasesHandler) Get(c *fiber.Ctx) error {
 // @Description  window per phase of the campaign's type, contiguous in phase order (each starts the day after the
 // @Description  previous ends — no gaps or overlaps), the first starting on start_date and the last ending on
 // @Description  end_date. Content generation then plans posts into these windows. 400 invalid_phase_plan names
-// @Description  the first offending phase; 409 campaign_unscheduled when the campaign has no dates.
+// @Description  the first offending phase; 409 campaign_unscheduled when the campaign has no dates, and
+// @Description  409 campaign_open_ended when it has no end date, so its phases have no range to split.
 // @Tags         campaigns
 // @Accept       json
 // @Produce      json
@@ -154,6 +159,9 @@ func (h *CampaignPhasesHandler) Put(c *fiber.Ctx) error {
 	campaign, err := h.repo.GetByID(reqCtx(c), c.Params("id"))
 	if err != nil {
 		return notFound(err, "campaign not found")
+	}
+	if campaignphase.OpenEnded(campaign) {
+		return rejectCoded(c, fiber.StatusConflict, codeCampaignOpenEnded, campaignphase.ErrOpenEnded.Error(), nil)
 	}
 	if campaign.StartDate == nil || campaign.EndDate == nil {
 		return rejectCoded(c, fiber.StatusConflict, codeCampaignUnscheduled, campaignphase.ErrUnscheduled.Error(), nil)
@@ -257,8 +265,7 @@ func buildPhasePlan(campaign *models.Campaign, counts map[string]int) campaignPh
 			PostCount: counts[ph.ID],
 		}
 		if w, ok := byPhase[ph.ID]; ok {
-			s, en := w.Start.Format(time.DateOnly), w.End.Format(time.DateOnly)
-			e.StartDate, e.EndDate = &s, &en
+			e.StartDate, e.EndDate = w.Dates()
 		}
 		out.Phases = append(out.Phases, e)
 	}

@@ -123,10 +123,10 @@ func TestToolRefusals(t *testing.T) {
 		input  map[string]any
 		reason string
 	}{
-		{"no dates given", "setCampaignDates", map[string]any{}, "give a new start or end date"},
+		{"no dates given", "setCampaignDates", map[string]any{}, "give a new start or end date, or clear the end date"},
 		{"bad start", "setCampaignDates", map[string]any{"startDate": "next monday"}, "startDate must be an ISO date (YYYY-MM-DD)"},
 		{"start after end", "setCampaignDates", map[string]any{"startDate": "2026-02-10", "endDate": "2026-02-01"}, "the start date must be before the end date"},
-		{"redistribute without dates", "redistributePosts", map[string]any{}, "set the campaign's start and end dates first, then I can redistribute the posts"},
+		{"redistribute without dates", "redistributePosts", map[string]any{}, "set the campaign's start date first, then I can redistribute the posts"},
 		{"empty asset question", "askCampaignAssets", map[string]any{"query": "  "}, "ask a question about the campaign's assets"},
 	}
 	for _, tc := range cases {

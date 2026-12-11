@@ -29,7 +29,7 @@ func TestRedistributeMoves(t *testing.T) {
 		{ID: "kept", Status: models.PostStatusDraft, ScheduledAt: &onDate},
 	}
 
-	batch, phaseOf := redistributeMoves(c, posts)
+	batch, phaseOf := redistributeMoves(c, posts, time.Now())
 	var ids []string
 	var at []time.Time
 	for _, m := range batch {

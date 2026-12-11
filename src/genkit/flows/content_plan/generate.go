@@ -53,20 +53,28 @@ type planScope struct {
 // resolveScope returns the full-campaign scope, or tgt's when targeting. The
 // full plan generates estimated_post_count posts per goal_cadence period
 // times the periods the campaign spans; 0 lets the model decide the count.
-func resolveScope(campaign *models.Campaign, tgt *targeting) planScope {
+// A campaign with no end date plans the goal's horizon from the later of its
+// start and today.
+func resolveScope(campaign *models.Campaign, tgt *targeting, now time.Time) planScope {
 	if tgt != nil {
 		return planScope{count: tgt.count, phases: tgt.phases, start: tgt.windowStart, end: tgt.windowEnd}
 	}
 	loc, _ := settings.ResolveTimezone(campaign.Timezone)
-	return planScope{
+	scope := planScope{
 		count: campaigngoal.EffectiveCount(
 			campaign.EstimatedPostCount, campaign.GoalCadence,
 			campaign.StartDate, campaign.EndDate, loc,
 		),
 		phases: campaignPhases(campaign),
 		start:  *campaign.StartDate,
-		end:    *campaign.EndDate,
 	}
+	if campaign.EndDate != nil {
+		scope.end = *campaign.EndDate
+		return scope
+	}
+	cadence := cmp.Or(campaign.GoalCadence, campaigngoal.DefaultCadence)
+	scope.start, scope.end, _ = campaigngoal.PlanWindow(cadence, campaign.StartDate, nil, campaigngoal.Today(now, loc))
+	return scope
 }
 
 // seriesRuns is the campaign's series runs that claim plan slots, each with
@@ -207,7 +215,7 @@ func generatePosts(
 	onEvent OnEventFunc,
 	tgt *targeting,
 ) ([]DraftPost, []string, error) {
-	scope := resolveScope(campaign, tgt)
+	scope := resolveScope(campaign, tgt, time.Now())
 	runs, warnings := seriesRuns(ctx, repos, campaign, scope, tgt != nil)
 	brandBlock, brandVoiceID := resolveBrand(ctx, repos, campaign, platforms)
 	data := contentPlanTemplateData{
@@ -224,6 +232,7 @@ func generatePosts(
 		StartDate:               scope.start.Format(time.DateOnly),
 		EndDate:                 scope.end.Format(time.DateOnly),
 		DayCount:                int(scope.end.Sub(scope.start).Hours() / 24),
+		OpenEnded:               campaign.EndDate == nil,
 		EstimatedPostCount:      scope.count,
 		Platforms:               platforms,
 		Assets:                  assets,

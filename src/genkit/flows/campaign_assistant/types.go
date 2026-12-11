@@ -100,7 +100,7 @@ type AskCite struct {
 // DatesResult summarises a setCampaignDates tool invocation.
 type DatesResult struct {
 	StartDate         string `json:"startDate"`
-	EndDate           string `json:"endDate"`
+	EndDate           string `json:"endDate"`           // empty when the campaign has no end date
 	PostsOutsideRange int    `json:"postsOutsideRange"` // eligible posts now dated outside the new range
 	// UndoID reverses the change via POST /api/assistant/actions/:id/undo;
 	// empty when the change could not be logged.
@@ -393,7 +393,7 @@ type AssetsUsedEventPayload struct {
 // DatesUpdatedEventPayload is emitted once the campaign's dates are saved.
 type DatesUpdatedEventPayload struct {
 	StartDate         string `json:"startDate"`
-	EndDate           string `json:"endDate"`
+	EndDate           string `json:"endDate"` // empty when the campaign has no end date
 	PostsOutsideRange int    `json:"postsOutsideRange"`
 	UndoID            string `json:"undoId,omitempty"`
 }

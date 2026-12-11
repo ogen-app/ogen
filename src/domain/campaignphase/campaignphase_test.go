@@ -94,9 +94,44 @@ func TestResolve_DerivedWhenNoStoredPlan(t *testing.T) {
 }
 
 func TestResolve_Unscheduled(t *testing.T) {
-	ws, src := Resolve(campaign("2026-01-01", ""))
+	ws, src := Resolve(campaign("", "2026-01-10"))
 	if src != SourceUnscheduled || ws != nil {
 		t.Fatalf("got %v %s, want nil unscheduled", ws, src)
+	}
+}
+
+func TestResolve_OpenEnded(t *testing.T) {
+	// A multi-phase type can't be split over an endless range.
+	multi := campaign("2026-01-01", "")
+	if ws, src := Resolve(multi); src != SourceOpenEnded || ws != nil {
+		t.Fatalf("multi-phase: got %v %s, want nil open_ended", ws, src)
+	}
+	if !NeedsEndDate(multi) {
+		t.Error("multi-phase open-ended campaign must need an end date")
+	}
+
+	// A single phase runs from the start with no end; a stored plan is ignored.
+	single := campaign("2026-01-01", "")
+	single.CampaignType.Phases = single.CampaignType.Phases[1:2]
+	single.PhaseWindows = stored([3]string{"p1", "2026-01-01", "2026-01-05"})
+	ws, src := Resolve(single)
+	if src != SourceOpenEnded || len(ws) != 1 || ws[0].Phase.ID != "p1" || !ws[0].Start.Equal(day("2026-01-01")) || !ws[0].Open() {
+		t.Fatalf("single-phase: got %v %s, want one open p1 window from 2026-01-01", ws, src)
+	}
+	if NeedsEndDate(single) {
+		t.Error("single-phase open-ended campaign must not need an end date")
+	}
+	if !ws[0].Contains(day("2030-06-01")) || ws[0].Contains(day("2025-12-31")) {
+		t.Error("an open window holds every day from its start on, none before")
+	}
+	if ph, ok := PhaseAt(single, day("2027-03-01")); !ok || ph.ID != "p1" {
+		t.Errorf("PhaseAt = %v %v, want p1", ph, ok)
+	}
+	if _, err := Validate(single, nil); !errors.Is(err, ErrOpenEnded) {
+		t.Errorf("Validate = %v, want ErrOpenEnded", err)
+	}
+	if _, ok := Rebound(single, single.PhaseWindows); ok {
+		t.Error("a stored plan can't be re-anchored to a campaign with no end date")
 	}
 }
 

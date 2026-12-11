@@ -4840,7 +4840,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Returns each phase of the campaign's type with its inclusive date window and post count (CON-166).\nWith no stored plan the windows are derived: the campaign's start/end dates split evenly across\nthe phases (remainder days to the earliest) — the same windows content generation uses.\nsource is \"unscheduled\" (and the dates null) while the campaign has no dates.",
+                "description": "Returns each phase of the campaign's type with its inclusive date window and post count (CON-166).\nWith no stored plan the windows are derived: the campaign's start/end dates split evenly across\nthe phases (remainder days to the earliest) — the same windows content generation uses.\nsource is \"unscheduled\" (and the dates null) while the campaign has no start date, and\n\"open_ended\" when it has no end date: a single phase then runs from the start date with end_date null.",
                 "produces": [
                     "application/json"
                 ],
@@ -4890,7 +4890,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Replaces the campaign's phase windows with a manual plan (CON-166). The plan must hold exactly one\nwindow per phase of the campaign's type, contiguous in phase order (each starts the day after the\nprevious ends — no gaps or overlaps), the first starting on start_date and the last ending on\nend_date. Content generation then plans posts into these windows. 400 invalid_phase_plan names\nthe first offending phase; 409 campaign_unscheduled when the campaign has no dates.",
+                "description": "Replaces the campaign's phase windows with a manual plan (CON-166). The plan must hold exactly one\nwindow per phase of the campaign's type, contiguous in phase order (each starts the day after the\nprevious ends — no gaps or overlaps), the first starting on start_date and the last ending on\nend_date. Content generation then plans posts into these windows. 400 invalid_phase_plan names\nthe first offending phase; 409 campaign_unscheduled when the campaign has no dates, and\n409 campaign_open_ended when it has no end date, so its phases have no range to split.",
                 "consumes": [
                     "application/json"
                 ],
@@ -17007,12 +17007,14 @@ const docTemplate = `{
             "enum": [
                 "derived",
                 "manual",
-                "unscheduled"
+                "unscheduled",
+                "open_ended"
             ],
             "x-enum-varnames": [
                 "SourceDerived",
                 "SourceManual",
-                "SourceUnscheduled"
+                "SourceUnscheduled",
+                "SourceOpenEnded"
             ]
         },
         "entitlements.EntitlementValue": {
@@ -18273,11 +18275,12 @@ const docTemplate = `{
                     }
                 },
                 "source": {
-                    "description": "Source is derived (even split of the campaign dates), manual (user-edited)\nor unscheduled (the campaign has no dates, so the phases have none).",
+                    "description": "Source is derived (even split of the campaign dates), manual (user-edited),\nunscheduled (the campaign has no start date, so the phases have no dates)\nor open_ended (no end date: a single phase runs from the start date with\nend_date null, a type with more phases has no dates).",
                     "enum": [
                         "derived",
                         "manual",
-                        "unscheduled"
+                        "unscheduled",
+                        "open_ended"
                     ],
                     "allOf": [
                         {
@@ -25923,6 +25926,36 @@ const docTemplate = `{
                 }
             }
         },
+        "overview.GoalPeriod": {
+            "type": "object",
+            "properties": {
+                "end": {
+                    "type": "string"
+                },
+                "index": {
+                    "description": "1-based, as in Buckets",
+                    "type": "integer"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "published": {
+                    "type": "integer"
+                },
+                "reached": {
+                    "type": "boolean"
+                },
+                "scheduled": {
+                    "type": "integer"
+                },
+                "start": {
+                    "type": "string"
+                },
+                "target": {
+                    "type": "integer"
+                }
+            }
+        },
         "overview.GoalProgress": {
             "type": "object",
             "properties": {
@@ -25936,6 +25969,18 @@ const docTemplate = `{
                     "description": "\"week\" | \"month\"",
                     "type": "string"
                 },
+                "current": {
+                    "description": "Current is the period today falls in; null before the campaign starts\nand after it ends.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/overview.GoalPeriod"
+                        }
+                    ]
+                },
+                "openEnded": {
+                    "description": "OpenEnded is set when the campaign has no end date.",
+                    "type": "boolean"
+                },
                 "percent": {
                     "description": "0..100, capped",
                     "type": "integer"
@@ -25945,6 +25990,10 @@ const docTemplate = `{
                 },
                 "postsPerPeriod": {
                     "description": "= estimated_post_count",
+                    "type": "integer"
+                },
+                "publishedTotal": {
+                    "description": "PublishedTotal counts the campaign's published posts.",
                     "type": "integer"
                 },
                 "reached": {
@@ -26579,6 +26628,10 @@ const docTemplate = `{
                 "cadence": {
                     "type": "string"
                 },
+                "openEnded": {
+                    "description": "OpenEnded is set when the campaign has no end date: Periods and\nTarget then cover the next few periods a plan reaches, not the whole\ncampaign.",
+                    "type": "boolean"
+                },
                 "perPeriod": {
                     "type": "integer"
                 },
@@ -26594,7 +26647,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "planned": {
-                    "description": "Planned counts the posts already in the campaign that could still\npublish: everything but failed and not-published.",
+                    "description": "Planned counts the posts already in the campaign that could still\npublish: everything but failed and not-published, and, with no end\ndate, published too, as those are behind it.",
                     "type": "integer"
                 },
                 "room": {
@@ -26602,7 +26655,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "target": {
-                    "description": "Target is the posts the whole campaign aims for.",
+                    "description": "Target is the posts the campaign aims for over Periods.",
                     "type": "integer"
                 },
                 "unknown": {

@@ -15,6 +15,9 @@ func dateUTC(y int, m time.Month, day int) time.Time {
 	return time.Date(y, m, day, 9, 0, 0, 0, time.UTC)
 }
 
+// testNow is the overview's clock: in week 2 of the goal tests' campaign.
+var testNow = dateUTC(2026, 6, 10)
+
 func sampleCampaign() *models.Campaign {
 	return &models.Campaign{
 		ID:             "camp-1",
@@ -55,7 +58,7 @@ func TestBuildOverview_DistributionAndReconciliation(t *testing.T) {
 	}
 	names := map[string]string{"pl1": "LinkedIn", "pl2": "X"}
 
-	ov := buildOverview(sampleCampaign(), posts, names)
+	ov := buildOverview(sampleCampaign(), posts, names, testNow)
 
 	if ov.Type != "Awareness" {
 		t.Fatalf("Type = %q, want Awareness", ov.Type)
@@ -133,7 +136,7 @@ func TestBuildOverview_StalePhaseCountsAsUnassigned(t *testing.T) {
 		{ID: "a", CampaignTypePhaseID: new("p1"), PlatformID: "pl1", PlatformPostType: "text-post", Status: models.PostStatusDraft},
 		{ID: "b", CampaignTypePhaseID: new("deleted-phase"), PlatformID: "pl1", PlatformPostType: "text-post", Status: models.PostStatusDraft},
 	}
-	ov := buildOverview(sampleCampaign(), posts, nil)
+	ov := buildOverview(sampleCampaign(), posts, nil, testNow)
 	if ov.Phases[0].PostCount != 1 {
 		t.Fatalf("p1 count = %d, want 1", ov.Phases[0].PostCount)
 	}
@@ -144,7 +147,7 @@ func TestBuildOverview_StalePhaseCountsAsUnassigned(t *testing.T) {
 }
 
 func TestBuildOverview_EmptyCampaign(t *testing.T) {
-	ov := buildOverview(sampleCampaign(), nil, nil)
+	ov := buildOverview(sampleCampaign(), nil, nil, testNow)
 	if ov.TotalPosts != 0 {
 		t.Fatalf("TotalPosts = %d, want 0", ov.TotalPosts)
 	}
@@ -162,7 +165,7 @@ func TestBuildOverview_NoCampaignType(t *testing.T) {
 	posts := []models.Post{
 		{ID: "a", CampaignTypePhaseID: new("p1"), PlatformID: "pl1", PlatformPostType: "text-post", Status: models.PostStatusDraft},
 	}
-	ov := buildOverview(c, posts, nil)
+	ov := buildOverview(c, posts, nil, testNow)
 	if ov.Type != "type-1" {
 		t.Fatalf("Type should fall back to CampaignTypeID, got %q", ov.Type)
 	}
@@ -225,11 +228,11 @@ func TestBuildGoalProgress_WeeklyBucketsAndTotals(t *testing.T) {
 		{ID: "5", Status: models.PostStatusScheduled, ScheduledAt: nil},                                      // no date
 	}
 
-	gp := buildGoalProgress(c, posts)
+	gp := buildGoalProgress(c, posts, testNow)
 	if gp == nil {
 		t.Fatal("expected goal progress, got nil")
 	}
-	if gp.Cadence != "week" || gp.PostsPerPeriod != 2 || gp.Periods != 2 || gp.TotalTarget != 4 {
+	if gp.Cadence != "week" || gp.PostsPerPeriod != 2 || *gp.Periods != 2 || *gp.TotalTarget != 4 {
 		t.Fatalf("header = %+v, want week/2/2/4", gp)
 	}
 	if gp.TotalAchieved != 3 || gp.Reached || gp.Percent != 75 {
@@ -259,7 +262,7 @@ func TestBuildGoalProgress_StreakAndReached(t *testing.T) {
 		{ID: "3", Status: models.PostStatusScheduled, ScheduledAt: new(dateUTC(2026, 6, 9))},
 		{ID: "4", Status: models.PostStatusScheduled, ScheduledAt: new(dateUTC(2026, 6, 12))},
 	}
-	gp := buildGoalProgress(c, posts)
+	gp := buildGoalProgress(c, posts, testNow)
 	if gp.TotalAchieved != 4 || !gp.Reached || gp.Percent != 100 {
 		t.Fatalf("totals: achieved=%d reached=%v pct=%d, want 4/true/100", gp.TotalAchieved, gp.Reached, gp.Percent)
 	}
@@ -276,12 +279,12 @@ func TestBuildGoalProgress_MissingDates(t *testing.T) {
 		{ID: "2", Status: models.PostStatusPublished, ScheduledAt: nil},                      // committed but undated → excluded
 		{ID: "3", Status: models.PostStatusDraft},                                            // not committed → ignored
 	}
-	gp := buildGoalProgress(c, posts)
+	gp := buildGoalProgress(c, posts, testNow)
 	if gp == nil {
 		t.Fatal("expected goal progress with missing dates, got nil")
 	}
-	if gp.Periods != 1 || gp.TotalTarget != 3 {
-		t.Fatalf("periods=%d target=%d, want 1/3", gp.Periods, gp.TotalTarget)
+	if *gp.Periods != 1 || *gp.TotalTarget != 3 {
+		t.Fatalf("periods=%d target=%d, want 1/3", *gp.Periods, *gp.TotalTarget)
 	}
 	if len(gp.Buckets) != 0 {
 		t.Fatalf("no dates → no buckets, got %d", len(gp.Buckets))
@@ -291,8 +294,77 @@ func TestBuildGoalProgress_MissingDates(t *testing.T) {
 	}
 }
 
+func TestBuildGoalProgress_CurrentPeriodSplitsPublishedFromScheduled(t *testing.T) {
+	c := goalCampaign(3, "week",
+		time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC))
+	posts := []models.Post{
+		{ID: "1", Status: models.PostStatusPublished, ScheduledAt: new(dateUTC(2026, 6, 8))},  // week 2
+		{ID: "2", Status: models.PostStatusScheduled, ScheduledAt: new(dateUTC(2026, 6, 12))}, // week 2
+		{ID: "3", Status: models.PostStatusPublished, ScheduledAt: new(dateUTC(2026, 6, 2))},  // week 1
+		{ID: "4", Status: models.PostStatusDraft, ScheduledAt: new(dateUTC(2026, 6, 11))},     // not committed
+	}
+	gp := buildGoalProgress(c, posts, testNow)
+	cur := gp.Current
+	if cur == nil || cur.Index != 2 || cur.Label != "Week 2" || cur.Target != 3 || cur.Published != 1 || cur.Scheduled != 1 || cur.Reached {
+		t.Fatalf("current = %+v, want week 2 with 1 published, 1 scheduled of 3", cur)
+	}
+	if gp.PublishedTotal != 2 || gp.OpenEnded {
+		t.Fatalf("publishedTotal=%d openEnded=%v, want 2/false", gp.PublishedTotal, gp.OpenEnded)
+	}
+	if after := buildGoalProgress(c, posts, dateUTC(2026, 6, 20)); after.Current != nil {
+		t.Fatalf("after the campaign ends current = %+v, want nil", after.Current)
+	}
+}
+
+func TestBuildGoalProgress_OpenEnded(t *testing.T) {
+	count := 5
+	c := &models.Campaign{EstimatedPostCount: &count, GoalCadence: "week", StartDate: new(time.Date(2026, 4, 18, 0, 0, 0, 0, time.UTC))}
+	now := dateUTC(2026, 5, 3) // day 16: week 3, May 2 – May 8
+	posts := []models.Post{
+		{ID: "1", Status: models.PostStatusPublished, ScheduledAt: new(dateUTC(2026, 4, 20))}, // week 1
+		{ID: "2", Status: models.PostStatusPublished, ScheduledAt: new(dateUTC(2026, 5, 2))},  // week 3
+		{ID: "3", Status: models.PostStatusPublished, ScheduledAt: new(dateUTC(2026, 5, 3))},  // week 3
+		{ID: "4", Status: models.PostStatusScheduled, ScheduledAt: new(dateUTC(2026, 5, 6))},  // week 3
+		{ID: "5", Status: models.PostStatusScheduled, ScheduledAt: new(dateUTC(2026, 5, 20))}, // past the current week
+	}
+	gp := buildGoalProgress(c, posts, now)
+	if !gp.OpenEnded || gp.Periods != nil || gp.TotalTarget != nil {
+		t.Fatalf("header = open %v periods %v target %v, want open with null totals", gp.OpenEnded, gp.Periods, gp.TotalTarget)
+	}
+	if len(gp.Buckets) != 3 || !gp.Buckets[2].End.Equal(time.Date(2026, 5, 9, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("buckets = %+v, want weeks 1..3 with week 3 whole", gp.Buckets)
+	}
+	cur := gp.Current
+	if cur == nil || cur.Index != 3 || cur.Published != 2 || cur.Scheduled != 1 || cur.Reached {
+		t.Fatalf("current = %+v, want week 3 with 2 published, 1 scheduled", cur)
+	}
+	if gp.Reached || gp.Percent != 60 {
+		t.Fatalf("reached=%v percent=%d, want the current week's false/60", gp.Reached, gp.Percent)
+	}
+	if gp.PublishedTotal != 3 || gp.TotalAchieved != 4 {
+		t.Fatalf("publishedTotal=%d achieved=%d, want 3/4 (the post after this week isn't achieved yet)", gp.PublishedTotal, gp.TotalAchieved)
+	}
+
+	before := buildGoalProgress(c, nil, dateUTC(2026, 4, 9))
+	if before.Current != nil || len(before.Buckets) != 0 || before.Reached || before.Percent != 0 {
+		t.Fatalf("before launch = %+v, want no current period or buckets", before)
+	}
+}
+
+func TestBuildOverview_OpenEndedSinglePhaseHasNoPhaseEnd(t *testing.T) {
+	c := &models.Campaign{
+		StartDate:    new(time.Date(2026, 4, 18, 0, 0, 0, 0, time.UTC)),
+		CampaignType: &models.CampaignType{Phases: []models.CampaignTypePhase{{ID: "always", Name: "Always on", Sequence: 1}}},
+	}
+	ov := buildOverview(c, nil, nil, testNow)
+	if len(ov.Phases) != 1 || ov.Phases[0].StartDate == nil || *ov.Phases[0].StartDate != "2026-04-18" || ov.Phases[0].EndDate != nil {
+		t.Fatalf("phases = %+v, want one phase from 2026-04-18 with no end", ov.Phases)
+	}
+}
+
 func TestBuildGoalProgress_NoGoalWhenCountUnset(t *testing.T) {
-	if gp := buildGoalProgress(sampleCampaign(), nil); gp != nil {
+	if gp := buildGoalProgress(sampleCampaign(), nil, testNow); gp != nil {
 		t.Fatalf("expected nil goal when estimated_post_count is unset, got %+v", gp)
 	}
 }
