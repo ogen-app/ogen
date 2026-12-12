@@ -70,7 +70,7 @@ var _ = Describe("Post platform options", Ordered, func() {
 			accounts = append(accounts, models.SocialAccount{ID: id, Platform: "pinterest", ProfileID: "p_test",
 				Username: id, DisplayName: id, IsActive: true, RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now})
 		}
-		Expect(repository.NewSocialAccountRepository(db).ApplyPlan(tenantCtx(), accounts, nil, now)).To(Succeed())
+		Expect(repository.NewSocialAccountRepository(db).ApplyPlan(tenantCtx(), accounts, nil, now)).Error().NotTo(HaveOccurred())
 		Expect(postRepo.Create(tenantCtx(), &models.Post{
 			ID: "pin-1", CampaignID: "camp-1", PlatformID: pinterestID, PlatformPostType: "image-post",
 			Title: "Lemon pasta", Content: "hi", SocialAccountID: "acc-1",

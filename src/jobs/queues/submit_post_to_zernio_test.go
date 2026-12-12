@@ -327,8 +327,8 @@ func (r *fakeAccountRepo) GetActive(_ context.Context, profileID, id string) (*m
 	}
 	return nil, sql.ErrNoRows
 }
-func (r *fakeAccountRepo) ApplyPlan(context.Context, []models.SocialAccount, []string, time.Time) error {
-	return nil
+func (r *fakeAccountRepo) ApplyPlan(context.Context, []models.SocialAccount, []string, time.Time) ([]string, error) {
+	return nil, nil
 }
 func (r *fakeAccountRepo) UpdateSettings(context.Context, string, models.SocialAccountSettings) (bool, error) {
 	return false, nil

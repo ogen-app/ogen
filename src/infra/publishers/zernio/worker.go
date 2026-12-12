@@ -443,7 +443,8 @@ func (w *Worker) tick(ctx context.Context) error {
 	now := time.Now().UTC()
 	plan := Reconcile(remote, local, profileID, now)
 
-	if err := w.accounts.ApplyPlan(ctx, plan.Upserts, plan.SoftDeleteIDs, now); err != nil {
+	foreign, err := w.accounts.ApplyPlan(ctx, plan.Upserts, plan.SoftDeleteIDs, now)
+	if err != nil {
 		w.recordSyncStatus(ctx, err)
 		for _, ch := range plan.Changes {
 			if ch.Change == ChangeAttached {
@@ -458,8 +459,46 @@ func (w *Worker) tick(ctx context.Context) error {
 		return err
 	}
 
-	var added, updated, removed int
-	for _, ch := range plan.Changes {
+	added, updated, removed := w.announceChanges(ctx, profileID, plan.Changes, foreign)
+
+	if w.afterApply != nil {
+		if err := w.afterApply(ctx); err != nil {
+			slog.WarnContext(ctx, "after-sync step failed",
+				logging.AttrComponent, "zernio.worker",
+				"profile_id", profileID,
+				logging.AttrError, err)
+		}
+	}
+	w.refreshProfileMeta(ctx, profileID)
+	w.copyAvatars(ctx)
+
+	w.recordSyncStatus(ctx, nil)
+	w.publishSyncEvent(ctx, EventTypeSyncOK, fmt.Sprintf("upserts=%d soft_deletes=%d", len(plan.Upserts), len(plan.SoftDeleteIDs)))
+	slog.InfoContext(ctx, "sync ok",
+		logging.AttrComponent, "zernio.worker",
+		"profile_id", profileID,
+		"sync_tick_ms", time.Since(tickStart).Milliseconds(),
+		"accounts_added", added,
+		"accounts_updated", updated,
+		"accounts_removed", removed)
+	return nil
+}
+
+// announceChanges publishes an event per applied change, records usage for
+// new connections, and returns the added/updated/removed counts. An account
+// in foreign was not written because another tenant owns its row, so it is
+// reported as a failed attach and counts as neither added nor connected.
+func (w *Worker) announceChanges(ctx context.Context, profileID string, changes []AccountChange, foreign []string) (added, updated, removed int) {
+	for _, ch := range changes {
+		if slices.Contains(foreign, ch.Account.ID) {
+			w.publishAccountEvent(ctx, EventTypeAttachFailed, ch.Account, "account_in_other_workspace")
+			slog.WarnContext(ctx, "account belongs to another workspace",
+				logging.AttrComponent, "zernio.worker",
+				"profile_id", profileID,
+				"platform", ch.Account.Platform,
+				"account_id", ch.Account.ID)
+			continue
+		}
 		switch ch.Change {
 		case ChangeAttached:
 			added++
@@ -487,28 +526,7 @@ func (w *Worker) tick(ctx context.Context) error {
 			w.recordAccountConnect(ctx, ch.Account)
 		}
 	}
-
-	if w.afterApply != nil {
-		if err := w.afterApply(ctx); err != nil {
-			slog.WarnContext(ctx, "after-sync step failed",
-				logging.AttrComponent, "zernio.worker",
-				"profile_id", profileID,
-				logging.AttrError, err)
-		}
-	}
-	w.refreshProfileMeta(ctx, profileID)
-	w.copyAvatars(ctx)
-
-	w.recordSyncStatus(ctx, nil)
-	w.publishSyncEvent(ctx, EventTypeSyncOK, fmt.Sprintf("upserts=%d soft_deletes=%d", len(plan.Upserts), len(plan.SoftDeleteIDs)))
-	slog.InfoContext(ctx, "sync ok",
-		logging.AttrComponent, "zernio.worker",
-		"profile_id", profileID,
-		"sync_tick_ms", time.Since(tickStart).Milliseconds(),
-		"accounts_added", added,
-		"accounts_updated", updated,
-		"accounts_removed", removed)
-	return nil
+	return added, updated, removed
 }
 
 // copyAvatars copies the tenant's new account pictures within
