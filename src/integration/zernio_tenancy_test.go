@@ -247,7 +247,7 @@ func (r *ztRig) seedAccount(tenantID, profileID, id, username string) {
 		Username: username, DisplayName: username, IsActive: true,
 		RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
 	}
-	err := r.accounts.ApplyPlan(tenantctx.With(context.Background(), tenantID), []models.SocialAccount{acct}, nil, now)
+	_, err := r.accounts.ApplyPlan(tenantctx.With(context.Background(), tenantID), []models.SocialAccount{acct}, nil, now)
 	Expect(err).NotTo(HaveOccurred())
 }
 

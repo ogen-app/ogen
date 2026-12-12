@@ -65,7 +65,11 @@ type SocialAccountRepository interface {
 	// (an existing soft-deleted row is brought back to life by
 	// clearing deleted_at and refreshing fields). Soft-deletes set
 	// deleted_at to the supplied moment.
-	ApplyPlan(ctx context.Context, upserts []models.SocialAccount, softDeleteIDs []string, now time.Time) error
+	//
+	// The primary key is Zernio's account id, shared by every tenant, so an
+	// upsert never rewrites a row another tenant owns: those ids are left
+	// alone and returned as foreign.
+	ApplyPlan(ctx context.Context, upserts []models.SocialAccount, softDeleteIDs []string, now time.Time) (foreign []string, err error)
 
 	// UpdateHealth writes a Zernio account-health snapshot onto the active row
 	// with the given id. Scoped to the caller's tenant by the
@@ -269,15 +273,20 @@ func (r *socialAccountRepository) ApplyPlan(
 	upserts []models.SocialAccount,
 	softDeleteIDs []string,
 	now time.Time,
-) error {
+) ([]string, error) {
 	if len(upserts) == 0 && len(softDeleteIDs) == 0 {
-		return nil
+		return nil, nil
 	}
-	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	var foreign []string
+	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		foreign = nil
 		if len(upserts) > 0 {
 			// ON CONFLICT covers both inserts and revives — a row
 			// previously soft-deleted is brought back by clearing
-			// deleted_at and refreshing the mutable fields.
+			// deleted_at and refreshing the mutable fields. The WHERE keeps
+			// the update to the caller's own rows, and RETURNING lists the
+			// rows written, so the rest belong to another tenant.
+			var written []string
 			if _, err := tx.NewInsert().Model(&upserts).
 				On("CONFLICT (id) DO UPDATE").
 				Set("platform = EXCLUDED.platform").
@@ -293,9 +302,12 @@ func (r *socialAccountRepository) ApplyPlan(
 				Set("raw_json = EXCLUDED.raw_json").
 				Set("last_synced_at = EXCLUDED.last_synced_at").
 				Set("deleted_at = NULL").
-				Exec(ctx); err != nil {
+				Where("sa.tenant_id = EXCLUDED.tenant_id").
+				Returning("sa.id").
+				Exec(ctx, &written); err != nil {
 				return err
 			}
+			foreign = unwritten(upserts, written)
 		}
 		if len(softDeleteIDs) > 0 {
 			if _, err := tx.NewUpdate().Model((*models.SocialAccount)(nil)).
@@ -308,6 +320,25 @@ func (r *socialAccountRepository) ApplyPlan(
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return foreign, nil
+}
+
+// unwritten returns the ids of the planned rows the upsert did not write.
+func unwritten(planned []models.SocialAccount, written []string) []string {
+	got := make(map[string]struct{}, len(written))
+	for _, id := range written {
+		got[id] = struct{}{}
+	}
+	var out []string
+	for _, a := range planned {
+		if _, ok := got[a.ID]; !ok {
+			out = append(out, a.ID)
+		}
+	}
+	return out
 }
 
 func (r *socialAccountRepository) ListAvatarBacklog(ctx context.Context, maxFailures, limit int) ([]models.SocialAccount, error) {

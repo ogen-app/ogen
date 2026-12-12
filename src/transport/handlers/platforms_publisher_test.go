@@ -208,7 +208,7 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 				RawJSON:      "{}",
 				ConnectedAt:  now,
 				LastSyncedAt: now,
-			}}, nil, now)).To(Succeed())
+			}}, nil, now)).Error().NotTo(HaveOccurred())
 
 			req := httptest.NewRequest("GET", "/api/platforms/rzgpTkARLH0L", nil)
 			req.AddCookie(authCookie)
@@ -240,7 +240,7 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 				RawJSON:         "{}",
 				ConnectedAt:     now,
 				LastSyncedAt:    now,
-			}}, nil, now)).To(Succeed())
+			}}, nil, now)).Error().NotTo(HaveOccurred())
 			// The picture is served from our copy, never from the platform's link.
 			set, err := repository.NewAvatarCopyRepository(db).SetAvatarCopy(tenantCtx(), "acc1", "https://media.licdn.com/a.png", "t/x/acc1/avatar")
 			Expect(err).NotTo(HaveOccurred())

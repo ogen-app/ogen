@@ -345,7 +345,7 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 				RawJSON:         `{"_id":"acc1"}`,
 				ConnectedAt:     now,
 				LastSyncedAt:    now,
-			}}, nil, now)).To(Succeed())
+			}}, nil, now)).Error().NotTo(HaveOccurred())
 			Expect(store.Set(tenantCtx(), zernio.SettingLastSyncAt, now.Format(time.RFC3339))).To(Succeed())
 			Expect(store.Set(tenantCtx(), zernio.SettingLastSyncStatus, zernio.SyncStatusOK)).To(Succeed())
 
@@ -385,7 +385,7 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 				Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
 					ID: id, Platform: "pinterest", ProfileID: "p_test", Username: "ogenkitchen", DisplayName: "Ogen Kitchen",
 					IsActive: true, RawJSON: `{"_id":"` + id + `"}`, ConnectedAt: now, LastSyncedAt: now,
-				}}, nil, now)).To(Succeed())
+				}}, nil, now)).Error().NotTo(HaveOccurred())
 			}
 			call := func(method, path string, body any) (*http.Response, map[string]any) {
 				var rdr io.Reader
@@ -447,7 +447,7 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 					Expect(accountRepo.ApplyPlan(tenantCtx(), []models.SocialAccount{{
 						ID: id, Platform: "linkedin", ProfileID: "p_test", Username: "a", DisplayName: "A",
 						IsActive: true, RawJSON: "{}", ConnectedAt: now, LastSyncedAt: now,
-					}}, nil, now)).To(Succeed())
+					}}, nil, now)).Error().NotTo(HaveOccurred())
 				}
 				seedAccount("li1")
 				stub.handle("POST", "/accounts/pin1/pinterest-boards", func(w http.ResponseWriter, r *http.Request) {
@@ -520,7 +520,7 @@ var _ = Describe("ZernioHandler", Ordered, func() {
 					RawJSON:      `{"_id":"` + id + `"}`,
 					ConnectedAt:  now,
 					LastSyncedAt: now,
-				}}, nil, now)).To(Succeed())
+				}}, nil, now)).Error().NotTo(HaveOccurred())
 			}
 
 			// seedScheduledPost inserts a campaign_type + campaign + one
