@@ -82,6 +82,38 @@ func TestSeriesRuns_ClaimTheRhythmsDays(t *testing.T) {
 	}
 }
 
+// With no end date the scope is a rolling window that starts after the
+// campaign does; an every-N rhythm keeps the weeks it has from the campaign's
+// start rather than restarting at the window, so its days don't shift as the
+// window moves on.
+func TestSeriesRuns_RollingWindowKeepsTheRhythmsWeeks(t *testing.T) {
+	// Every third Tuesday from Tuesday Dec 1: Dec 1, Dec 22, Jan 12.
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	campaign := &models.Campaign{ID: "camp1", StartDate: &start}
+	repos := ContentPlanRepos{Series: seriesRepo(
+		models.CampaignSeriesRun{SeriesID: "tue", Rhythm: &models.SeriesRhythm{Times: 1, Per: "week", Every: 3, Weekday: "tuesday"}},
+	)}
+	for _, tc := range []struct {
+		from, to string
+		want     []string
+	}{
+		{"2026-12-08", "2027-01-04", []string{"2026-12-22"}},
+		{"2026-12-15", "2027-01-11", []string{"2026-12-22"}},
+		{"2026-12-22", "2027-01-18", []string{"2026-12-22", "2027-01-12"}},
+	} {
+		from, _ := time.Parse(time.DateOnly, tc.from)
+		to, _ := time.Parse(time.DateOnly, tc.to)
+		runs, _ := seriesRuns(t.Context(), repos, campaign, planScope{start: from, end: to}, false)
+		var got []string
+		if len(runs) == 1 {
+			got = runs[0].days
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("window %s..%s: days = %v, want %v", tc.from, tc.to, got, tc.want)
+		}
+	}
+}
+
 // Over four whole weeks a run every 2 weeks on Tuesday gets 2 series slots,
 // both Tuesdays, out of the goal; the rest of the goal is planned as before,
 // numbered after them.
