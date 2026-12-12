@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -81,10 +80,11 @@ func resolveScope(campaign *models.Campaign, tgt *targeting, now time.Time) plan
 // seriesRuns is the campaign's series runs that claim plan slots, each with
 // the days its rhythm puts its posts on over the scope. A targeted run plans
 // no series. Days are counted on the campaign's calendar dates in its
-// timezone, the dates the plan's window checks. The rhythm's periods are laid
-// out from the campaign's start and cut to the scope, so an every-N rhythm
-// keeps its weeks when the scope is a rolling window that starts later. It
-// fails open: a failed read plans without series and says so.
+// timezone, the dates the plan's window checks. With no end date the scope is
+// a rolling window, which seriesplan.DaysIn cuts from the rhythm as laid out
+// from the campaign's start: an every-N rhythm keeps its periods and the last
+// one isn't squeezed in before the window's end. It fails open: a failed
+// read plans without series and says so.
 func seriesRuns(ctx context.Context, repos ContentPlanRepos, campaign *models.Campaign, scope planScope, targeted bool) ([]seriesRun, []string) {
 	if repos.Series == nil || targeted {
 		return nil, nil
@@ -101,7 +101,12 @@ func seriesRuns(ctx context.Context, repos ContentPlanRepos, campaign *models.Ca
 		loc = time.UTC
 	}
 	start, end := calendarDay(scope.start, loc), calendarDay(scope.end, loc)
-	anchor := calendarDay(*campaign.StartDate, loc)
+	daysOf := func(r *models.SeriesRhythm) []time.Time {
+		if campaign.EndDate == nil {
+			return seriesplan.DaysIn(r, calendarDay(*campaign.StartDate, loc), start, end, loc)
+		}
+		return seriesplan.Days(r, &start, &end, loc)
+	}
 	var out []seriesRun
 	for _, run := range runs {
 		if run.Rhythm == nil {
@@ -116,8 +121,7 @@ func seriesRuns(ctx context.Context, repos ContentPlanRepos, campaign *models.Ca
 				logging.AttrComponent, logComponent, "series_id", run.SeriesID, logging.AttrError, err)
 			return nil, []string{unread}
 		}
-		days := slices.DeleteFunc(seriesplan.Days(run.Rhythm, &anchor, &end, loc),
-			func(d time.Time) bool { return d.Before(start) })
+		days := daysOf(run.Rhythm)
 		if len(days) == 0 {
 			continue
 		}

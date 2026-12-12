@@ -52,6 +52,43 @@ func TestDays(t *testing.T) {
 	}
 }
 
+// A campaign with no end date, planned Dec 2–29 from a Tuesday Dec 1 start:
+// the rhythm's weeks run from the start, the week holding Dec 29 runs whole
+// rather than squeezing its two posts onto that one day, and only the days in
+// the window are kept.
+func TestDaysIn_RollingWindow(t *testing.T) {
+	start, from, to := day(time.December, 1), day(time.December, 2), day(time.December, 29)
+	twice := DaysIn(&models.SeriesRhythm{Times: 2, Per: "week"}, start, from, to, time.UTC)
+	want := []time.Time{
+		day(time.December, 4), day(time.December, 8), day(time.December, 11), day(time.December, 15),
+		day(time.December, 18), day(time.December, 22), day(time.December, 25), day(time.December, 29),
+	}
+	if len(twice) != len(want) {
+		t.Fatalf("twice a week = %v, want %v", twice, want)
+	}
+	for i := range want {
+		if !twice[i].Equal(want[i]) {
+			t.Fatalf("twice a week = %v, want %v", twice, want)
+		}
+	}
+
+	// Every third Tuesday keeps the weeks it has from the start: Dec 22 only.
+	tue := DaysIn(&models.SeriesRhythm{Times: 1, Per: "week", Every: 3, Weekday: "tuesday"},
+		start, day(time.December, 8), time.Date(2027, time.January, 4, 0, 0, 0, 0, time.UTC), time.UTC)
+	if len(tue) != 1 || !tue[0].Equal(day(time.December, 22)) {
+		t.Fatalf("every third Tuesday = %v, want [Dec 22]", tue)
+	}
+
+	// A monthly rhythm's month runs whole past the window too: January's
+	// posts are Jan 1 and Jan 16, not Jan 1 and Jan 6 squeezed before Jan 10.
+	monthly := DaysIn(&models.SeriesRhythm{Times: 2, Per: "month"}, start, day(time.December, 11),
+		time.Date(2027, time.January, 10, 0, 0, 0, 0, time.UTC), time.UTC)
+	jan1 := time.Date(2027, time.January, 1, 0, 0, 0, 0, time.UTC)
+	if len(monthly) != 2 || !monthly[0].Equal(day(time.December, 16)) || !monthly[1].Equal(jan1) {
+		t.Fatalf("twice a month = %v, want [Dec 16, Jan 1]", monthly)
+	}
+}
+
 func TestDays_PartialTrailingWeek(t *testing.T) {
 	// Thursday to the next Sunday: one whole week and a Thursday-Sunday tail.
 	start, end := new(day(time.October, 1)), new(day(time.October, 11))

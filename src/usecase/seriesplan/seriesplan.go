@@ -6,6 +6,7 @@
 package seriesplan
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -45,6 +46,24 @@ func Days(r *models.SeriesRhythm, start, end *time.Time, loc *time.Location) []t
 		}
 	}
 	return out
+}
+
+// DaysIn is Days cut to the window [from, to] of a run that starts at start
+// and has no end of its own — a campaign with no end date, planned a rolling
+// window at a time. The rhythm's periods are laid out from start, so an
+// every-N rhythm keeps its periods as the window moves, and the period that
+// holds to runs whole rather than being squeezed in before it; only the days
+// inside the window are kept. All three are calendar days at midnight in loc.
+func DaysIn(r *models.SeriesRhythm, start, from, to time.Time, loc *time.Location) []time.Time {
+	if r == nil || !r.Valid() {
+		return nil
+	}
+	last := to
+	if periods := campaigngoal.Through(r.Per, start, to, loc); len(periods) > 0 {
+		last = periods[len(periods)-1].End.AddDate(0, 0, -1)
+	}
+	out := Days(r, &start, &last, loc)
+	return slices.DeleteFunc(out, func(d time.Time) bool { return d.Before(from) || d.After(to) })
 }
 
 // Claim is how many plan slots a run at r takes over [start, end]: one per

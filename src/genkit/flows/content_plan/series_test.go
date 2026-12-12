@@ -112,6 +112,18 @@ func TestSeriesRuns_RollingWindowKeepsTheRhythmsWeeks(t *testing.T) {
 			t.Errorf("window %s..%s: days = %v, want %v", tc.from, tc.to, got, tc.want)
 		}
 	}
+
+	// Twice a week over Dec 2–29: the week holding Dec 29 runs whole, so the
+	// window gets 8 slots, not 9 with two squeezed onto its last day.
+	twice := ContentPlanRepos{Series: seriesRepo(
+		models.CampaignSeriesRun{SeriesID: "twice", Rhythm: &models.SeriesRhythm{Times: 2, Per: "week"}},
+	)}
+	from, to := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	runs, _ := seriesRuns(t.Context(), twice, campaign, planScope{start: from, end: to}, false)
+	want := []string{"2026-12-04", "2026-12-08", "2026-12-11", "2026-12-15", "2026-12-18", "2026-12-22", "2026-12-25", "2026-12-29"}
+	if len(runs) != 1 || !slices.Equal(runs[0].days, want) {
+		t.Errorf("twice a week over Dec 2–29 = %+v, want %v", runs, want)
+	}
 }
 
 // Over four whole weeks a run every 2 weeks on Tuesday gets 2 series slots,
