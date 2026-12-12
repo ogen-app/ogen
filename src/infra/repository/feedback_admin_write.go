@@ -307,7 +307,7 @@ func insertMessage(ctx context.Context, tx bun.IDB, tenantID string, nm Feedback
 		return nil, err
 	}
 	m := &models.FeedbackMessage{
-		ID: id, FeedbackID: nm.FeedbackID, Body: nm.Body, Internal: nm.Internal,
+		ID: id, FeedbackID: nm.FeedbackID, Body: nm.Body, Internal: nm.Internal, Silent: !nm.Internal && !nm.Notifying,
 		Author: nm.Actor.Email, AuthorName: nm.Actor.Name, AuthorLabel: nm.AuthorLabel,
 	}
 	m.TenantID = tenantID

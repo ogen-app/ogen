@@ -88,7 +88,7 @@ func (r *feedbackAdminRepository) RepliesAwaitingEmail(ctx context.Context, repl
 		ColumnExpr("lr.id AS reply_id, lr.body AS reply_body, lr.author_label AS reply_author_label, lr.created_at AS reply_at").
 		Join("JOIN users AS mu ON mu.account_id = fb.account_id AND mu.tenant_id = fb.tenant_id").
 		Join(`JOIN LATERAL (SELECT m.id, m.body, m.author_label, m.created_at FROM feedback_messages AS m
-			WHERE m.feedback_id = fb.id AND NOT m.internal
+			WHERE m.feedback_id = fb.id AND NOT m.internal AND NOT m.silent
 			ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS lr ON true`).
 		Where("fb.status IN (?)", bun.List(models.OpenFeedbackStatuses)).
 		Where("lr.created_at < ?", repliedBefore).

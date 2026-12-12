@@ -135,6 +135,10 @@ func TestFeedbackRepliesAwaitingEmail(t *testing.T) {
 	if _, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{FeedbackId: fx.ids["bob"], Body: "Which browser?", Actor: adminActor}); err != nil {
 		t.Fatal(err)
 	}
+	// A silent reply is never announced, not even by the unread email.
+	if _, err := fx.cli.AddMessage(ctx, &feedbackv1.AddMessageRequest{FeedbackId: fx.ids["praise"], Body: "Noted", Silent: true, Actor: adminActor}); err != nil {
+		t.Fatal(err)
+	}
 	cutoff := time.Now().Add(-24 * time.Hour)
 	if got, err := repo.RepliesAwaitingEmail(ctx, cutoff, 10); err != nil || len(got) != 0 {
 		t.Fatalf("fresh replies: %v, %v", got, err)
@@ -148,6 +152,7 @@ func TestFeedbackRepliesAwaitingEmail(t *testing.T) {
 	}
 	age(fx.ids["idea"])
 	age(fx.ids["bob"])
+	age(fx.ids["praise"])
 	// crash's reply (2h old in the fixture) isn't due; bob was removed.
 	got, err := repo.RepliesAwaitingEmail(ctx, cutoff, 10)
 	if err != nil {
