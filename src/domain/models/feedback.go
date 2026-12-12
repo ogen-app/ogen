@@ -168,10 +168,12 @@ type FeedbackMessage struct {
 	bun.BaseModel `bun:"table:feedback_messages,alias:fbm" swaggerignore:"true"`
 	TenantScoped
 
-	ID          string     `bun:"id,pk"`
-	FeedbackID  string     `bun:"feedback_id,notnull"`
-	Body        string     `bun:"body,notnull"`
-	Internal    bool       `bun:"internal,notnull"`
+	ID         string `bun:"id,pk"`
+	FeedbackID string `bun:"feedback_id,notnull"`
+	Body       string `bun:"body,notnull"`
+	Internal   bool   `bun:"internal,notnull"`
+	// Silent marks a reply posted without telling the tester.
+	Silent      bool       `bun:"silent,notnull"`
 	Author      string     `bun:"author,notnull"`
 	AuthorName  string     `bun:"author_name,notnull"`
 	AuthorLabel string     `bun:"author_label,notnull"`
