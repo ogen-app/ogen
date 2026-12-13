@@ -199,6 +199,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 		Expect(row["reply_count"]).To(BeEquivalentTo(1))
 		Expect(row["unread"]).To(BeTrue())
 		Expect(list["next_cursor"]).To(BeNil())
+		Expect(list["counts"]).To(Equal(map[string]any{"all": 1.0, "open": 1.0, "closed": 0.0, "unread": 1.0}))
 
 		resp, detail := do(ann, "GET", "/api/feedback/"+id, nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
@@ -209,6 +210,7 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 
 		_, list = do(ann, "GET", "/api/feedback", nil)
 		Expect(list["items"].([]any)[0].(map[string]any)["unread"]).To(BeFalse())
+		Expect(list["counts"].(map[string]any)["unread"]).To(BeEquivalentTo(0))
 
 		resp, _ = do(ann, "GET", "/api/feedback/"+theirs["id"].(string), nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
@@ -230,6 +232,8 @@ var _ = Describe("FeedbackHandler", Ordered, func() {
 
 		_, closed := do(ann, "GET", "/api/feedback?state=closed", nil)
 		Expect(closed["items"]).To(BeEmpty())
+		// Counts ignore the filter, so the chips keep every state's number.
+		Expect(closed["counts"].(map[string]any)["open"]).To(BeEquivalentTo(3))
 		resp, out := do(ann, "GET", "/api/feedback?state=archived", nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusBadRequest))
 		Expect(out["code"]).To(Equal("invalid_filter"))

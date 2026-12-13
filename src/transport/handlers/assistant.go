@@ -115,7 +115,8 @@ type assistantTurnRequest struct {
 // @Description  upload, page the import of a page; opened from an offer's add-a-source option, its "waiting"
 // @Description  {proposalId,tool,count,noun} is the request that waits until the source is read, e.g. 6 "post ideas"
 // @Description  (count absent when the request doesn't say how many, e.g. a "content plan");
-// @Description  then "complete" with {"explanation","action","uiActions","touched":[{"kind","id"}],"packs","results"}, where
+// @Description  then "complete" with {"explanation","action","messageId","uiActions","touched":[{"kind","id"}],"packs","results"}, where
+// @Description  messageId is the stored reply's id, the one PUT /api/assistant/messages/{id}/rating rates (absent when unsaved);
 // @Description  touched names what changed (no id: every entity of the kind) for the client to refresh, and results
 // @Description  (omitted when empty) holds each pack's tools' last successful output, by pack then tool name. The
 // @Description  workspace pack's: activityReport {from,to,tz,published,failed,created,deleted,campaigns_created,days,

@@ -467,7 +467,8 @@ func modelTurn(content string) string {
 }
 
 // persistTurn stores the instruction with the screen it was sent from, and
-// the model turn as the JSON the "complete" event carried, in one batch.
+// the model turn as the JSON the "complete" event carried, in one batch. On
+// success it sets result.MessageID to the model turn's id.
 func persistTurn(ctx context.Context, repos Repos, req Request, result *Response) error {
 	view, err := req.View.View.Stored()
 	if err != nil {
@@ -490,5 +491,9 @@ func persistTurn(ctx context.Context, repos Repos, req Request, result *Response
 			return err
 		}
 	}
-	return repos.Messages.CreateBatch(ctx, msgs)
+	if err := repos.Messages.CreateBatch(ctx, msgs); err != nil {
+		return err
+	}
+	result.MessageID = msgs[1].ID
+	return nil
 }

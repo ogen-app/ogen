@@ -136,11 +136,13 @@ type Summary struct {
 }
 
 // Page is one page of a tester's items. NextActivity / NextID are the cursor
-// of the next page, zero on the last.
+// of the next page, zero on the last. Counts cover all the tester's items in
+// the workspace, whatever the page's filter.
 type Page struct {
 	Items        []Summary
 	NextActivity time.Time
 	NextID       string
+	Counts       repository.FeedbackCounts
 }
 
 // List pages the caller's items in the workspace in context. It reads one row
@@ -155,9 +157,13 @@ func (s *Service) List(ctx context.Context, c Caller, f repository.FeedbackListF
 	if err != nil {
 		return Page{}, err
 	}
+	counts, err := s.repo.CountMine(ctx, c.AccountID)
+	if err != nil {
+		return Page{}, err
+	}
 	more := len(rows) > limit
 	rows = rows[:min(len(rows), limit)]
-	page := Page{Items: make([]Summary, 0, len(rows))}
+	page := Page{Items: make([]Summary, 0, len(rows)), Counts: counts}
 	for _, r := range rows {
 		page.Items = append(page.Items, Summary{
 			Feedback:    r.Feedback,

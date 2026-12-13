@@ -26,6 +26,7 @@ type fakeRepo struct {
 	seen        []string
 	seenThrough []time.Time
 	listRows    []repository.FeedbackSummary
+	counts      repository.FeedbackCounts
 	refsAsked   [2]string
 	// reports are the Assistant reports by answer id; raceReport, when set,
 	// is a report a concurrent down vote commits just before Create.
@@ -97,6 +98,10 @@ func (r *fakeRepo) MarkSeen(_ context.Context, id string, through time.Time) err
 
 func (r *fakeRepo) ListMine(_ context.Context, _ string, f repository.FeedbackListFilter) ([]repository.FeedbackSummary, error) {
 	return r.listRows[:min(len(r.listRows), f.Limit)], nil
+}
+
+func (r *fakeRepo) CountMine(context.Context, string) (repository.FeedbackCounts, error) {
+	return r.counts, nil
 }
 
 type fakeUsers struct{}
@@ -389,13 +394,16 @@ func TestListLabelsAndUnread(t *testing.T) {
 		{Feedback: models.Feedback{ID: "a", Type: models.FeedbackTypeIdea, Status: models.FeedbackStatusBacklog, Message: "Idea\nmore", CreatedAt: t0, ActivityAt: t0.Add(time.Hour)}, ReplyCount: 1},
 		{Feedback: models.Feedback{ID: "b", Type: models.FeedbackTypeBug, Status: models.FeedbackStatusNew, CreatedAt: t0, ActivityAt: t0}},
 		{Feedback: models.Feedback{ID: "c", Type: models.FeedbackTypeBug, Status: models.FeedbackStatusDone, CreatedAt: t0, ActivityAt: t0.Add(time.Hour), TesterSeenAt: new(t0.Add(2 * time.Hour))}},
-	}}
+	}, counts: repository.FeedbackCounts{All: 7, Open: 4, Unread: 2}}
 	page, err := newSvc(repo).List(t.Context(), caller, repository.FeedbackListFilter{Limit: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.NextID != "" {
 		t.Errorf("last page offers another: %q", page.NextID)
+	}
+	if page.Counts != repo.counts {
+		t.Errorf("counts = %+v", page.Counts)
 	}
 	got := page.Items
 	if !got[0].Unread || got[1].Unread || got[2].Unread {
