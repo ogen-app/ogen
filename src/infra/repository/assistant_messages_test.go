@@ -43,7 +43,7 @@ func TestAssistantMessages_ThreadPerScope(t *testing.T) {
 		message(t, models.AssistantScopeWorkspace, "", "user", "draft them", t0.Add(time.Minute), nil),
 	}
 	for _, b := range [][]*models.AssistantMessage{turn1, other, turn2} {
-		if err := repo.CreateBatch(ctx, b); err != nil {
+		if _, err := repo.CreateBatch(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -91,7 +91,7 @@ func TestAssistantMessages_TiedTimestampsKeepBatchOrder(t *testing.T) {
 	user.ID = "z-" + user.ID
 	model := message(t, models.AssistantScopeCampaign, scopeID, "model", "planned", at, nil)
 	model.ID = "a-" + model.ID
-	if err := repo.CreateBatch(ctx, []*models.AssistantMessage{user, model}); err != nil {
+	if _, err := repo.CreateBatch(ctx, []*models.AssistantMessage{user, model}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,8 +124,8 @@ func TestAssistantMessages_PostThreadGoesWithThePost(t *testing.T) {
 	posts := repository.NewPostRepository(db)
 	seedPost(t, db, "post-thread", "", "", time.Now().UTC())
 	t0 := time.Now().UTC()
-	if err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopePost, "post-thread", "user", "shorten it", t0, nil)}); err != nil {
-		t.Fatal(err)
+	if stored, err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopePost, "post-thread", "user", "shorten it", t0, nil)}); err != nil || !stored {
+		t.Fatalf("turn stored = %v, %v", stored, err)
 	}
 	offer := &models.AssistantProposal{ID: "offer-thread", ScopeKind: models.AssistantScopePost, ScopeID: "post-thread", Tool: "schedulePost", Args: models.JSONMap{}, Summary: "Schedule it", ExpiresAt: t0.Add(time.Hour)}
 	if err := repository.NewAssistantProposalRepository(db).Create(ctx, offer); err != nil {
@@ -141,8 +141,8 @@ func TestAssistantMessages_PostThreadGoesWithThePost(t *testing.T) {
 	if err := db.NewRaw("SELECT count(*) FROM assistant_proposals WHERE scope_id = ?", "post-thread").Scan(ctx, &offers); err != nil || offers != 0 {
 		t.Fatalf("offers after delete = %d (err %v)", offers, err)
 	}
-	if err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopePost, "post-thread", "model", "{}", t0.Add(time.Second), nil)}); err != nil {
-		t.Fatal(err)
+	if stored, err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopePost, "post-thread", "model", "{}", t0.Add(time.Second), nil)}); err != nil || stored {
+		t.Fatalf("late turn stored = %v, %v; want not stored", stored, err)
 	}
 	if got, err := msgs.ListRecent(ctx, models.AssistantScopePost, "post-thread", 10); err != nil || len(got) != 0 {
 		t.Fatalf("a late turn recreated the thread: %+v (err %v)", got, err)
@@ -194,7 +194,7 @@ func TestAssistantMessages_ListThreads(t *testing.T) {
 		{message(t, models.AssistantScopePost, "post-live", "user", "shorten it", t0.Add(5*time.Minute), nil)},
 		{message(t, models.AssistantScopePost, "post-in-deleted", "user", "fix it", t0.Add(6*time.Minute), nil)},
 	} {
-		if err := msgs.CreateBatch(ctx, b); err != nil {
+		if _, err := msgs.CreateBatch(ctx, b); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -204,7 +204,7 @@ func TestAssistantMessages_ListThreads(t *testing.T) {
 	}
 	// Another tenant's thread, newer than all of them.
 	other := tenantctx.With(context.Background(), "tenant-other")
-	if err := msgs.CreateBatch(other, []*models.AssistantMessage{message(t, models.AssistantScopeWorkspace, "", "user", "not yours", t0.Add(8*time.Minute), nil)}); err != nil {
+	if _, err := msgs.CreateBatch(other, []*models.AssistantMessage{message(t, models.AssistantScopeWorkspace, "", "user", "not yours", t0.Add(8*time.Minute), nil)}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := campaigns.Archive(ctx, archived); err != nil || !ok {
@@ -269,11 +269,11 @@ func TestAssistantMessages_ListThreadsTiedTimes(t *testing.T) {
 	for _, name := range []string{"One", "Two", "Three"} {
 		id := seedCampaign(t, campaigns, ctx, name)
 		ids = append(ids, id)
-		if err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopeCampaign, id, "user", "go", at, nil)}); err != nil {
+		if _, err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopeCampaign, id, "user", "go", at, nil)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopeWorkspace, "", "user", "earlier", at.Add(-time.Minute), nil)}); err != nil {
+	if _, err := msgs.CreateBatch(ctx, []*models.AssistantMessage{message(t, models.AssistantScopeWorkspace, "", "user", "earlier", at.Add(-time.Minute), nil)}); err != nil {
 		t.Fatal(err)
 	}
 

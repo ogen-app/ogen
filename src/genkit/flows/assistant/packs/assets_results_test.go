@@ -70,7 +70,9 @@ type turnMessages struct {
 	repository.AssistantMessageRepository
 }
 
-func (turnMessages) CreateBatch(context.Context, []*models.AssistantMessage) error { return nil }
+func (turnMessages) CreateBatch(context.Context, []*models.AssistantMessage) (bool, error) {
+	return true, nil
+}
 func (turnMessages) ListRecent(context.Context, models.AssistantScopeKind, string, int) ([]models.AssistantMessage, error) {
 	return nil, nil
 }
