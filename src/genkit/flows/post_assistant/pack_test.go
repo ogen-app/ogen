@@ -70,13 +70,13 @@ type memMessages struct {
 	msgs []models.AssistantMessage
 }
 
-func (m *memMessages) CreateBatch(_ context.Context, msgs []*models.AssistantMessage) error {
+func (m *memMessages) CreateBatch(_ context.Context, msgs []*models.AssistantMessage) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, msg := range msgs {
 		m.msgs = append(m.msgs, *msg)
 	}
-	return nil
+	return true, nil
 }
 
 func (m *memMessages) ListRecent(context.Context, models.AssistantScopeKind, string, int) ([]models.AssistantMessage, error) {

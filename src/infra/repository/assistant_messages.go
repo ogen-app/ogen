@@ -15,8 +15,8 @@ import (
 // scope.
 type AssistantMessageRepository interface {
 	// CreateBatch inserts a turn's messages all-or-nothing, so a turn never
-	// persists half-written.
-	CreateBatch(ctx context.Context, msgs []*models.AssistantMessage) error
+	// persists half-written, and reports whether it stored them.
+	CreateBatch(ctx context.Context, msgs []*models.AssistantMessage) (bool, error)
 	// ListRecent returns a thread's last limit messages, oldest first.
 	ListRecent(ctx context.Context, kind models.AssistantScopeKind, scopeID string, limit int) ([]models.AssistantMessage, error)
 	// ListThreads returns up to limit of the workspace's threads, latest
@@ -68,12 +68,14 @@ func NewAssistantMessageRepository(db *bun.DB) AssistantMessageRepository {
 // CreateBatch inserts msgs in one statement inside a transaction, in slice
 // order, so seq follows the batch order. A post thread's messages are stored
 // only while the post exists: its row is held until they commit, so a post
-// deleted meanwhile takes them with it, and one already gone stores none.
-func (r *assistantMessageRepository) CreateBatch(ctx context.Context, msgs []*models.AssistantMessage) error {
+// deleted meanwhile takes them with it, and one already gone stores none and
+// reports false.
+func (r *assistantMessageRepository) CreateBatch(ctx context.Context, msgs []*models.AssistantMessage) (bool, error) {
 	if len(msgs) == 0 {
-		return nil
+		return false, nil
 	}
-	return r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	stored := false
+	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if m := msgs[0]; m.ScopeKind == models.AssistantScopePost {
 			var ids []string
 			if err := tx.NewSelect().Model((*models.Post)(nil)).Column("po.id").
@@ -84,9 +86,13 @@ func (r *assistantMessageRepository) CreateBatch(ctx context.Context, msgs []*mo
 				return nil
 			}
 		}
-		_, err := tx.NewInsert().Model(&msgs).Exec(ctx)
-		return err
+		if _, err := tx.NewInsert().Model(&msgs).Exec(ctx); err != nil {
+			return err
+		}
+		stored = true
+		return nil
 	})
+	return stored && err == nil, err
 }
 
 // ListRecent returns the thread's last limit messages, oldest first, and none

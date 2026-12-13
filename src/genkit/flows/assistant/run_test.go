@@ -26,24 +26,28 @@ import (
 )
 
 // memMessages keeps every thread so later turns see earlier ones. fail, when
-// set, fails every write.
+// set, fails every write; gone, when set, stores none, as for a deleted post.
 type memMessages struct {
 	repository.AssistantMessageRepository
 	mu   sync.Mutex
 	msgs []models.AssistantMessage
 	fail error
+	gone bool
 }
 
-func (m *memMessages) CreateBatch(_ context.Context, msgs []*models.AssistantMessage) error {
+func (m *memMessages) CreateBatch(_ context.Context, msgs []*models.AssistantMessage) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.fail != nil {
-		return m.fail
+		return false, m.fail
+	}
+	if m.gone {
+		return false, nil
 	}
 	for _, msg := range msgs {
 		m.msgs = append(m.msgs, *msg)
 	}
-	return nil
+	return true, nil
 }
 
 // ListRecent returns the thread's latest limit messages, oldest first, as
@@ -393,6 +397,23 @@ func TestRun_CompleteCarriesTheStoredMessageID(t *testing.T) {
 	}
 	if strings.Contains(stored.Content, "messageId") {
 		t.Errorf("stored content repeats the id: %s", stored.Content)
+	}
+}
+
+// A turn whose post was deleted meanwhile stores nothing, so complete names
+// no message a rating would miss.
+func TestRun_TurnOfADeletedPostHasNoMessageID(t *testing.T) {
+	h := newHarness(t)
+	h.msgs.gone = true
+	resp, _, _, err := h.turn(ideasView(t, 1, 1), "hello", fakemodel.Answer(`{"explanation":"Hi.","action":"answered"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.MessageID != "" {
+		t.Fatalf("messageId = %q, want none for a turn that wasn't stored", resp.MessageID)
+	}
+	if done, ok := h.payloads[len(h.payloads)-1].(*Response); !ok || done.MessageID != "" {
+		t.Fatalf("complete = %+v, want no messageId", h.payloads[len(h.payloads)-1])
 	}
 }
 
