@@ -6,7 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
@@ -39,38 +42,8 @@ func TestZernioPerTenantSyncIsolation(t *testing.T) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"accounts": accts})
 	})
-	profileHandler := func(id string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			now := time.Now().UTC().Format(time.RFC3339)
-			writeJSON(w, http.StatusOK, map[string]any{
-				"profile": map[string]any{"_id": id, "name": "Ogen", "createdAt": now, "updatedAt": now},
-			})
-		}
-	}
-	stub.handle("GET", "/profiles/p-a", profileHandler("p-a"))
-	stub.handle("GET", "/profiles/p-b", profileHandler("p-b"))
-
-	settingRepo := repository.NewSettingRepository(db)
-	accountRepo := repository.NewSocialAccountRepository(db)
-	client := zernio.NewClient(zernio.StaticKey("k"), stub.URL, zernio.ClientOpts{Timeout: time.Second})
-	integ := zernio.NewIntegration(client)
-	store := &settingStoreFromRepo{repo: settingRepo}
-	worker := zernio.NewWorker(integ, accountRepo, store, &quietHub{}, zernio.NewBootstrapper(integ, store, "dev"), nil,
-		time.Hour, time.Minute,
-		func(ctx context.Context) ([]string, error) {
-			return settingRepo.ListTenantIDsByKey(ctx, zernio.SettingProfileID)
-		})
-
-	// Two tenants, each with its own profile. 'default' exists from the
-	// migration; create the second (tenants is not auto-scoped).
-	if _, err := db.NewInsert().Model(&models.Tenant{ID: "tb", Name: "Beta", Slug: "beta", TierID: models.DefaultTierID}).
-		Exec(t.Context()); err != nil {
-		t.Fatalf("create tenant tb: %v", err)
-	}
-	ctxA := tenantctx.With(t.Context(), models.DefaultTenantID)
-	ctxB := tenantctx.With(t.Context(), "tb")
-	mustUpsertSetting(t, settingRepo, ctxA, zernio.SettingProfileID, "p-a")
-	mustUpsertSetting(t, settingRepo, ctxB, zernio.SettingProfileID, "p-b")
+	rig := newTwoTenantSync(t, db, stub, &quietHub{})
+	worker, accountRepo, ctxA, ctxB := rig.worker, rig.accounts, rig.ctxA, rig.ctxB
 
 	if err := worker.SyncOnce(tenantctx.WithSystem(t.Context())); err != nil {
 		t.Fatalf("sync: %v", err)
@@ -176,36 +149,9 @@ func TestZernioSyncLeavesAnotherTenantsAccount(t *testing.T) {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"accounts": accts})
 	})
-	profileHandler := func(id string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{
-				"profile": map[string]any{"_id": id, "name": "Ogen", "createdAt": now.Format(time.RFC3339), "updatedAt": now.Format(time.RFC3339)},
-			})
-		}
-	}
-	stub.handle("GET", "/profiles/p-a", profileHandler("p-a"))
-	stub.handle("GET", "/profiles/p-b", profileHandler("p-b"))
-
-	settingRepo := repository.NewSettingRepository(db)
-	accountRepo := repository.NewSocialAccountRepository(db)
-	client := zernio.NewClient(zernio.StaticKey("k"), stub.URL, zernio.ClientOpts{Timeout: time.Second})
-	integ := zernio.NewIntegration(client)
-	store := &settingStoreFromRepo{repo: settingRepo}
 	hub := &quietHub{}
-	worker := zernio.NewWorker(integ, accountRepo, store, hub, zernio.NewBootstrapper(integ, store, "dev"), nil,
-		time.Hour, time.Minute,
-		func(ctx context.Context) ([]string, error) {
-			return settingRepo.ListTenantIDsByKey(ctx, zernio.SettingProfileID)
-		})
-
-	if _, err := db.NewInsert().Model(&models.Tenant{ID: "tb", Name: "Beta", Slug: "beta", TierID: models.DefaultTierID}).
-		Exec(t.Context()); err != nil {
-		t.Fatalf("create tenant tb: %v", err)
-	}
-	ctxA := tenantctx.With(t.Context(), models.DefaultTenantID)
-	ctxB := tenantctx.With(t.Context(), "tb")
-	mustUpsertSetting(t, settingRepo, ctxA, zernio.SettingProfileID, "p-a")
-	mustUpsertSetting(t, settingRepo, ctxB, zernio.SettingProfileID, "p-b")
+	rig := newTwoTenantSync(t, db, stub, hub)
+	worker, accountRepo, ctxA, ctxB := rig.worker, rig.accounts, rig.ctxA, rig.ctxB
 
 	shared := models.SocialAccount{
 		ID: "acc-shared", Platform: "linkedin", ProfileID: "p-a",
@@ -269,6 +215,53 @@ func TestZernioSyncLeavesAnotherTenantsAccount(t *testing.T) {
 	if attached != 0 || failed != 2 {
 		t.Fatalf("acc-shared events: attached=%d attach_failed=%d, want 0 and 2", attached, failed)
 	}
+}
+
+// twoTenantSync is a sync worker over two tenants: the default tenant on
+// Zernio profile p-a and tenant tb on profile p-b.
+type twoTenantSync struct {
+	worker     *zernio.Worker
+	accounts   repository.SocialAccountRepository
+	ctxA, ctxB context.Context
+}
+
+// newTwoTenantSync serves both profiles from stub, creates tenant tb (the
+// default tenant exists from the migrations) and gives each tenant its
+// profile. The caller serves GET /accounts.
+func newTwoTenantSync(t *testing.T, db *bun.DB, stub *zernioStub, hub eventhub.Hub) twoTenantSync {
+	t.Helper()
+	profileHandler := func(id string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			now := time.Now().UTC().Format(time.RFC3339)
+			writeJSON(w, http.StatusOK, map[string]any{
+				"profile": map[string]any{"_id": id, "name": "Ogen", "createdAt": now, "updatedAt": now},
+			})
+		}
+	}
+	stub.handle("GET", "/profiles/p-a", profileHandler("p-a"))
+	stub.handle("GET", "/profiles/p-b", profileHandler("p-b"))
+
+	settingRepo := repository.NewSettingRepository(db)
+	accountRepo := repository.NewSocialAccountRepository(db)
+	client := zernio.NewClient(zernio.StaticKey("k"), stub.URL, zernio.ClientOpts{Timeout: time.Second})
+	integ := zernio.NewIntegration(client)
+	store := &settingStoreFromRepo{repo: settingRepo}
+	worker := zernio.NewWorker(integ, accountRepo, store, hub, zernio.NewBootstrapper(integ, store, "dev"), nil,
+		time.Hour, time.Minute,
+		func(ctx context.Context) ([]string, error) {
+			return settingRepo.ListTenantIDsByKey(ctx, zernio.SettingProfileID)
+		})
+
+	// tenants is not auto-scoped, so the second tenant is inserted directly.
+	if _, err := db.NewInsert().Model(&models.Tenant{ID: "tb", Name: "Beta", Slug: "beta", TierID: models.DefaultTierID}).
+		Exec(t.Context()); err != nil {
+		t.Fatalf("create tenant tb: %v", err)
+	}
+	ctxA := tenantctx.With(t.Context(), models.DefaultTenantID)
+	ctxB := tenantctx.With(t.Context(), "tb")
+	mustUpsertSetting(t, settingRepo, ctxA, zernio.SettingProfileID, "p-a")
+	mustUpsertSetting(t, settingRepo, ctxB, zernio.SettingProfileID, "p-b")
+	return twoTenantSync{worker: worker, accounts: accountRepo, ctxA: ctxA, ctxB: ctxB}
 }
 
 func mustUpsertSetting(t *testing.T, repo repository.SettingRepository, ctx context.Context, key, val string) {
