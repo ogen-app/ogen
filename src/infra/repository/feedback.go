@@ -54,6 +54,14 @@ type FeedbackSummary struct {
 	ReplyCount int `bun:"reply_count,scanonly"`
 }
 
+// FeedbackCounts are an account's items in a tenant: all of them, the open
+// ones, and those with public activity the tester hasn't opened since.
+type FeedbackCounts struct {
+	All    int
+	Open   int
+	Unread int
+}
+
 // FeedbackTimeline is what a tester sees of an item's history: replies (never
 // internal notes) and status changes.
 type FeedbackTimeline struct {
@@ -71,6 +79,8 @@ type FeedbackRepository interface {
 	Create(ctx context.Context, f *models.Feedback, attachmentIDs []string) error
 	// ListMine pages the account's items in the context's tenant.
 	ListMine(ctx context.Context, accountID string, f FeedbackListFilter) ([]FeedbackSummary, error)
+	// CountMine counts the account's items in the context's tenant.
+	CountMine(ctx context.Context, accountID string) (FeedbackCounts, error)
 	// GetMine loads one of the account's items; sql.ErrNoRows when it is not
 	// theirs or not in the context's tenant.
 	GetMine(ctx context.Context, id, accountID string) (*models.Feedback, error)
@@ -235,6 +245,17 @@ func (r *feedbackRepository) ListMine(ctx context.Context, accountID string, f F
 		return nil, err
 	}
 	return rows, nil
+}
+
+func (r *feedbackRepository) CountMine(ctx context.Context, accountID string) (FeedbackCounts, error) {
+	var c FeedbackCounts
+	err := r.db.NewSelect().Model((*models.Feedback)(nil)).
+		ColumnExpr("count(*)").
+		ColumnExpr("count(*) FILTER (WHERE fb.status IN (?))", bun.List(models.OpenFeedbackStatuses)).
+		ColumnExpr("count(*) FILTER (WHERE fb.activity_at > COALESCE(fb.tester_seen_at, fb.created_at))").
+		Where("fb.account_id = ?", accountID).
+		Scan(ctx, &c.All, &c.Open, &c.Unread)
+	return c, err
 }
 
 func (r *feedbackRepository) GetMine(ctx context.Context, id, accountID string) (*models.Feedback, error) {

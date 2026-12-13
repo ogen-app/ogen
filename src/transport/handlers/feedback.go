@@ -262,8 +262,18 @@ type feedbackSummaryDTO struct {
 	UpdatedAt   time.Time             `json:"updated_at"`
 }
 
+// feedbackCountsDTO counts all the caller's items in the workspace, whatever
+// the state filter: the filter chips' numbers and the menu's unread badge.
+type feedbackCountsDTO struct {
+	All    int `json:"all"`
+	Open   int `json:"open"`
+	Closed int `json:"closed"`
+	Unread int `json:"unread"`
+}
+
 type feedbackListResponse struct {
-	Items []feedbackSummaryDTO `json:"items"`
+	Items  []feedbackSummaryDTO `json:"items"`
+	Counts feedbackCountsDTO    `json:"counts"`
 	// NextCursor continues the list; null on the last page.
 	NextCursor *string `json:"next_cursor" extensions:"x-nullable"`
 }
@@ -271,7 +281,8 @@ type feedbackListResponse struct {
 // List godoc
 // @Summary  List the caller's feedback in the active workspace
 // @Description Newest activity first. state=open is new, in review, accepted
-// @Description and in progress; closed is everything else.
+// @Description and in progress; closed is everything else. counts cover all
+// @Description the caller's items in the workspace, whatever the filter.
 // @Tags     feedback
 // @Produce  json
 // @Security CookieAuth
@@ -297,7 +308,15 @@ func (h *FeedbackHandler) List(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	resp := feedbackListResponse{Items: make([]feedbackSummaryDTO, 0, len(page.Items))}
+	resp := feedbackListResponse{
+		Items: make([]feedbackSummaryDTO, 0, len(page.Items)),
+		Counts: feedbackCountsDTO{
+			All:    page.Counts.All,
+			Open:   page.Counts.Open,
+			Closed: page.Counts.All - page.Counts.Open,
+			Unread: page.Counts.Unread,
+		},
+	}
 	for _, s := range page.Items {
 		resp.Items = append(resp.Items, feedbackSummaryDTO{
 			ID:          s.Feedback.ID,

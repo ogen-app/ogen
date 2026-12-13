@@ -19,6 +19,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/viewcontext"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/fakemodel"
+	"github.com/ogen-app/ogen/src/genkit/flows/internal/flowkit"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/usecase/viewresolve"
@@ -375,6 +376,26 @@ func TestRun_ToolResultCarriesStep(t *testing.T) {
 	t.Fatal("no tool_result for searchThing")
 }
 
+// complete names the stored reply, which is what a rating targets; the stored
+// content doesn't repeat it.
+func TestRun_CompleteCarriesTheStoredMessageID(t *testing.T) {
+	h := newHarness(t)
+	resp, _, _, err := h.turn(ideasView(t, 1, 1), "hello", fakemodel.Answer(`{"explanation":"Hi.","action":"answered"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := h.msgs.msgs[len(h.msgs.msgs)-1]
+	if stored.Role != flowkit.RoleModel || resp.MessageID == "" || resp.MessageID != stored.ID {
+		t.Fatalf("messageId = %q, stored model message %q (%s)", resp.MessageID, stored.ID, stored.Role)
+	}
+	if done, ok := h.payloads[len(h.payloads)-1].(*Response); !ok || done.MessageID != stored.ID {
+		t.Fatalf("complete = %+v, want messageId %q", h.payloads[len(h.payloads)-1], stored.ID)
+	}
+	if strings.Contains(stored.Content, "messageId") {
+		t.Errorf("stored content repeats the id: %s", stored.Content)
+	}
+}
+
 func TestRun_UnsavedTurnStillCompletes(t *testing.T) {
 	h := newHarness(t)
 	h.msgs.fail = errors.New("db down")
@@ -382,7 +403,7 @@ func TestRun_UnsavedTurnStillCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !resp.Unsaved || events[len(events)-1] != SSEEventComplete {
+	if !resp.Unsaved || resp.MessageID != "" || events[len(events)-1] != SSEEventComplete {
 		t.Fatalf("resp = %+v, events = %v; want an unsaved complete", resp, events)
 	}
 	if done, ok := h.payloads[len(h.payloads)-1].(*Response); !ok || !done.Unsaved {

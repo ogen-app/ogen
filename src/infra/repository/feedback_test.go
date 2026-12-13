@@ -133,6 +133,16 @@ func TestFeedbackListMineScopesPagesAndCountsReplies(t *testing.T) {
 		t.Errorf("open %d closed %d", len(open), len(closed))
 	}
 
+	// Only the done item has activity past its creation, and it was never
+	// opened, so it's the one unread; t2's and a2's items aren't counted.
+	counts, err := repo.CountMine(ctx, "a1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counts != (repository.FeedbackCounts{All: 3, Open: 2, Unread: 1}) {
+		t.Errorf("counts = %+v", counts)
+	}
+
 	page1, _ := repo.ListMine(ctx, "a1", repository.FeedbackListFilter{Limit: 2})
 	last := page1[len(page1)-1]
 	page2, _ := repo.ListMine(ctx, "a1", repository.FeedbackListFilter{Limit: 2, CursorActivity: last.ActivityAt, CursorID: last.ID})

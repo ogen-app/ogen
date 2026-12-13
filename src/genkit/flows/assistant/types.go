@@ -35,6 +35,10 @@ type Response struct {
 	// Unsaved is set when the turn ran but could not be stored in the
 	// thread, so it won't be in the history on reload.
 	Unsaved bool `json:"unsaved,omitzero"`
+	// MessageID is the stored model message's id, which the reply is rated
+	// by; empty when the turn wasn't stored. The stored content leaves it
+	// out: the message row carries it.
+	MessageID string `json:"messageId,omitempty"`
 	// UIActions drive the client's screen, in order. Each was also streamed
 	// as a "ui_action" event just before "complete".
 	UIActions []UIAction `json:"uiActions,omitempty"`
