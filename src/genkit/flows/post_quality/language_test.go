@@ -110,6 +110,22 @@ func TestRecordPostLanguage(t *testing.T) {
 	})
 }
 
+func TestScoredThisBody(t *testing.T) {
+	in := &inputs{contentHash: "h-german"}
+	for name, c := range map[string]struct {
+		cached string
+		want   bool
+	}{
+		"the same body":                        {"h-german", true},
+		"an older body, reused on publication": {"h-english", false},
+		"a row from before content hashes":     {"", false},
+	} {
+		if got := scoredThisBody(&models.PostEvaluation{ContentHash: c.cached}, in); got != c.want {
+			t.Errorf("%s: scoredThisBody = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestCurrentLanguage(t *testing.T) {
 	stored := func() *models.PostEvaluation {
 		return &models.PostEvaluation{Result: models.EvaluationResult{

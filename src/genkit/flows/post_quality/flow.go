@@ -213,7 +213,9 @@ func runPostQuality(
 	if reuse(cached, in, req.Trigger) {
 		slog.InfoContext(ctx, "reusing stored evaluation", logging.AttrComponent, "genkit.post_quality", "post_id", req.PostID, "trigger", req.Trigger)
 		currentLanguage(cached, post.LanguageKept, prompts.campaignLanguage)
-		recordPostLanguage(ctx, repos, post, cached.Result.Language)
+		if scoredThisBody(cached, in) {
+			recordPostLanguage(ctx, repos, post, cached.Result.Language)
+		}
 		resp := &PostQualityResponse{
 			PostID:      post.ID,
 			GeneratedAt: time.Now().UTC(),
