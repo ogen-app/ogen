@@ -62,6 +62,13 @@ func recordPostLanguage(ctx context.Context, repos PostQualityRepos, post *model
 	}
 }
 
+// scoredThisBody reports whether a reused assessment scored the body being
+// assessed now. Publication (and a row from before content hashes) reuses an
+// assessment of an older body too, whose language is only that body's.
+func scoredThisBody(cached *models.PostEvaluation, in *inputs) bool {
+	return cached.ContentHash != "" && cached.ContentHash == in.contentHash
+}
+
 // currentLanguage re-reads a stored assessment's language block against the
 // campaign's language and the language the owner kept, as they are now. The
 // detected code is a fact about the body; whether it is a mismatch is not, so
