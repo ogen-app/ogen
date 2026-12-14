@@ -116,7 +116,7 @@ Respond ONLY with the JSON object. No markdown fences, no text before or after i
 {{- end}}
 
 ## Output language
-{{if .Language}}Write the gist, summary, notes and ideas in the language with ISO code "{{.Language}}", whatever language the source is in.{{else}}Write in the main language of the source.{{end}}{{end}}
+{{if .LanguageRule}}{{.LanguageRule}} This covers the gist, summary, notes and ideas, whatever language the source is in.{{else}}Write in the main language of the source.{{end}}{{end}}
 
 {{define "source"}}<source title="{{.Title}}"{{if .Notes}} kind="notes on a long source"{{end}}>
 {{- if .Notes}}

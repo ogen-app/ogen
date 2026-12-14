@@ -61,10 +61,11 @@ type runner struct {
 	resolve func(ctx context.Context, flowKey, slotKey string) modelconfig.Resolved
 }
 
-// lensData is the lens template's input: the lens plus the output language.
+// lensData is the lens template's input: the lens plus its language rule,
+// empty for a workspace lens, which writes in the source's own language.
 type lensData struct {
 	Lens
-	Language string
+	LanguageRule string
 }
 
 type sourceData struct {
@@ -84,6 +85,9 @@ type mapSourceData struct {
 type systemData struct {
 	Recording bool
 	Campaign  bool
+	// LanguageRule tells the map step which language to take notes in; empty
+	// for a workspace lens.
+	LanguageRule string
 	// Rubric is the fit rubric of the lens kind; it drops phase_fit when the
 	// campaign's type has no phases.
 	Rubric rubricData
@@ -107,7 +111,7 @@ func (r *runner) analyze(ctx context.Context, req AnalyzeRequest) (*AnalyzeRespo
 	body := sourceData{Title: req.Source.Title, Segments: kept}
 	if tokens > cmp.Or(r.cfg.FullContextMaxTokens, defaultFullContextMaxTokens) {
 		mapModel := r.resolve(ctx, modelconfig.FlowAssetAnalysis, modelconfig.SlotMap)
-		notes, err := r.mapParts(ctx, req.Source, kept, mapModel)
+		notes, err := r.mapParts(ctx, req.Source, languageRule(req.Lens), kept, mapModel)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +147,7 @@ func (r *runner) reduce(ctx context.Context, req AnalyzeRequest, body sourceData
 	if err != nil {
 		return nil, fmt.Errorf("render system prompt: %w", err)
 	}
-	lens, err := flowkit.RenderTemplate(r.tpl.lens, lensData{Lens: req.Lens, Language: outputLanguage(req.Lens)})
+	lens, err := flowkit.RenderTemplate(r.tpl.lens, lensData{Lens: req.Lens, LanguageRule: languageRule(req.Lens)})
 	if err != nil {
 		return nil, fmt.Errorf("render lens: %w", err)
 	}
@@ -198,9 +202,9 @@ type mapNotes struct {
 
 // mapParts takes notes on each part of a long source in parallel and returns
 // them, in source order, as the segments the reduce call reads.
-func (r *runner) mapParts(ctx context.Context, src Source, kept []Segment, model modelconfig.Resolved) ([]Segment, error) {
+func (r *runner) mapParts(ctx context.Context, src Source, rule string, kept []Segment, model modelconfig.Resolved) ([]Segment, error) {
 	parts := groups(kept, cmp.Or(r.cfg.MapGroupTokens, defaultMapGroupTokens))
-	system, err := flowkit.RenderTemplate(r.tpl.mapSystem, systemData{Recording: src.Kind == SourceKindRecording})
+	system, err := flowkit.RenderTemplate(r.tpl.mapSystem, systemData{Recording: src.Kind == SourceKindRecording, LanguageRule: rule})
 	if err != nil {
 		return nil, fmt.Errorf("render map system prompt: %w", err)
 	}
@@ -315,11 +319,12 @@ func rubric(campaign, phases bool) rubricData {
 	return out
 }
 
-// outputLanguage is the language a lens writes in: the campaign's for a
-// campaign lens, otherwise the source's own (empty).
-func outputLanguage(l Lens) string {
+// languageRule is the language instruction of a lens: the campaign's for a
+// campaign lens, otherwise empty so the workspace lens keeps the source's
+// own language.
+func languageRule(l Lens) string {
 	if l.Campaign != nil {
-		return l.Campaign.Language
+		return flowkit.LanguageRule(l.Campaign.Language)
 	}
 	return ""
 }

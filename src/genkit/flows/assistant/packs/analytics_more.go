@@ -259,7 +259,11 @@ func moreLikeThese(ctx context.Context, d Deps, in MoreLikeTheseInput) (*MoreLik
 		return nil, err
 	}
 
-	written, err := d.MoreLike(ctx, more_like_these.Request{Examples: examples, Sources: t.sources, Count: ideaCount(in), Instruction: in.Instruction})
+	req := more_like_these.Request{Examples: examples, Sources: t.sources, Count: ideaCount(in), Instruction: in.Instruction}
+	if campaign != nil {
+		req.Language = campaign.Language
+	}
+	written, err := d.MoreLike(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("write ideas: %w", err)
 	}

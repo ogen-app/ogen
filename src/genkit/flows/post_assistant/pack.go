@@ -140,7 +140,7 @@ func begin(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig, r
 		writerMaxTokens: cfg.MaxOutputTokens,
 		// The writer sees the post block too, so it knows the campaign's
 		// voice and the current content without a second read.
-		writerSystem:  p.writer + "\n\n" + actx.ContextBlock,
+		writerSystem:  actx.writerSystem(p.writer),
 		writerPrompt:  p.writer,
 		contextTmpl:   p.context,
 		writerContent: post.Content,
