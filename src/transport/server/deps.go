@@ -397,14 +397,15 @@ func (d *deps) genkitDeps() genkitDeps {
 			Brands:      r.brandRepo,
 		},
 		postQualityRepos: post_quality.PostQualityRepos{
-			Posts:       r.postRepo,
-			Campaigns:   r.campaignRepo,
-			Assets:      r.pieceRepo,
-			Chunks:      r.chunksRepo,
-			Platforms:   r.platformRepo,
-			Evaluations: r.postEvaluationRepo,
-			PostLogs:    r.postLogRepo,
-			Versions:    r.postVersionRepo,
+			Posts:        r.postRepo,
+			Campaigns:    r.campaignRepo,
+			Assets:       r.pieceRepo,
+			Chunks:       r.chunksRepo,
+			Platforms:    r.platformRepo,
+			Evaluations:  r.postEvaluationRepo,
+			PostLogs:     r.postLogRepo,
+			Versions:     r.postVersionRepo,
+			PostLanguage: postLanguageRepo(r.postRepo),
 		},
 		enrichBriefRepos: enrich_brief.EnrichBriefRepos{
 			Campaigns:     r.campaignRepo,
@@ -510,4 +511,11 @@ func connectablePlatform(slug string) (string, bool) {
 		return "", false
 	}
 	return p.Label, true
+}
+
+// postLanguageRepo returns the language writer of the bun post repository,
+// or nil for one that has none, which skips recording the language.
+func postLanguageRepo(posts repository.PostRepository) repository.PostLanguageRepository {
+	l, _ := posts.(repository.PostLanguageRepository)
+	return l
 }

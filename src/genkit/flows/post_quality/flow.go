@@ -81,6 +81,9 @@ type PostQualityRepos struct {
 	// Nil disables version resolution — the flow then scores the
 	// live posts.content.
 	Versions repository.PostVersionRepository
+	// PostLanguage records the detected language on the post. Nil skips
+	// the write.
+	PostLanguage repository.PostLanguageRepository
 }
 
 // postQualityRunner is a closure over (g, cfg, repos) that threads an
@@ -242,6 +245,7 @@ func runPostQuality(
 
 	// ── Step 5: composeScore (deterministic, backend-owned) ──────────────
 	result := toEvaluationResult(output)
+	result.Language = detectedLanguage(output.Language, prompts.campaignLanguage, post.LanguageKept)
 	profile := cfg.Weights.For(post.PlatformPostType)
 	overall := ComposeScore(&result, profile)
 	capPostSuggestions(&result, postSuggestionCap)
@@ -252,6 +256,7 @@ func runPostQuality(
 	if err != nil {
 		return nil, fmt.Errorf("persist evaluation: %w", err)
 	}
+	recordPostLanguage(ctx, repos, post, result.Language)
 	emit(onEvent, SSEEventStep, StepEventPayload{Step: "persist", Status: "done"})
 	if !req.Trigger.IsAuto() {
 		cfg.Limiter.DispatchCrossing(ctx, tenantID, runs)

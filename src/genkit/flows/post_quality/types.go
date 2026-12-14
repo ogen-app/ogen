@@ -101,6 +101,18 @@ type assessmentOutput struct {
 	Clarity     dimensionOutput `json:"clarity"`
 	Engagement  dimensionOutput `json:"engagement"`
 	Delivery    dimensionOutput `json:"delivery"`
+	// Language is the ISO 639-1 code of the body, reported by the
+	// Correctness call only.
+	Language string `json:"-"`
+}
+
+// correctnessOutput is the Correctness call's schema: a dimension plus the
+// language of the body. Only this call reports the language, so detection
+// costs no extra model call. Language comes after the dimension fields, so
+// the verdict still precedes the score.
+type correctnessOutput struct {
+	dimensionOutput
+	Language string `json:"language" jsonschema:"description=The ISO 639-1 code of the language the post body is written in, lower case (e.g. en, de, fr). Judge the body, not the campaign context."`
 }
 
 // dimensionOutput is one dimension's critique. Suggestions must hold at least

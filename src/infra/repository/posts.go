@@ -173,6 +173,46 @@ func NewPostRepository(db *bun.DB) PostRepository {
 	return &postRepository{db: db}
 }
 
+// PostLanguageRepository writes the two language columns of a post without
+// touching the rest of the row.
+type PostLanguageRepository interface {
+	// SetLanguage records the language the post body is written in. It is
+	// not an edit, so updated_at stays.
+	SetLanguage(ctx context.Context, postID, code string) error
+	// SetLanguageKept records the language the owner keeps although it
+	// isn't the campaign's; "" clears it. It reports whether the post exists.
+	SetLanguageKept(ctx context.Context, postID, code string) (bool, error)
+}
+
+// NewPostLanguageRepository returns the bun-backed PostLanguageRepository.
+func NewPostLanguageRepository(db *bun.DB) PostLanguageRepository {
+	return &postRepository{db: db}
+}
+
+func (r *postRepository) SetLanguage(ctx context.Context, postID, code string) error {
+	// The TenantScoped hook adds the tenant predicate.
+	_, err := r.db.NewUpdate().
+		Model((*models.Post)(nil)).
+		Set("language = ?", code).
+		Where("po.id = ?", postID).
+		Exec(ctx)
+	return err
+}
+
+func (r *postRepository) SetLanguageKept(ctx context.Context, postID, code string) (bool, error) {
+	res, err := r.db.NewUpdate().
+		Model((*models.Post)(nil)).
+		Set("language_kept = ?", code).
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("po.id = ?", postID).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 func (r *postRepository) ListPublishedSince(ctx context.Context, since time.Time) ([]models.Post, error) {
 	var posts []models.Post
 	q := r.db.NewSelect().Model(&posts).

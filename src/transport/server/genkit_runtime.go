@@ -81,6 +81,7 @@ type genkitRuntime struct {
 	checkPostsFn      func(ctx context.Context, req consistency.PostsCheckRequest, onEvent consistency.OnEventFunc) (*consistency.PostsReview, error)
 	analyzeAssetFn    func(ctx context.Context, req asset_analysis.AnalyzeRequest) (*asset_analysis.AnalyzeResponse, error)
 	distillIdeasFn    func(ctx context.Context, req asset_analysis.DistillRequest) (*asset_analysis.DistillResponse, error)
+	reviseFn          post_assistant.Reviser
 	brandDistill      brand_distill.Callbacks
 
 	cfg                 *config.Config
@@ -232,6 +233,18 @@ func (r *genkitRuntime) AssessPostQuality(ctx context.Context, postID string, on
 		return nil, ErrAnthropicUnavailable
 	}
 	return fn(ctx, postID, onEvent)
+}
+
+// RevisePost rewrites one post by an instruction through the post
+// assistant's writer and saves the result as a version.
+func (r *genkitRuntime) RevisePost(ctx context.Context, postID, instruction, note string) (*post_assistant.Revision, error) {
+	r.mu.RLock()
+	fn := r.reviseFn
+	r.mu.RUnlock()
+	if fn == nil {
+		return nil, ErrAnthropicUnavailable
+	}
+	return fn(ctx, postID, instruction, note)
 }
 
 // PostQualityStatus returns a post's stored assessment and whether it is
@@ -396,6 +409,7 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 			logging.AttrComponent, "genkit")
 		r.contentPlanFn = nil
 		r.postQualityFns = postQualityFns{}
+		r.reviseFn = nil
 		r.enrichBriefFn = nil
 		r.assistantFn = nil
 		r.answerAssistantFn = nil
@@ -561,6 +575,7 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 	r.draftPostFn = draftPostFn
 	r.checkBriefFn = checkBriefFn
 	r.checkPostsFn = checkPostsFn
+	r.reviseFn = revise
 	slog.InfoContext(ctx, "anthropic flows rebuilt",
 		logging.AttrComponent, "genkit")
 	return nil

@@ -104,6 +104,7 @@ func registerSystemRoutes(app *fiber.App, d *deps) {
 	r := d.r
 	handlers.NewHealthHandler(d.db, d.secretStore).Register(app)
 	handlers.NewSettingsHandler(r.settingRepo, d.auth).Register(app)
+	handlers.NewLanguagesHandler(r.campaignRepo, d.auth).Register(app)
 	handlers.NewAutoPublishAllowlistHandler(r.autoPublishAllowlistRepo, d.auth).Register(app)
 	app.Get("/debug/vars", d.auth, adaptor.HTTPHandler(expvar.Handler()))
 }
@@ -236,11 +237,12 @@ func registerCampaignRoutes(app *fiber.App, d *deps) {
 	handlers.NewCampaignAssistantStateHandler(gk.CampaignState, d.auth).Register(app)
 	handlers.NewCampaignGenerationHandler(r.campaignRepo, gk.GeneratePosts, d.cfg.GeneratePostsMax, gk.CheckBrief, gk.CheckPosts, gk.IsAnthropicAvailable, rec, d.auth).Register(app)
 	handlers.NewCampaignsHandler(r.campaignRepo, r.campaignTypeRepo, d.auth, gk.GenerateDraft, gk.IsAnthropicAvailable, gk.EnrichBrief, handlers.CampaignsOptions{
-		Limiter:  d.entitlements.limiter,
-		Activity: rec,
-		Brands:   r.brandRepo,
-		Withdraw: d.svc.withdraw,
-		Analysis: d.analysis,
+		Limiter:        d.entitlements.limiter,
+		Activity:       rec,
+		Brands:         r.brandRepo,
+		Withdraw:       d.svc.withdraw,
+		Analysis:       d.analysis,
+		LanguageChange: repository.NewLanguageChangeRepository(d.db),
 	}).Register(app)
 	handlers.NewCampaignPhasesHandler(r.campaignRepo, rec, d.auth).Register(app)
 	handlers.NewAssistantProposalsHandler(gk.AnswerProposal, gk.IsAnthropicAvailable, rec, d.auth).Register(app)
@@ -282,6 +284,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 		Withdraw:       d.svc.withdraw,
 		Quality:        d.qualityAuto,
 	}).WithLiveEdit(d.liveEditService()).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
+	handlers.NewPostLanguageHandler(r.postRepo, postLanguageRepo(r.postRepo), gk.RevisePost, gk.IsAnthropicAvailable, d.auth).Register(app)
 	handlers.NewPostLogsHandler(r.postLogRepo, r.postRepo, d.auth).Register(app)
 	handlers.NewLinkPreviewHandler(linkpreview.New(netguard.SafeClient(linkPreviewTimeout), netguard.ResolveAllowed), d.auth).Register(app)
 

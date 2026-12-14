@@ -65,10 +65,17 @@ func evaluate(
 	results := make([]dimensionOutput, len(dimensionTargets))
 	errs := make([]error, len(dimensionTargets))
 
+	var lang string
 	var wg sync.WaitGroup
 	for i, t := range dimensionTargets {
 		wg.Go(func() {
-			results[i], errs[i] = evaluateDimension(ctx, g, cfg, mc, prompts, t.label)
+			if t.key == models.DimensionCorrectness {
+				var c correctnessOutput
+				c, errs[i] = evaluateDimension(ctx, g, cfg, mc, prompts, t.label, func(o *correctnessOutput) string { return o.Verdict })
+				results[i], lang = c.dimensionOutput, c.Language
+				return
+			}
+			results[i], errs[i] = evaluateDimension(ctx, g, cfg, mc, prompts, t.label, func(o *dimensionOutput) string { return o.Verdict })
 		})
 	}
 	wg.Wait()
@@ -84,6 +91,7 @@ func evaluate(
 		Clarity:     results[1],
 		Engagement:  results[2],
 		Delivery:    results[3],
+		Language:    lang,
 	}
 	// Sanitize suggestions across the assembled output (drop span-less / thin
 	// suggestions, trim to cap). Score-range is the only hard error, and the
@@ -94,18 +102,21 @@ func evaluate(
 	return out, nil
 }
 
-// evaluateDimension runs the focused model call for one dimension with the
-// 1-retry/2s-backoff convention. It retries on a model error or an empty
+// evaluateDimension runs the focused model call for one dimension, decoding
+// into T (the Correctness call's schema also carries the body's language),
+// with the 1-retry/2s-backoff convention. It retries on a model error or an empty
 // rationale — the signal that the dimension was not actually evaluated; a
 // focused call reliably returns one, so this rarely trips.
-func evaluateDimension(
+func evaluateDimension[T any](
 	ctx context.Context,
 	g *genkit.Genkit,
 	cfg PostQualityFlowConfig,
 	mc modelconfig.Resolved,
 	prompts *renderedPrompts,
 	label string,
-) (dimensionOutput, error) {
+	verdict func(*T) string,
+) (T, error) {
+	var zero T
 	maxTokens := cfg.MaxOutputTokens
 	if maxTokens == 0 {
 		maxTokens = defaultMaxOutputTokens
@@ -125,7 +136,7 @@ func evaluateDimension(
 		if attempt > 0 {
 			select {
 			case <-ctx.Done():
-				return dimensionOutput{}, ctx.Err()
+				return zero, ctx.Err()
 			case <-time.After(retryBackoff):
 			}
 		}
@@ -134,7 +145,7 @@ func evaluateDimension(
 		// pass the text as a "%s" argument — never as the format string.
 		// Otherwise a post containing "6% of", "5% CPU" etc. gets mangled
 		// into "6%!o(MISSING)f" (the post text interpreted as fmt verbs).
-		out, resp, err := genkit.GenerateData[dimensionOutput](ctx, g,
+		out, resp, err := genkit.GenerateData[T](ctx, g,
 			ai.WithModelName(modelName),
 			ai.WithSystem("%s", prompts.system),
 			ai.WithPrompt("%s", userPrompt),
@@ -153,22 +164,26 @@ func evaluateDimension(
 		// Record every completed call (one per dimension, plus any empty-rationale
 		// retry that still consumed tokens). Nil recorder = no-op.
 		u.Record(ctx, resp)
-		if isBlankProse(out.Verdict) {
+		if isBlankProse(verdict(out)) {
 			lastErr = fmt.Errorf("empty verdict")
 			slog.WarnContext(ctx, "attempt returned empty verdict", logging.AttrComponent, "genkit.post_quality", "dimension", label, "attempt", attempt+1)
 			continue
 		}
 		return *out, nil
 	}
-	return dimensionOutput{}, &AIError{Msg: fmt.Sprintf("%s evaluation failed after retry: %v", label, lastErr)}
+	return zero, &AIError{Msg: fmt.Sprintf("%s evaluation failed after retry: %v", label, lastErr)}
 }
 
 // dimensionInstruction is the per-call directive appended to the post-context
 // user prompt, naming the single dimension to score.
 func dimensionInstruction(label string) string {
+	lang := ""
+	if label == "Correctness" {
+		lang = " Also report the ISO 639-1 code of the language the post body is written in."
+	}
 	return fmt.Sprintf(
-		"\n\nScore ONLY the %s dimension. Write the verdict first (one or two sentences, at most 240 characters), then the 0-10 score, then one or two span-anchored suggestions of one sentence each. Wrap the one phrase the author must not miss in ** and **, once in the verdict and once in each advice.",
-		label,
+		"\n\nScore ONLY the %s dimension. Write the verdict first (one or two sentences, at most 240 characters), then the 0-10 score, then one or two span-anchored suggestions of one sentence each. Wrap the one phrase the author must not miss in ** and **, once in the verdict and once in each advice.%s",
+		label, lang,
 	)
 }
 
