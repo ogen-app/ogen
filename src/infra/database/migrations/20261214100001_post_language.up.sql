@@ -8,4 +8,4 @@ UPDATE posts p
 SET language = c.language
 FROM campaigns c
 WHERE p.campaign_id = c.id
-  AND c.language <> '';
+  AND length(c.language) > 0;

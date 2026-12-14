@@ -79,6 +79,16 @@ func TestRecordPostLanguage(t *testing.T) {
 			t.Fatalf("set = %v, post.Language = %q; an older version must not relabel the live body", repo.set, post.Language)
 		}
 	})
+	t.Run("a skipped write lands once the live body is back on the scored version", func(t *testing.T) {
+		repo := &fakeLanguageRepo{}
+		lang := &models.EvaluationLanguage{Detected: "en", Campaign: "de", Mismatch: true}
+		post := &models.Post{ID: "p1", Language: "de", Content: "Hello"}
+		recordPostLanguage(t.Context(), repos(repo, "Hallo, neu"), post, lang)
+		recordPostLanguage(t.Context(), repos(repo, "Hello"), post, lang)
+		if len(repo.set) != 1 || post.Language != "en" {
+			t.Fatalf("set = %v, post.Language = %q; the reused assessment must retry the write", repo.set, post.Language)
+		}
+	})
 	t.Run("skips an unchanged language", func(t *testing.T) {
 		repo := &fakeLanguageRepo{}
 		recordPostLanguage(t.Context(), repos(repo, "Hallo"), &models.Post{ID: "p1", Language: "de", Content: "Hallo"}, &models.EvaluationLanguage{Detected: "de", Campaign: "de"})
