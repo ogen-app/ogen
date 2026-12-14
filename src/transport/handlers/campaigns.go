@@ -66,6 +66,11 @@ type CampaignsHandler struct {
 	analysis AssetAnalysisTriggers
 	// create makes a campaign, as the assistant does.
 	create *create.Service
+	// limiter reads the monthly analysis allowance for the language-change
+	// preview; nil reports no cap.
+	limiter *entitlements.Limiter
+	// languageChange counts what a language change redoes; nil previews zeros.
+	languageChange repository.LanguageChangeRepository
 }
 
 // AssetAnalysisTriggers keeps the campaign lenses of asset analyses in step
@@ -74,6 +79,7 @@ type AssetAnalysisTriggers interface {
 	ScheduleAttached(ctx context.Context, tenantID, campaignID string, assetIDs []string)
 	Detach(ctx context.Context, tenantID, campaignID string, assetIDs []string)
 	ScheduleRebrief(ctx context.Context, tenantID, campaignID string)
+	Rebrief(ctx context.Context, tenantID, campaignID string) error
 }
 
 // CampaignsOptions carries the handler's nil-safe collaborators.
@@ -88,6 +94,9 @@ type CampaignsOptions struct {
 	// Analysis re-runs asset analyses on attach, detach and brief edits; nil
 	// skips them.
 	Analysis AssetAnalysisTriggers
+	// LanguageChange counts what a language change redoes for its preview;
+	// nil previews zeros.
+	LanguageChange repository.LanguageChangeRepository
 }
 
 // recordActivity emits a best-effort CON-125 activity event. Tenant + user are
@@ -128,6 +137,8 @@ func NewCampaignsHandler(
 		brandRepo:          opts.Brands,
 		withdraw:           opts.Withdraw,
 		analysis:           opts.Analysis,
+		limiter:            opts.Limiter,
+		languageChange:     opts.LanguageChange,
 		repo:               repo,
 		campaignTypeRepo:   campaignTypeRepo,
 		auth:               auth,
@@ -155,6 +166,7 @@ func (h *CampaignsHandler) Register(app *fiber.App) {
 	g.Delete("/:id/assets/:assetId", h.auth, h.RemoveAsset)
 	g.Post("/:id/generate-draft", h.auth, h.GenerateDraft)
 	g.Post("/:id/enrich-brief", h.auth, h.EnrichBrief)
+	g.Get("/:id/language-change", h.auth, h.LanguageChangePreview)
 }
 
 type campaignRequest struct {
@@ -181,10 +193,15 @@ type campaignRequest struct {
 	StartDate          *time.Time                   `json:"start_date"`
 	EndDate            *time.Time                   `json:"end_date"`
 	EstimatedPostCount *int                         `json:"estimated_post_count"`
-	Budget             *float64                     `json:"budget"`
-	Currency           string                       `json:"currency"`
-	Language           string                       `json:"language"`
-	TagIDs             models.StringSlice           `json:"tag_ids"`
+	// Budget and Currency are deprecated: nothing reads them and the app no
+	// longer shows them. They are still stored so older clients round-trip.
+	Budget   *float64 `json:"budget"   extensions:"x-deprecated=true"`
+	Currency string   `json:"currency" extensions:"x-deprecated=true"`
+	// Language is presence-aware: Create fills an absent one with the
+	// workspace default, so a whole-record save that omits it must not clear
+	// it. A present value must be in the language catalog.
+	Language Optional[string]   `json:"language" swaggertype:"string"`
+	TagIDs   models.StringSlice `json:"tag_ids"`
 	// Scheduling settings. All optional; omitted fields fall back to
 	// defaults (09:00 / UTC / every day / ±15 min) via normalizeScheduling.
 	PublishingTime string             `json:"publishing_time"`
@@ -313,7 +330,7 @@ func (r *campaignRequest) applyTo(c *models.Campaign, status models.CampaignStat
 	c.EndDate = r.EndDate
 	c.Budget = r.Budget
 	c.Currency = r.Currency
-	c.Language = r.Language
+	r.Language.applyToValue(&c.Language)
 	c.TagIDs = nullSlice(r.TagIDs)
 	c.PublishingTime = sched.publishingTime
 	c.Timezone = sched.timezone
@@ -395,6 +412,9 @@ func (h *CampaignsHandler) Create(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	if ok, err := normalizeCampaignLanguage(c, &req); !ok {
+		return err
+	}
 
 	session, err := sessionFrom(c)
 	if err != nil {
@@ -429,7 +449,7 @@ func (h *CampaignsHandler) Create(c *fiber.Ctx) error {
 		EndDate:            req.EndDate,
 		Budget:             req.Budget,
 		Currency:           req.Currency,
-		Language:           req.Language,
+		Language:           req.Language.orZero(),
 		TagIDs:             nullSlice(req.TagIDs),
 		Tags:               []models.Tag{},
 		PublishingTime:     publishingTime,
@@ -503,6 +523,9 @@ func (h *CampaignsHandler) Update(c *fiber.Ctx) error {
 	if err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
+	if ok, err := normalizeCampaignLanguage(c, &req); !ok {
+		return err
+	}
 
 	if err := validateBrandRefs(reqCtx(c), h.brandRepo, req.BrandVoiceID.Value, req.BrandAudienceID.Value); err != nil {
 		return err
@@ -524,6 +547,7 @@ func (h *CampaignsHandler) Update(c *fiber.Ctx) error {
 	prevStatus := campaign.Status
 	prevStart, prevEnd := campaign.StartDate, campaign.EndDate
 	prevAssets, prevBrief := slices.Clone(campaign.AssetIDs), analysisBrief(campaign)
+	prevLanguage := campaign.Language
 
 	req.applyTo(campaign, status, sched)
 	campaign.UpdatedAt = time.Now().UTC()
@@ -546,7 +570,7 @@ func (h *CampaignsHandler) Update(c *fiber.Ctx) error {
 		)
 	}
 	h.recordCampaignUpdated(c, campaign, prevStatus, datesChanged)
-	h.analysisUpdated(c, campaign, prevAssets, prevBrief)
+	h.analysisUpdated(c, campaign, prevAssets, prevBrief, prevLanguage)
 	return c.JSON(campaign)
 }
 
@@ -580,21 +604,23 @@ func ptrOr(p *string) string {
 }
 
 // analysisUpdated queues the lenses of newly attached assets, drops those of
-// detached ones and, when the brief changed, a debounced re-run of the rest.
-func (h *CampaignsHandler) analysisUpdated(c *fiber.Ctx, campaign *models.Campaign, prevAssets []string, prevBrief [13]string) {
-	if h.analysis == nil {
-		return
+// detached ones and re-runs the rest when the brief changed: at once for a new
+// language, debounced for any other edit.
+func (h *CampaignsHandler) analysisUpdated(c *fiber.Ctx, campaign *models.Campaign, prevAssets []string, prevBrief [13]string, prevLanguage string) {
+	languageChanged := campaign.Language != prevLanguage
+	if h.analysis != nil {
+		if tenantID, ok := tenantctx.From(reqCtx(c)); ok {
+			added := slices.DeleteFunc(slices.Clone(campaign.AssetIDs), func(id string) bool { return slices.Contains(prevAssets, id) })
+			removed := slices.DeleteFunc(slices.Clone(prevAssets), func(id string) bool { return slices.Contains(campaign.AssetIDs, id) })
+			h.analysis.Detach(reqCtx(c), tenantID, campaign.ID, removed)
+			h.analysis.ScheduleAttached(reqCtx(c), tenantID, campaign.ID, added)
+			if !languageChanged && analysisBrief(campaign) != prevBrief {
+				h.analysis.ScheduleRebrief(reqCtx(c), tenantID, campaign.ID)
+			}
+		}
 	}
-	tenantID, ok := tenantctx.From(reqCtx(c))
-	if !ok {
-		return
-	}
-	added := slices.DeleteFunc(slices.Clone(campaign.AssetIDs), func(id string) bool { return slices.Contains(prevAssets, id) })
-	removed := slices.DeleteFunc(slices.Clone(prevAssets), func(id string) bool { return slices.Contains(campaign.AssetIDs, id) })
-	h.analysis.Detach(reqCtx(c), tenantID, campaign.ID, removed)
-	h.analysis.ScheduleAttached(reqCtx(c), tenantID, campaign.ID, added)
-	if analysisBrief(campaign) != prevBrief {
-		h.analysis.ScheduleRebrief(reqCtx(c), tenantID, campaign.ID)
+	if languageChanged {
+		h.languageChanged(c, campaign, prevLanguage)
 	}
 }
 

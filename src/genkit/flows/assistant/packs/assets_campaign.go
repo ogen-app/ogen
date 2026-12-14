@@ -12,6 +12,7 @@ import (
 	"github.com/firebase/genkit/go/ai"
 
 	"github.com/ogen-app/ogen/src/domain/entitlements"
+	"github.com/ogen-app/ogen/src/domain/language"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
@@ -135,6 +136,38 @@ func isoDay(s string) (*time.Time, error) {
 	return &t, nil
 }
 
+// assetsLanguage is the language most of the assets are written in, read from
+// their workspace analyses. "" (no analysis, or a tie) leaves the campaign to
+// the workspace default.
+func assetsLanguage(ctx context.Context, d Deps, assetIDs []string) string {
+	if d.Analyses == nil {
+		return ""
+	}
+	votes := map[string]int{}
+	for _, id := range assetIDs {
+		lens, err := d.Analyses.GetLens(ctx, id, nil)
+		if err != nil || lens == nil {
+			continue
+		}
+		if code, ok := language.Normalize(lens.Language); ok && code != "" {
+			votes[code]++
+		}
+	}
+	best, tie := "", false
+	for code, n := range votes {
+		switch {
+		case n > votes[best]:
+			best, tie = code, false
+		case n == votes[best]:
+			tie = true
+		}
+	}
+	if tie {
+		return ""
+	}
+	return best
+}
+
 // campaignFromAssets creates the campaign through the same service as the
 // Campaigns screen, with the assets attached as its only sources.
 func campaignFromAssets(ctx context.Context, d Deps, in CampaignFromAssetsInput) (*CampaignFromAssetsOutput, error) {
@@ -157,6 +190,7 @@ func campaignFromAssets(ctx context.Context, d Deps, in CampaignFromAssetsInput)
 		PublishingTime: scheduling.DefaultPublishingTime, PublishingDays: scheduling.DefaultPublishingDays(),
 		SpreadMinutes: scheduling.DefaultSpreadMinutes, GoalCadence: cadence,
 		CreatedBy: actor(ctx), CreatedAt: now, UpdatedAt: now,
+		Language: assetsLanguage(ctx, d, p.ids),
 	}
 	err = d.CreateCampaign.Create(ctx, c, activity.SourceAssistant)
 	if refusal := createRefusal(err); refusal != nil {

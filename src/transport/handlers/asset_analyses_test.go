@@ -27,6 +27,13 @@ type analysisTriggers struct {
 	attached map[string][]string
 	detached map[string][]string
 	rebriefs []string
+	// rereads are the immediate re-runs a language change asks for.
+	rereads []string
+}
+
+func (a *analysisTriggers) Rebrief(_ context.Context, _, campaignID string) error {
+	a.rereads = append(a.rereads, campaignID)
+	return nil
 }
 
 func newAnalysisTriggers() *analysisTriggers {
@@ -141,7 +148,9 @@ var _ = Describe("AssetAnalysesHandler", Ordered, func() {
 		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
 		handlers.NewSessionsHandler(userRepo, accountRepo, sessionRepo, testCookieName, false, nil).Register(app)
 		handlers.NewTenantsHandler(signup.New(db, accountRepo, tenantRepo), tenantRepo, testCookieName, false, auth, nil).Register(app)
-		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{Analysis: triggers}).Register(app)
+		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{
+			Analysis: triggers, LanguageChange: repository.NewLanguageChangeRepository(db),
+		}).Register(app)
 		handlers.NewIdeasHandler(ideas.New(ideaRepo, userRepo), auth, nil).Register(app)
 		handlers.NewAssetAnalysesHandler(analyses, ideaRepo, assetRepo, campaignRepo, retries, auth).Register(app)
 		handlers.NewAssetsHandler(assetRepo, fileRepo, repository.NewAssetImageRepository(db), nil, db, nil, nil, nil, nil, nil, auth, nil,
@@ -363,6 +372,36 @@ var _ = Describe("AssetAnalysesHandler", Ordered, func() {
 		dated["estimated_post_count"] = 12
 		update(dated)
 		Expect(triggers.rebriefs).To(HaveLen(3), "the posting goal is part of the brief")
+		Expect(triggers.rereads).To(BeEmpty(), "omitting the language keeps it, so nothing re-reads")
+
+		dated["language"] = "Deutsch"
+		update(dated)
+		Expect(triggers.rereads).To(Equal([]string{camp}), "a new language re-reads at once")
+		Expect(triggers.rebriefs).To(HaveLen(3), "instead of the debounced re-run")
+		update(dated)
+		Expect(triggers.rereads).To(HaveLen(1), "the same language again changes nothing")
+	})
+
+	It("validates the language and previews a change", func() {
+		seedAsset("a", models.AssetTypeDocument)
+		camp := createCampaign("Launch", "a")
+		resp := request(admin, "GET", "/api/campaigns/"+camp, nil)
+		var got map[string]any
+		Expect(json.NewDecoder(resp.Body).Decode(&got)).To(Succeed())
+		Expect(got["language"]).To(Equal("en"), "a new campaign starts in the default language")
+
+		bad := request(admin, "PUT", "/api/campaigns/"+camp, fiber.Map{"name": "Launch", "campaign_type_id": "Uk", "language": "Klingon"})
+		Expect(bad.StatusCode).To(Equal(fiber.StatusUnprocessableEntity))
+
+		Expect(request(admin, "GET", "/api/campaigns/"+camp+"/language-change?language=xx", nil).StatusCode).
+			To(Equal(fiber.StatusUnprocessableEntity))
+		resp = request(admin, "GET", "/api/campaigns/"+camp+"/language-change?language=de-DE", nil)
+		Expect(resp.StatusCode).To(Equal(200))
+		var preview map[string]any
+		Expect(json.NewDecoder(resp.Body).Decode(&preview)).To(Succeed())
+		Expect(preview).To(HaveKeyWithValue("language", "de"))
+		Expect(preview).To(HaveKey("ideas_to_replace"))
+		Expect(preview).To(HaveKey("analyses_left_this_month"))
 	})
 
 	It("reads the bank's state for the workspace and for a campaign", func() {
