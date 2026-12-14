@@ -5,11 +5,14 @@ package create
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/ogen-app/ogen/src/domain/entitlements"
+	"github.com/ogen-app/ogen/src/domain/language"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/activity"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
@@ -55,6 +58,9 @@ func (s *Service) Create(ctx context.Context, c *models.Campaign, source string)
 	if err := s.GateType(ctx, ct); err != nil {
 		return err
 	}
+	if c.Language == "" {
+		c.Language = s.DefaultLanguage(ctx)
+	}
 	if err := s.Campaigns.Create(ctx, c); err != nil {
 		return err
 	}
@@ -70,6 +76,21 @@ func (s *Service) Create(ctx context.Context, c *models.Campaign, source string)
 		activity.WithPayload(map[string]any{"status": string(c.Status), "campaign_type_id": c.CampaignTypeID}),
 	)
 	return nil
+}
+
+// DefaultLanguage is the language a new campaign starts in when none is given:
+// the one most of the workspace's live campaigns use, else the default. A
+// failed lookup falls back to the default rather than failing the create.
+func (s *Service) DefaultLanguage(ctx context.Context) string {
+	used, err := s.Campaigns.LanguagesInUse(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "workspace languages unavailable; using the default", logging.AttrError, err)
+		return language.Default
+	}
+	if len(used) == 0 {
+		return language.Default
+	}
+	return used[0]
 }
 
 // GateType enforces the campaign-type entitlement gates: a custom

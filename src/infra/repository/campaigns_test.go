@@ -84,6 +84,46 @@ func TestListIsEmptyNotNil(t *testing.T) {
 	}
 }
 
+// TestLanguagesInUse orders the live campaigns' languages by use, a tie going
+// to the most recently created, and skips archived, deleted and unset ones.
+func TestLanguagesInUse(t *testing.T) {
+	db := openMigratedDB(t)
+	ctx := tenantCtx()
+	repo := repository.NewCampaignRepository(db, nil, nil, nil)
+
+	set := func(name, lang string, age time.Duration) string {
+		t.Helper()
+		id := seedCampaign(t, repo, ctx, name)
+		if _, err := db.NewUpdate().Model((*models.Campaign)(nil)).
+			Set("language = ?", lang).Set("created_at = ?", time.Now().UTC().Add(-age)).
+			Where("id = ?", id).Exec(ctx); err != nil {
+			t.Fatalf("set language: %v", err)
+		}
+		return id
+	}
+	set("fr old", "fr", 3*time.Hour)
+	set("de", "de", 2*time.Hour)
+	set("fr new", "fr", 5*time.Hour)
+	set("it", "it", time.Hour)
+	set("unset", "", 0)
+	archived := set("pl archived", "pl", 0)
+	if _, err := repo.Archive(ctx, archived); err != nil {
+		t.Fatal(err)
+	}
+	deleted := set("sv deleted", "sv", 0)
+	if _, err := repo.Delete(ctx, deleted); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repo.LanguagesInUse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"fr", "it", "de"}; !slices.Equal(got, want) {
+		t.Fatalf("LanguagesInUse = %v, want %v", got, want)
+	}
+}
+
 // TestArchivePreservesTimestampOnReArchive is the regression for the re-archive
 // overwrite: archiving an already archived campaign must keep the original
 // archived_at rather than re-stamping it to the current time.

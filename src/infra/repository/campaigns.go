@@ -22,6 +22,10 @@ import (
 type CampaignRepository interface {
 	List(ctx context.Context) ([]models.Campaign, error)
 	ListArchived(ctx context.Context) ([]models.Campaign, error)
+	// LanguagesInUse lists the distinct languages of the workspace's live
+	// campaigns, the most used first; the first one is a new campaign's
+	// default.
+	LanguagesInUse(ctx context.Context) ([]string, error)
 	Create(ctx context.Context, campaign *models.Campaign) error
 	GetByID(ctx context.Context, id string) (*models.Campaign, error)
 	// Update writes the whole record; excludeColumns drops the named columns
@@ -118,6 +122,31 @@ func (r *campaignRepository) List(ctx context.Context) ([]models.Campaign, error
 	return r.listFiltered(ctx, func(q *bun.SelectQuery) *bun.SelectQuery {
 		return q.Where("c.archived_at IS NULL")
 	})
+}
+
+// LanguagesInUse lists the distinct languages of the workspace's live
+// campaigns, the most used first and a tie going to the most recently created.
+func (r *campaignRepository) LanguagesInUse(ctx context.Context) ([]string, error) {
+	var rows []struct {
+		Language string `bun:"language"`
+	}
+	err := r.db.NewSelect().
+		Model((*models.Campaign)(nil)).
+		Column("c.language").
+		Where("c.deleted_at IS NULL").
+		Where("c.archived_at IS NULL").
+		Where("c.language <> ''").
+		GroupExpr("c.language").
+		OrderExpr("count(*) DESC, max(c.created_at) DESC").
+		Scan(ctx, &rows)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = row.Language
+	}
+	return out, nil
 }
 
 func (r *campaignRepository) CreatedBetween(ctx context.Context, from, to time.Time, campaignID string, limit int) ([]models.Campaign, error) {

@@ -50,6 +50,51 @@ func (r *createdCampaigns) Create(_ context.Context, c *models.Campaign) error {
 	return nil
 }
 
+func (r *createdCampaigns) LanguagesInUse(context.Context) ([]string, error) {
+	return []string{"de"}, nil
+}
+
+// lensLanguages answers each asset's workspace lens with the language mapped.
+type lensLanguages struct {
+	repository.AssetAnalysisRepository
+	langs map[string]string
+}
+
+func (l lensLanguages) GetLens(_ context.Context, assetID string, _ *string) (*models.AssetAnalysis, error) {
+	lang, ok := l.langs[assetID]
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	return &models.AssetAnalysis{Language: lang}, nil
+}
+
+func TestCampaignFromAssets_Language(t *testing.T) {
+	tests := []struct {
+		name  string
+		langs map[string]string
+		want  string
+	}{
+		{"no analyses fall back to the workspace default", nil, "de"},
+		{"the assets' majority wins", map[string]string{"a1": "FR", "a2": "fr"}, "fr"},
+		{"a tie falls back to the workspace default", map[string]string{"a1": "fr", "a2": "it"}, "de"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d, camps, _ := campaignDeps(plan{"active_campaigns": float64(5), "all_campaign_types": true}, 1)
+			if tt.langs != nil {
+				d.Analyses = lensLanguages{langs: tt.langs}
+			}
+			ctx, _ := turn(t, workspace, nil)
+			if _, err := campaignFromAssets(ctx, d, CampaignFromAssetsInput{AssetIDs: []string{"a1", "a2"}, Name: "X", Type: "launch"}); err != nil {
+				t.Fatal(err)
+			}
+			if got := camps.made[0].Language; got != tt.want {
+				t.Fatalf("language = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 type plan map[string]any
 
 func (p plan) ResolveCurrent(context.Context, string) (*entitlements.Resolution, error) {

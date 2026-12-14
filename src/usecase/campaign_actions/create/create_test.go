@@ -16,6 +16,12 @@ import (
 type memCampaigns struct {
 	repository.CampaignRepository
 	created []*models.Campaign
+	langs   []string
+	langErr error
+}
+
+func (r *memCampaigns) LanguagesInUse(context.Context) ([]string, error) {
+	return r.langs, r.langErr
 }
 
 func (r *memCampaigns) Create(_ context.Context, c *models.Campaign) error {
@@ -87,6 +93,35 @@ func TestCreate(t *testing.T) {
 	}
 	if len(camps.created) != 1 {
 		t.Fatalf("created %d; a refused campaign is never stored", len(camps.created))
+	}
+}
+
+func TestCreate_Language(t *testing.T) {
+	ctx := tenantctx.With(t.Context(), "tn-1")
+	tests := []struct {
+		name    string
+		given   string
+		langs   []string
+		langErr error
+		want    string
+	}{
+		{"a given language is kept", "fr", []string{"de"}, nil, "fr"},
+		{"none takes the workspace's most used", "", []string{"de", "en"}, nil, "de"},
+		{"none in a fresh workspace takes the default", "", nil, nil, "en"},
+		{"a failed lookup takes the default", "", nil, errors.New("down"), "en"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, camps, _ := service(fixedPlan{"active_campaigns": float64(3)}, 0)
+			camps.langs, camps.langErr = tt.langs, tt.langErr
+			c := &models.Campaign{ID: "c1", CampaignTypeID: "evergreen", Language: tt.given}
+			if err := s.Create(ctx, c, "api"); err != nil {
+				t.Fatal(err)
+			}
+			if c.Language != tt.want {
+				t.Fatalf("language = %q, want %q", c.Language, tt.want)
+			}
+		})
 	}
 }
 
