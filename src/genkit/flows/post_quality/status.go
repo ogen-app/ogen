@@ -32,6 +32,7 @@ func readStatus(ctx context.Context, cfg PostQualityFlowConfig, repos PostQualit
 	if err != nil {
 		return nil, err
 	}
+	currentLanguage(eval, post.LanguageKept, in.prompts.campaignLanguage)
 	st.StaleReason = eval.StaleReason(in.contentHash, in.contextHash)
 	st.Stale = st.StaleReason != ""
 	return st, nil

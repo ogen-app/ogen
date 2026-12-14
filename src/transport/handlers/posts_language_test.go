@@ -15,6 +15,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/post_assistant"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 )
 
@@ -193,6 +194,16 @@ var _ = Describe("PostLanguageHandler", Ordered, func() {
 		It("is 404 for an unknown post", func() {
 			resp, _ := send("POST", "/api/posts/nope/translate", fiber.Map{"language": "de"})
 			Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
+		})
+
+		It("is 402 when the workspace's spend cap is reached", func() {
+			post := createPost()
+			reviser.err = &usage.LimitExceededError{}
+			resp, _ := send("POST", "/api/posts/"+post.ID+"/translate", fiber.Map{"language": "de"})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusPaymentRequired))
+			var body map[string]string
+			Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+			Expect(body["code"]).To(Equal("usage_limit_exceeded"))
 		})
 
 		It("keeps the rewrite when only its version couldn't be saved", func() {

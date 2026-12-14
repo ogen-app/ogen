@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
 func TestDetectedLanguage(t *testing.T) {
@@ -39,35 +40,56 @@ type fakeLanguageRepo struct {
 	err error
 }
 
-func (f *fakeLanguageRepo) SetLanguage(_ context.Context, postID, code string) error {
-	f.set = append(f.set, postID+"="+code)
-	return f.err
+func (f *fakeLanguageRepo) SetLanguage(_ context.Context, postID, code, content string) (bool, error) {
+	f.set = append(f.set, postID+"="+code+"@"+content)
+	return f.err == nil, f.err
 }
 
 func (f *fakeLanguageRepo) SetLanguageKept(context.Context, string, string) (bool, error) {
 	return true, nil
 }
 
+// livePosts answers GetByID with the post's live body.
+type livePosts struct {
+	repository.PostRepository
+	content string
+}
+
+func (l livePosts) GetByID(_ context.Context, id string) (*models.Post, error) {
+	return &models.Post{ID: id, Content: l.content}, nil
+}
+
 func TestRecordPostLanguage(t *testing.T) {
-	t.Run("writes a changed language", func(t *testing.T) {
+	repos := func(repo *fakeLanguageRepo, live string) PostQualityRepos {
+		return PostQualityRepos{PostLanguage: repo, Posts: livePosts{content: live}}
+	}
+	t.Run("writes a changed language keyed on the live body", func(t *testing.T) {
 		repo := &fakeLanguageRepo{}
-		post := &models.Post{ID: "p1", Language: "de"}
-		recordPostLanguage(t.Context(), PostQualityRepos{PostLanguage: repo}, post, &models.EvaluationLanguage{Detected: "en", Campaign: "de", Mismatch: true})
-		if len(repo.set) != 1 || repo.set[0] != "p1=en" || post.Language != "en" {
+		post := &models.Post{ID: "p1", Language: "de", Content: "Hello"}
+		recordPostLanguage(t.Context(), repos(repo, "Hello"), post, &models.EvaluationLanguage{Detected: "en", Campaign: "de", Mismatch: true})
+		if len(repo.set) != 1 || repo.set[0] != "p1=en@Hello" || post.Language != "en" {
 			t.Fatalf("set = %v, post.Language = %q", repo.set, post.Language)
+		}
+	})
+	t.Run("skips when the scored version is older than the live body", func(t *testing.T) {
+		repo := &fakeLanguageRepo{}
+		post := &models.Post{ID: "p1", Language: "de", Content: "Hello"}
+		recordPostLanguage(t.Context(), repos(repo, "Hallo, neu geschrieben"), post, &models.EvaluationLanguage{Detected: "en", Campaign: "de"})
+		if len(repo.set) != 0 || post.Language != "de" {
+			t.Fatalf("set = %v, post.Language = %q; an older version must not relabel the live body", repo.set, post.Language)
 		}
 	})
 	t.Run("skips an unchanged language", func(t *testing.T) {
 		repo := &fakeLanguageRepo{}
-		recordPostLanguage(t.Context(), PostQualityRepos{PostLanguage: repo}, &models.Post{ID: "p1", Language: "de"}, &models.EvaluationLanguage{Detected: "de", Campaign: "de"})
+		recordPostLanguage(t.Context(), repos(repo, "Hallo"), &models.Post{ID: "p1", Language: "de", Content: "Hallo"}, &models.EvaluationLanguage{Detected: "de", Campaign: "de"})
 		if len(repo.set) != 0 {
 			t.Fatalf("set = %v, want none", repo.set)
 		}
 	})
 	t.Run("a failed write keeps the old language", func(t *testing.T) {
 		repo := &fakeLanguageRepo{err: errors.New("boom")}
-		post := &models.Post{ID: "p1", Language: "de"}
-		recordPostLanguage(t.Context(), PostQualityRepos{PostLanguage: repo}, post, &models.EvaluationLanguage{Detected: "en"})
+		post := &models.Post{ID: "p1", Language: "de", Content: "Hello"}
+		recordPostLanguage(t.Context(), repos(repo, "Hello"), post, &models.EvaluationLanguage{Detected: "en"})
 		if post.Language != "de" {
 			t.Fatalf("post.Language = %q, want de", post.Language)
 		}
@@ -76,6 +98,30 @@ func TestRecordPostLanguage(t *testing.T) {
 		recordPostLanguage(t.Context(), PostQualityRepos{}, &models.Post{ID: "p1"}, nil)
 		recordPostLanguage(t.Context(), PostQualityRepos{}, &models.Post{ID: "p1"}, &models.EvaluationLanguage{Detected: "en"})
 	})
+}
+
+func TestCurrentLanguage(t *testing.T) {
+	stored := func() *models.PostEvaluation {
+		return &models.PostEvaluation{Result: models.EvaluationResult{
+			Language: &models.EvaluationLanguage{Detected: "en", Campaign: "de", Mismatch: true},
+		}}
+	}
+	eval := stored()
+	currentLanguage(eval, "en", "de")
+	if eval.Result.Language.Mismatch {
+		t.Fatal("keeping the detected language must clear the stored mismatch")
+	}
+	eval = stored()
+	currentLanguage(eval, "", "en")
+	if eval.Result.Language.Mismatch || eval.Result.Language.Campaign != "en" {
+		t.Fatalf("a campaign switched to the detected language = %+v, want no mismatch", eval.Result.Language)
+	}
+	eval = &models.PostEvaluation{}
+	currentLanguage(eval, "en", "de")
+	if eval.Result.Language != nil {
+		t.Fatal("an assessment without a detected language stays without one")
+	}
+	currentLanguage(nil, "en", "de")
 }
 
 func TestOnlyCorrectnessAsksForLanguage(t *testing.T) {

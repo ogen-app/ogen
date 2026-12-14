@@ -176,9 +176,11 @@ func NewPostRepository(db *bun.DB) PostRepository {
 // PostLanguageRepository writes the two language columns of a post without
 // touching the rest of the row.
 type PostLanguageRepository interface {
-	// SetLanguage records the language the post body is written in. It is
+	// SetLanguage records the language the post body is written in, only
+	// while the body is still content: a body edited since it was read keeps
+	// its language until it is read again. It reports whether it wrote. It is
 	// not an edit, so updated_at stays.
-	SetLanguage(ctx context.Context, postID, code string) error
+	SetLanguage(ctx context.Context, postID, code, content string) (bool, error)
 	// SetLanguageKept records the language the owner keeps although it
 	// isn't the campaign's; "" clears it. It reports whether the post exists.
 	SetLanguageKept(ctx context.Context, postID, code string) (bool, error)
@@ -189,14 +191,19 @@ func NewPostLanguageRepository(db *bun.DB) PostLanguageRepository {
 	return &postRepository{db: db}
 }
 
-func (r *postRepository) SetLanguage(ctx context.Context, postID, code string) error {
+func (r *postRepository) SetLanguage(ctx context.Context, postID, code, content string) (bool, error) {
 	// The TenantScoped hook adds the tenant predicate.
-	_, err := r.db.NewUpdate().
+	res, err := r.db.NewUpdate().
 		Model((*models.Post)(nil)).
 		Set("language = ?", code).
 		Where("po.id = ?", postID).
+		Where("po.content = ?", content).
 		Exec(ctx)
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (r *postRepository) SetLanguageKept(ctx context.Context, postID, code string) (bool, error) {
