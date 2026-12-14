@@ -1,0 +1,25 @@
+### List campaign languages  [protected]
+# The 32 languages Ogen writes campaign content in, by English name, and the
+# ones the workspace's live campaigns use (most used first; the first is a new
+# campaign's default).
+GET {{baseUrl}}/api/languages
+
+### Preview a campaign language change  [protected]
+# What switching to German would redo (asset re-reads, undecided ideas
+# replaced) and what it leaves; analyses_left_this_month is null when uncapped.
+GET {{baseUrl}}/api/campaigns/{{campaignId}}/language-change?language=de
+
+### Preview with an unsupported language (expects 422 unsupported_language)  [protected]
+GET {{baseUrl}}/api/campaigns/{{campaignId}}/language-change?language=Klingon
+
+### Keep a post's language although it isn't the campaign's  [protected]
+PUT {{baseUrl}}/api/posts/{{postId}}/language
+Content-Type: application/json
+
+{"keep": true}
+
+### Translate a post into the campaign language (new version)  [protected]
+POST {{baseUrl}}/api/posts/{{postId}}/translate
+Content-Type: application/json
+
+{"language": "de"}

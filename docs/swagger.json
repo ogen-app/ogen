@@ -4871,6 +4871,74 @@
                 }
             }
         },
+        "/api/campaigns/{id}/language-change": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Counts what switching the campaign to another language would redo\n(asset summaries re-read, undecided lens ideas replaced) and what it\nleaves (kept ideas, drafts, scheduled and published posts), with the\nasset analyses left this month. The current language counts nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "campaigns"
+                ],
+                "summary": "Preview a campaign language change",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Campaign Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ISO 639-1 code from GET /api/languages",
+                        "name": "language",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.languageChangePreview"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "unsupported_language",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/campaigns/{id}/overview": {
             "get": {
                 "security": [
@@ -10781,6 +10849,40 @@
                 }
             }
         },
+        "/api/languages": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "The languages Ogen writes campaign content in, ordered by English\nname, and the ones the workspace's live campaigns use, most used first.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "campaigns"
+                ],
+                "summary": "List campaign languages",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.languagesResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/link-preview": {
             "get": {
                 "security": [
@@ -13329,6 +13431,65 @@
                 }
             }
         },
+        "/api/posts/{id}/language": {
+            "put": {
+                "description": "With keep true, records the post's current language as the\none its owner keeps, which quiets Post quality's language\nmismatch until the body changes to another language. With\nkeep false, clears it.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Keep or stop keeping a post's language",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Keep or clear",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.postLanguageRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.Post"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/live-edit": {
             "post": {
                 "security": [
@@ -13638,6 +13799,92 @@
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{id}/translate": {
+            "post": {
+                "description": "Rewrites the post in another language with the post\nassistant's writer, keeping its structure, hashtags, mentions\nand links, and saves the translation as a new version. A\nsubmitted post is locked (409).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Translate a post",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Target language",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.translatePostRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.Post"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     },
                     "503": {
@@ -18939,13 +19186,16 @@
                     ]
                 },
                 "budget": {
-                    "type": "number"
+                    "description": "Budget and Currency are deprecated: nothing reads them and the app no\nlonger shows them. They are still stored so older clients round-trip.",
+                    "type": "number",
+                    "x-deprecated": "true"
                 },
                 "campaign_type_id": {
                     "type": "string"
                 },
                 "currency": {
-                    "type": "string"
+                    "type": "string",
+                    "x-deprecated": "true"
                 },
                 "description": {
                     "type": "string"
@@ -18964,6 +19214,7 @@
                     "type": "string"
                 },
                 "language": {
+                    "description": "Language is presence-aware: Create fills an absent one with the\nworkspace default, so a whole-record save that omits it must not clear\nit. A present value must be in the language catalog.",
                     "type": "string"
                 },
                 "name": {
@@ -20542,6 +20793,52 @@
                 }
             }
         },
+        "handlers.languageChangePreview": {
+            "type": "object",
+            "properties": {
+                "analyses_left_this_month": {
+                    "description": "AnalysesLeftThisMonth is null when the plan sets no monthly cap.",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "assets_to_reread": {
+                    "type": "integer"
+                },
+                "drafts": {
+                    "type": "integer"
+                },
+                "ideas_kept": {
+                    "type": "integer"
+                },
+                "ideas_to_replace": {
+                    "type": "integer"
+                },
+                "language": {
+                    "type": "string"
+                },
+                "scheduled_or_published": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handlers.languagesResponse": {
+            "type": "object",
+            "properties": {
+                "languages": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/language.Language"
+                    }
+                },
+                "used_in_workspace": {
+                    "description": "UsedInWorkspace lists the languages of the workspace's live campaigns,\nthe most used first; its first entry is a new campaign's default.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "handlers.listResponse": {
             "type": "object",
             "properties": {
@@ -21512,6 +21809,15 @@
                 }
             }
         },
+        "handlers.postLanguageRequest": {
+            "type": "object",
+            "properties": {
+                "keep": {
+                    "description": "Keep true keeps the post's current language although it isn't the\ncampaign's; false clears that choice.",
+                    "type": "boolean"
+                }
+            }
+        },
         "handlers.postRequest": {
             "type": "object",
             "required": [
@@ -22285,6 +22591,15 @@
                 }
             }
         },
+        "handlers.translatePostRequest": {
+            "type": "object",
+            "properties": {
+                "language": {
+                    "description": "Language is the ISO 639-1 code to translate into.",
+                    "type": "string"
+                }
+            }
+        },
         "handlers.undoConflict": {
             "type": "object",
             "properties": {
@@ -22590,6 +22905,20 @@
                     "type": "string"
                 },
                 "why": {
+                    "type": "string"
+                }
+            }
+        },
+        "language.Language": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "native_name": {
                     "type": "string"
                 }
             }
@@ -24394,6 +24723,20 @@
                 "DimensionDelivery"
             ]
         },
+        "models.EvaluationLanguage": {
+            "type": "object",
+            "properties": {
+                "campaign": {
+                    "type": "string"
+                },
+                "detected": {
+                    "type": "string"
+                },
+                "mismatch": {
+                    "type": "boolean"
+                }
+            }
+        },
         "models.EvaluationResult": {
             "type": "object",
             "properties": {
@@ -24408,6 +24751,14 @@
                 },
                 "engagement": {
                     "$ref": "#/definitions/models.EvaluationDimension"
+                },
+                "language": {
+                    "description": "Language is the language the assessed body is written in, compared\nwith the campaign's. Nil on assessments stored before detection ran.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.EvaluationLanguage"
+                        }
+                    ]
                 }
             }
         },
@@ -25570,6 +25921,14 @@
                 "idea_count": {
                     "description": "IdeaCount is how many ideas the post was made from; 0 for a post\nwritten directly. Read-only, counted per response.",
                     "type": "integer"
+                },
+                "language": {
+                    "description": "Language is the ISO 639-1 code the body is written in: set to the\nintended language when a flow writes the post, then replaced by the\nlanguage Post quality detects. Empty when unknown.",
+                    "type": "string"
+                },
+                "language_kept": {
+                    "description": "LanguageKept is the language the owner chose to keep although it isn't\nthe campaign's, which quiets the mismatch check until the body changes\nto yet another language.",
+                    "type": "string"
                 },
                 "media_urls": {
                     "type": "array",
