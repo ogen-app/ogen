@@ -123,7 +123,7 @@ BEGIN
     UPDATE campaigns c
     SET language = a.code
     FROM language_aliases a
-    WHERE c.language <> ''
+    WHERE length(c.language) > 0
       AND a.alias IN (
           lower(trim(c.language)),
           split_part(replace(lower(trim(c.language)), '_', '-'), '-', 1)
@@ -133,7 +133,7 @@ BEGIN
 
     UPDATE campaigns c
     SET language = ''
-    WHERE c.language <> ''
+    WHERE length(c.language) > 0
       AND NOT EXISTS (SELECT 1 FROM language_aliases a WHERE a.code = c.language);
     GET DIAGNOSTICS cleared = ROW_COUNT;
 

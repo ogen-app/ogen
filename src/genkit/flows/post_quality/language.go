@@ -25,20 +25,23 @@ func detectedLanguage(reported, campaign, kept string) *models.EvaluationLanguag
 	return models.NewEvaluationLanguage(code, campaign, kept)
 }
 
-// recordPostLanguage stores the detected language on the post and counts a
-// mismatch. The assessment scores the latest saved version, so the language
-// is written only while the live body is still that version: newer editor text
-// keeps the post's language until it is assessed itself. Best-effort: a failed
-// write leaves the previous language and is logged, never failing the
-// assessment.
-func recordPostLanguage(ctx context.Context, repos PostQualityRepos, post *models.Post, lang *models.EvaluationLanguage) {
-	if lang == nil {
-		return
-	}
-	if lang.Mismatch {
+// countMismatch counts one fresh assessment of a post that isn't in its
+// campaign's language and wasn't kept that way.
+func countMismatch(lang *models.EvaluationLanguage) {
+	if lang != nil && lang.Mismatch {
 		languageMismatches.Add(1)
 	}
-	if repos.PostLanguage == nil || lang.Detected == post.Language {
+}
+
+// recordPostLanguage stores the detected language on the post. The
+// assessment scores the latest saved version, so the language is written only
+// while the live body is still that version: newer editor text keeps the
+// post's language until it is assessed itself. A reused assessment calls it
+// again, so a write skipped then lands once the live body is back on the
+// scored version. Best-effort: a failed write leaves the previous language and
+// is logged, never failing the assessment.
+func recordPostLanguage(ctx context.Context, repos PostQualityRepos, post *models.Post, lang *models.EvaluationLanguage) {
+	if lang == nil || repos.PostLanguage == nil || lang.Detected == post.Language {
 		return
 	}
 	live, err := repos.Posts.GetByID(ctx, post.ID)
