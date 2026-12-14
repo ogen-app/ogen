@@ -28,6 +28,9 @@ type renderedPrompts struct {
 	user          string
 	userContext   string
 	captionScoped bool
+	// campaignLanguage is the campaign's ISO 639-1 code, the language the
+	// detected one is compared with.
+	campaignLanguage string
 }
 
 // buildContext assembles the per-call template data from the (hydrated)
@@ -99,7 +102,7 @@ func buildContext(
 	if err != nil {
 		return nil, err
 	}
-	return &renderedPrompts{system: system, user: user, userContext: userContext, captionScoped: captionScoped}, nil
+	return &renderedPrompts{system: system, user: user, userContext: userContext, captionScoped: captionScoped, campaignLanguage: campaign.Language}, nil
 }
 
 // platformContext derives the platform display name, the post-type label,

@@ -351,6 +351,8 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 		Content:          content,
 		// The body is copied, so its shape is too — even across platforms.
 		ContentFormat: src.ContentFormat,
+		// So is its language, until Post quality reads the copy again.
+		Language: src.Language,
 		// Same campaign, so the series stays in scope.
 		SeriesID:  src.SeriesID,
 		MediaURLs: models.StringSlice{},

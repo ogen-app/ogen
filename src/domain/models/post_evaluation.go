@@ -133,6 +133,28 @@ type EvaluationResult struct {
 	Clarity     EvaluationDimension `json:"clarity"`
 	Engagement  EvaluationDimension `json:"engagement"`
 	Delivery    EvaluationDimension `json:"delivery"`
+	// Language is the language the assessed body is written in, compared
+	// with the campaign's. Nil on assessments stored before detection ran.
+	Language *EvaluationLanguage `json:"language,omitempty"`
+}
+
+// EvaluationLanguage reports the detected language of a post against its
+// campaign's. Mismatch is set only when the two differ, the campaign has a
+// language, and the owner hasn't chosen to keep the detected one.
+type EvaluationLanguage struct {
+	Detected string `json:"detected"`
+	Campaign string `json:"campaign"`
+	Mismatch bool   `json:"mismatch"`
+}
+
+// NewEvaluationLanguage compares a detected code with the campaign's
+// language and the language the owner kept. Codes are ISO 639-1.
+func NewEvaluationLanguage(detected, campaign, kept string) *EvaluationLanguage {
+	return &EvaluationLanguage{
+		Detected: detected,
+		Campaign: campaign,
+		Mismatch: detected != "" && campaign != "" && detected != campaign && detected != kept,
+	}
 }
 
 // Dimensions returns pointers to the four dimensions in rubric order.
