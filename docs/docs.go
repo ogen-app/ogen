@@ -13439,6 +13439,11 @@ const docTemplate = `{
         },
         "/api/posts/{id}/language": {
             "put": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
                 "description": "With keep true, records the post's current language as the\none its owner keeps, which quiets Post quality's language\nmismatch until the body changes to another language. With\nkeep false, clears it.",
                 "consumes": [
                     "application/json"
@@ -13821,6 +13826,11 @@ const docTemplate = `{
         },
         "/api/posts/{id}/translate": {
             "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
                 "description": "Rewrites the post in another language with the post\nassistant's writer, keeping its structure, hashtags, mentions\nand links, and saves the translation as a new version. A\nsubmitted post is locked (409).",
                 "consumes": [
                     "application/json"
@@ -13859,6 +13869,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "usage_limit_exceeded: the workspace's AI spend cap is reached",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

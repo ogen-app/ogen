@@ -26,6 +26,15 @@ func TestSystemPromptCarriesLanguageRule(t *testing.T) {
 	}
 }
 
+func TestPlanLanguage(t *testing.T) {
+	if got := planLanguage(&models.Campaign{Language: "de"}); got != "de" {
+		t.Errorf("planLanguage(de) = %q", got)
+	}
+	if got := planLanguage(&models.Campaign{}); got != "en" {
+		t.Errorf("a campaign without a language reports %q, want the default the writer used", got)
+	}
+}
+
 func TestWithLanguage(t *testing.T) {
 	c := &models.Campaign{Language: "de"}
 	if got := withLanguage(c, ""); got != c {

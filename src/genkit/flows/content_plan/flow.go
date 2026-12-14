@@ -1,6 +1,7 @@
 package content_plan
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/firebase/genkit/go/core"
 	"github.com/firebase/genkit/go/genkit"
 
+	"github.com/ogen-app/ogen/src/domain/language"
 	"github.com/ogen-app/ogen/src/domain/modelconfig"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
@@ -345,7 +347,7 @@ func runContentPlan(
 		GeneratedAt: time.Now().UTC(),
 		Ideas:       posts,
 		Warnings:    warnings,
-		Language:    campaign.Language,
+		Language:    planLanguage(campaign),
 		UsedAssets:  assetRefsOf(assets),
 	}, nil
 }
@@ -443,7 +445,7 @@ func runGeneratePosts(
 		GeneratedAt: time.Now().UTC(),
 		Ideas:       posts,
 		Warnings:    warnings,
-		Language:    campaign.Language,
+		Language:    planLanguage(campaign),
 		UsedAssets:  assetRefsOf(assets),
 	}, nil
 }
@@ -452,6 +454,12 @@ func runGeneratePosts(
 // the user's "use only these". Asking for sources means using them, so the
 // copy uses assets even when the campaign doesn't by default. No ids, or a
 // run that leaves the assets out, keeps the campaign as it is.
+// planLanguage is the language a plan was written in: the campaign's (after
+// any override), or the default the writer falls back to when it has none.
+func planLanguage(campaign *models.Campaign) string {
+	return cmp.Or(campaign.Language, language.Default)
+}
+
 // withLanguage returns the campaign to plan with: a copy writing in override
 // when the request asked for a language, else the campaign as loaded. The
 // copy is never saved, so an override doesn't change the campaign.

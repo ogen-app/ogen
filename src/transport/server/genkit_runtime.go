@@ -236,13 +236,18 @@ func (r *genkitRuntime) AssessPostQuality(ctx context.Context, postID string, on
 }
 
 // RevisePost rewrites one post by an instruction through the post
-// assistant's writer and saves the result as a version.
+// assistant's writer and saves the result as a version. It is a paid model
+// call outside the assistant, so it checks the workspace's spend cap itself;
+// a reached cap is a *usage.LimitExceededError.
 func (r *genkitRuntime) RevisePost(ctx context.Context, postID, instruction, note string) (*post_assistant.Revision, error) {
 	r.mu.RLock()
 	fn := r.reviseFn
 	r.mu.RUnlock()
 	if fn == nil {
 		return nil, ErrAnthropicUnavailable
+	}
+	if err := r.checker.Enforce(ctx); err != nil {
+		return nil, err
 	}
 	return fn(ctx, postID, instruction, note)
 }

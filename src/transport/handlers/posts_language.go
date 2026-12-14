@@ -9,6 +9,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/language"
 	"github.com/ogen-app/ogen/src/genkit/flows/post_assistant"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/usage"
 )
 
 // PostReviser rewrites a post by an instruction and saves the result as a
@@ -51,6 +52,7 @@ type postLanguageRequest struct {
 // @Tags         posts
 // @Accept       json
 // @Produce      json
+// @Security     CookieAuth
 // @Param        id    path  string               true  "Post ID"
 // @Param        body  body  postLanguageRequest  true  "Keep or clear"
 // @Success      200  {object}  models.Post
@@ -98,6 +100,7 @@ type translatePostRequest struct {
 // @Tags         posts
 // @Accept       json
 // @Produce      json
+// @Security     CookieAuth
 // @Param        id    path  string                true  "Post ID"
 // @Param        body  body  translatePostRequest  true  "Target language"
 // @Success      200  {object}  models.Post
@@ -105,6 +108,7 @@ type translatePostRequest struct {
 // @Failure      404  {object}  map[string]string
 // @Failure      409  {object}  map[string]string
 // @Failure      422  {object}  map[string]string
+// @Failure      402  {object}  map[string]string  "usage_limit_exceeded: the workspace's AI spend cap is reached"
 // @Failure      503  {object}  map[string]string
 // @Router       /api/posts/{id}/translate [post]
 func (h *PostLanguageHandler) Translate(c *fiber.Ctx) error {
@@ -131,14 +135,23 @@ func (h *PostLanguageHandler) Translate(c *fiber.Ctx) error {
 		". Keep the meaning, structure, line breaks, hashtags, mentions and links; adapt idioms."
 	// A rewrite whose version couldn't be saved is on the post all the same.
 	if _, err := h.revise(reqCtx(c), post.ID, instruction, "Translated to "+target.Name); err != nil && !errors.Is(err, post_assistant.ErrVersionNotSaved) {
-		return err
-	}
-	if err := h.languages.SetLanguage(reqCtx(c), post.ID, code); err != nil {
+		if limit, ok := errors.AsType[*usage.LimitExceededError](err); ok {
+			return rejectCode(c, fiber.StatusPaymentRequired, "usage_limit_exceeded", limit.Error())
+		}
 		return err
 	}
 	updated, err := load(c, h.repo.GetByID, "post not found")
 	if err != nil {
 		return err
+	}
+	// Keyed on the translated body, so an edit landing meanwhile keeps its
+	// own language until it is assessed.
+	wrote, err := h.languages.SetLanguage(reqCtx(c), post.ID, code, updated.Content)
+	if err != nil {
+		return err
+	}
+	if wrote {
+		updated.Language = code
 	}
 	return c.JSON(updated)
 }
