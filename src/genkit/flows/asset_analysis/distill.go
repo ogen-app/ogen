@@ -104,7 +104,7 @@ func (r *runner) distillCall(req DistillRequest, sent []Segment, cites map[strin
 	}
 	lens := req.Lens
 	lens.ExistingIdeas = nil
-	lensText, err := flowkit.RenderTemplate(r.tpl.lens, lensData{Lens: lens, Language: outputLanguage(lens)})
+	lensText, err := flowkit.RenderTemplate(r.tpl.lens, lensData{Lens: lens, LanguageRule: languageRule(lens)})
 	if err != nil {
 		return modelCall{}, fmt.Errorf("render lens: %w", err)
 	}

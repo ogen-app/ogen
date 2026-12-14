@@ -129,6 +129,8 @@ type GeneratedPostsResult struct {
 	// WindowStart and WindowEnd are the days the ideas target, YYYY-MM-DD.
 	WindowStart string `json:"windowStart,omitempty"`
 	WindowEnd   string `json:"windowEnd,omitempty"`
+	// Language is the code the ideas were written in.
+	Language string `json:"language,omitempty"`
 	// UndoID deletes the ideas while they are as made; empty when they
 	// could not be logged.
 	UndoID string `json:"undoId,omitempty"`
@@ -172,6 +174,8 @@ type ContentPlanResult struct {
 	UsedAssets []AssetRef `json:"usedAssets,omitempty"`
 	// Grounding says whether the posts came from the campaign's sources.
 	Grounding assistantkit.Grounding `json:"grounding"`
+	// Language is the code the plan was written in.
+	Language string `json:"language,omitempty"`
 }
 
 // AssetRef is the id+title of a campaign asset that informed generation.

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ogen-app/ogen/src/genkit/flows/internal/flowkit"
+
 	"github.com/firebase/genkit/go/ai"
 	"github.com/firebase/genkit/go/genkit"
 
@@ -48,6 +50,9 @@ type Request struct {
 	Sources     []Source
 	Count       int
 	Instruction string
+	// Language is the campaign's language code; empty writes in the
+	// language of the examples.
+	Language string
 }
 
 // Idea is one new idea, with the sources it cites by ref.
@@ -77,8 +82,16 @@ type modelIdea struct {
 const systemPrompt = `You plan new social posts for a content team, as ideas, not finished copy.
 You are given posts that performed well, and the sources behind them: the ideas they were made from, the assets those came from or the posts used, and other sources the campaign may draw on.
 Write new ideas in the same vein as the examples — the same kind of angle, hook and format — on new points. Never repeat or paraphrase an example.
-Ground each idea in the sources where you can, and cite the refs it draws on, exactly as given. Cite an example's ref when the idea builds on the example alone.
-Write in the language of the examples.`
+Ground each idea in the sources where you can, and cite the refs it draws on, exactly as given. Cite an example's ref when the idea builds on the example alone.`
+
+// system is the system prompt with its language line: the campaign's rule
+// when the ideas belong to a campaign, else the examples' own language.
+func system(req Request) string {
+	if req.Language == "" {
+		return systemPrompt + "\nWrite in the language of the examples."
+	}
+	return systemPrompt + "\n" + flowkit.LanguageRule(req.Language)
+}
 
 // New returns the writer, on the assistant's more_like_these slot.
 func New(g *genkit.Genkit, provider *llm.Provider, recorder *usage.Recorder) Run {
@@ -90,7 +103,7 @@ func New(g *genkit.Genkit, provider *llm.Provider, recorder *usage.Recorder) Run
 		}
 		out, resp, err := genkit.GenerateData[output](ctx, g,
 			ai.WithModelName(mc.Ref),
-			ai.WithSystem("%s", systemPrompt),
+			ai.WithSystem("%s", system(req)),
 			ai.WithPrompt("%s", prompt(req)),
 			ai.WithMiddleware(provider.CallMiddleware(modelconfig.FlowAssistant, record)),
 			provider.CallConfig(mc.Model, maxOutputTokens),

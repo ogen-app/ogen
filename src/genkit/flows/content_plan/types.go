@@ -12,6 +12,9 @@ type ContentPlanRequest struct {
 	// AssetIDs limits the plan's sources to these of the campaign's assets;
 	// empty uses all of them.
 	AssetIDs []string `json:"assetIds,omitempty"`
+	// LanguageOverride is a catalog code the request asked for explicitly;
+	// empty writes in the campaign's language.
+	LanguageOverride string `json:"languageOverride,omitempty"`
 }
 
 // GeneratePostsRequest is the input to the targeted generation entry point:
@@ -30,6 +33,9 @@ type GeneratePostsRequest struct {
 	// AssetIDs limits the sources to these of the campaign's assets ("use
 	// only these"); empty uses all of them.
 	AssetIDs []string `json:"assetIds,omitempty"`
+	// LanguageOverride is a catalog code the request asked for explicitly;
+	// empty writes in the campaign's language.
+	LanguageOverride string `json:"languageOverride,omitempty"`
 }
 
 // DraftPost is both the AI output schema (via GenerateData[[]DraftPost]) and
@@ -63,6 +69,9 @@ type ContentPlanResponse struct {
 	// content_plan) carrying their plan.
 	Ideas    []DraftPost `json:"ideas"`
 	Warnings []string    `json:"warnings,omitempty"`
+	// Language is the code the plan was written in: the request's override,
+	// else the campaign's.
+	Language string `json:"language,omitempty"`
 	// UsedAssets lists the campaign assets retrieved into the generation context
 	// and offered to the model for this plan. Each post records only
 	// the subset it actually drew on (Post.UsedAssetIDs), so this plan-level list
@@ -126,9 +135,11 @@ type contentPlanTemplateData struct {
 	// supersedes TargetPersona/ToneGuidelines in the template.
 	BrandBlock string
 	Language   string
-	StartDate  string
-	EndDate    string
-	DayCount   int
+	// LanguageRule is the shared instruction on which language to write in.
+	LanguageRule string
+	StartDate    string
+	EndDate      string
+	DayCount     int
 	// OpenEnded is set when the campaign has no end date, so StartDate and
 	// EndDate are only the stretch this run plans.
 	OpenEnded          bool

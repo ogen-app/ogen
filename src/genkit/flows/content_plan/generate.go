@@ -238,6 +238,7 @@ func generatePosts(
 		ToneGuidelines:          campaign.ToneGuidelines,
 		BrandBlock:              brandBlock,
 		Language:                campaign.Language,
+		LanguageRule:            flowkit.LanguageRule(campaign.Language),
 		StartDate:               scope.start.Format(time.DateOnly),
 		EndDate:                 scope.end.Format(time.DateOnly),
 		DayCount:                int(scope.end.Sub(scope.start).Hours() / 24),

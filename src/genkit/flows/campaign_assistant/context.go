@@ -1,6 +1,7 @@
 package campaign_assistant
 
 import (
+	"github.com/ogen-app/ogen/src/domain/language"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/flowkit"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/state"
@@ -56,7 +57,7 @@ func renderContext(campaign *models.Campaign, brandBlock string, p *prompts) (st
 		CampaignID:     campaign.ID,
 		Status:         string(campaign.Status),
 		CampaignType:   campaignType,
-		Language:       campaign.Language,
+		Language:       language.PromptName(campaign.Language),
 		Description:    campaign.Description,
 		KeyMessages:    campaign.KeyMessages,
 		ToneGuidelines: campaign.ToneGuidelines,

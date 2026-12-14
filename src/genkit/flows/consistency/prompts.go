@@ -7,6 +7,8 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/ogen-app/ogen/src/domain/language"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 )
 
@@ -75,11 +77,20 @@ func render(t *template.Template, data any) (string, error) {
 	return b.String(), nil
 }
 
+// promptLanguage names the campaign's language for the prompt, e.g.
+// "German (de)"; empty when the campaign has none.
+func promptLanguage(code string) string {
+	if code == "" {
+		return ""
+	}
+	return language.PromptName(code)
+}
+
 // briefPromptData assembles the brief-review template data from the campaign.
 func briefPromptData(c *models.Campaign) briefTemplateData {
 	d := briefTemplateData{
 		CampaignName:   strings.TrimSpace(c.Name),
-		Language:       c.Language,
+		Language:       promptLanguage(c.Language),
 		Description:    strings.TrimSpace(c.Description),
 		TargetPersona:  strings.TrimSpace(c.TargetPersona),
 		KeyMessages:    strings.TrimSpace(c.KeyMessages),
@@ -105,7 +116,7 @@ func postsPromptData(c *models.Campaign, posts []models.Post) postsTemplateData 
 		TargetPersona:  strings.TrimSpace(c.TargetPersona),
 		KeyMessages:    strings.TrimSpace(c.KeyMessages),
 		ToneGuidelines: strings.TrimSpace(c.ToneGuidelines),
-		Language:       c.Language,
+		Language:       promptLanguage(c.Language),
 	}
 	for _, p := range posts {
 		d.Posts = append(d.Posts, postTemplateData{

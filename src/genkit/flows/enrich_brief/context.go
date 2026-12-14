@@ -61,7 +61,7 @@ func assembleContext(
 
 	data := contextTemplateData{
 		CampaignName: campaign.Name,
-		Language:     campaign.Language,
+		LanguageRule: flowkit.LanguageRule(campaign.Language),
 		Instruction:  instruction,
 		Brief: currentBrief{
 			Description:    strings.TrimSpace(campaign.Description),
@@ -179,8 +179,9 @@ type contextTemplateData struct {
 	TypeLabel       string
 	TypeDescription string
 	Phases          []phaseInfo
-	Language        string
-	Instruction     string
+	// LanguageRule is the shared instruction on which language to write in.
+	LanguageRule string
+	Instruction  string
 	// HasBrief selects edit mode: any non-empty brief field is edited in
 	// place rather than regenerated from the campaign type.
 	HasBrief   bool

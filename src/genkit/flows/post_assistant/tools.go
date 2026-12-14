@@ -883,7 +883,7 @@ func (st *requestState) currentWriterSystem(ctx context.Context) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("assemble post context: %w", err)
 	}
-	st.writerSystem = st.writerPrompt + "\n\n" + actx.ContextBlock
+	st.writerSystem = actx.writerSystem(st.writerPrompt)
 	st.writerContent = post.Content
 	return st.writerSystem, nil
 }

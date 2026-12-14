@@ -274,6 +274,7 @@ func runContentPlan(
 	if campaign, err = limitAssets(ctx, campaign, req.AssetIDs); err != nil {
 		return nil, err
 	}
+	campaign = withLanguage(campaign, req.LanguageOverride)
 
 	// Platform resolution doesn't depend on the assets, so it runs while
 	// resolveAssets waits on its embed and vector search; step 3 collects it.
@@ -344,6 +345,7 @@ func runContentPlan(
 		GeneratedAt: time.Now().UTC(),
 		Ideas:       posts,
 		Warnings:    warnings,
+		Language:    campaign.Language,
 		UsedAssets:  assetRefsOf(assets),
 	}, nil
 }
@@ -406,6 +408,7 @@ func runGeneratePosts(
 	if campaign, err = limitAssets(ctx, campaign, req.AssetIDs); err != nil {
 		return nil, err
 	}
+	campaign = withLanguage(campaign, req.LanguageOverride)
 	assets, assetWarnings, err := resolveAssets(ctx, campaign, cfg, repos)
 	if err != nil {
 		return nil, err
@@ -440,6 +443,7 @@ func runGeneratePosts(
 		GeneratedAt: time.Now().UTC(),
 		Ideas:       posts,
 		Warnings:    warnings,
+		Language:    campaign.Language,
 		UsedAssets:  assetRefsOf(assets),
 	}, nil
 }
@@ -448,6 +452,18 @@ func runGeneratePosts(
 // the user's "use only these". Asking for sources means using them, so the
 // copy uses assets even when the campaign doesn't by default. No ids, or a
 // run that leaves the assets out, keeps the campaign as it is.
+// withLanguage returns the campaign to plan with: a copy writing in override
+// when the request asked for a language, else the campaign as loaded. The
+// copy is never saved, so an override doesn't change the campaign.
+func withLanguage(campaign *models.Campaign, override string) *models.Campaign {
+	if override == "" || override == campaign.Language {
+		return campaign
+	}
+	c := *campaign
+	c.Language = override
+	return &c
+}
+
 func limitAssets(ctx context.Context, campaign *models.Campaign, ids []string) (*models.Campaign, error) {
 	if len(ids) == 0 || AssetsExcluded(ctx) {
 		return campaign, nil

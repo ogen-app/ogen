@@ -48,8 +48,9 @@ type contextTemplateData struct {
 	ToneGuidelines    string
 	// BrandBlock is the resolved brand voice/audience/guardrails block;
 	// supersedes TargetPersona/ToneGuidelines in the template.
-	BrandBlock   string
-	Language     string
+	BrandBlock string
+	// LanguageRule is the shared instruction on which language to write in.
+	LanguageRule string
 	PlatformName string
 	PostType     string
 	Constraints  string
@@ -324,7 +325,7 @@ func (s *draftSink) promptData(req DraftPostRequest) contextTemplateData {
 		KeyMessages:       s.campaign.KeyMessages,
 		ToneGuidelines:    s.campaign.ToneGuidelines,
 		BrandBlock:        s.brand.PromptBlock(s.platform.ID),
-		Language:          s.campaign.Language,
+		LanguageRule:      flowkit.LanguageRule(s.campaign.Language),
 		PlatformName:      s.platform.Name,
 		PostType:          s.platform.PostType,
 		Constraints:       s.platform.Constraints,
@@ -499,6 +500,7 @@ func (s *draftSink) persist(ctx context.Context, publishDate, title, content str
 		UsedAssetIDs:        models.StringSlice(s.assetIDs),
 		GroundingMode:       s.grounding,
 		CampaignTypePhaseID: s.phaseIDFor(ctx, id),
+		Language:            s.campaign.Language,
 		ScheduledAt:         scheduledAt,
 		BrandVoiceID:        s.brand.VoiceID(),
 		SeriesID:            s.series,

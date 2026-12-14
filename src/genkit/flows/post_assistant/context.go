@@ -42,6 +42,16 @@ type assetSummary struct {
 // content, notes, versions and assets.
 type assistantContext struct {
 	ContextBlock string
+	// LanguageRule tells the writer which language to write in. It stays out
+	// of ContextBlock, which the planner also reads and replies in the
+	// person's own language.
+	LanguageRule string
+}
+
+// writerSystem is the writer's system prompt: its instructions, the post's
+// context, then the language rule, all ahead of the instruction it is given.
+func (a *assistantContext) writerSystem(writer string) string {
+	return writer + "\n\n" + a.ContextBlock + "\n\n## Language\n" + a.LanguageRule
 }
 
 // contextCacheEntry is a cached assistantContext keyed by post ID.
@@ -163,6 +173,12 @@ func brandFingerprint(r *brandresolve.Resolved) string {
 	return b.String()
 }
 
+// contextFingerprint keys the cached context: the post, its resolved brand
+// and its campaign's language, so a change to any of them assembles afresh.
+func contextFingerprint(post *models.Post, campaign *models.Campaign, resolved *brandresolve.Resolved) string {
+	return postFingerprint(post) + "\x1f" + brandFingerprint(resolved) + "\x1f" + campaign.Language
+}
+
 // assembleContextCached returns the cached context for the given post if
 // the fingerprint matches and the TTL hasn't expired. Otherwise it
 // assembles a fresh context, caches it, and returns it.
@@ -186,7 +202,7 @@ func assembleContextCached(
 	// an edited voice/audience/guardrails invalidates the cached context (FR6).
 	// Fails open — resolved is usable even on a repo error.
 	resolved, _ := brandresolve.Resolve(ctx, repos.Brands, campaign, post)
-	fp := postFingerprint(post) + "\x1f" + brandFingerprint(resolved)
+	fp := contextFingerprint(post, campaign, resolved)
 
 	contextCacheMu.Lock()
 	if entry, ok := contextCache[post.ID]; ok {
@@ -308,7 +324,7 @@ func assembleContext(
 	if err != nil {
 		return nil, fmt.Errorf("render context block: %w", err)
 	}
-	return &assistantContext{ContextBlock: contextBlock}, nil
+	return &assistantContext{ContextBlock: contextBlock, LanguageRule: flowkit.LanguageRule(campaign.Language)}, nil
 }
 
 type contextTemplateData struct {

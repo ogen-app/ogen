@@ -99,7 +99,7 @@ func TestAnalyzeFullContextCleansTheReply(t *testing.T) {
 		t.Fatalf("calls=%d strategy=%s model=%s map=%s", len(s.calls), resp.Strategy, resp.ModelID, resp.MapModelID)
 	}
 	prompt := s.calls[0].Prompt
-	for _, want := range []string{"Spring launch", "Fast and simple", "Tease, Launch", "Founded 2019", `"de"`, "[00:10–00:40] Anna:", "<source title=\"Launch sync\">", "Already have this one"} {
+	for _, want := range []string{"Spring launch", "Fast and simple", "Tease, Launch", "Founded 2019", "German (de)", "[00:10–00:40] Anna:", "<source title=\"Launch sync\">", "Already have this one"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt is missing %q", want)
 		}

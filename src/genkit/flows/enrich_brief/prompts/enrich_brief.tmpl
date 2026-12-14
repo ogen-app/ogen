@@ -25,7 +25,7 @@ Given a campaign title, its campaign type (and the phases that type runs through
 - If a user instruction is supplied, let it steer audience, tone, and emphasis.
 - If a brand voice or guardrails are given, write the brief inside them.
 {{- end}}
-- Write the entire brief in the campaign's output language (given in the context below). Do not translate field names — only the field values.
+- Write the entire brief in the output language given in the context below. Do not translate field names — only the field values.
 - Be specific and usable: a marketer should be able to act on this brief directly, not edit boilerplate.
 - Do not invent product facts, metrics, dates, or platform names that aren't in or implied by the inputs.
 - keyMessages must be newline-separated (one message per line), not a single run-on paragraph.
@@ -89,7 +89,7 @@ Respond ONLY with the JSON object. No markdown fences, no extra text.{{end}}
 {{- end}}
 
 ## Output language
-{{if .Language}}{{.Language}}{{else}}English{{end}}
+{{.LanguageRule}}
 {{- if .Instruction}}
 
 ## Additional instruction

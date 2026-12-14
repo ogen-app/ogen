@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/language"
+
 	"github.com/firebase/genkit/go/ai"
 	"github.com/firebase/genkit/go/genkit"
 	"github.com/pgvector/pgvector-go"
@@ -279,6 +281,8 @@ type RunContentPlanInput struct {
 	AssetIDs []string `json:"assetIds,omitempty" jsonschema:"description=Only these of the campaign's assets are used as sources; ids from getSelection. Omit for the default: the asset open on the user's screen, else all of them."`
 	// AllAssets widens a call made on an asset page past that asset.
 	AllAssets bool `json:"allAssets,omitempty" jsonschema:"description=Use all the campaign's assets, not only the asset open on the user's screen; set it when the user asks for that."`
+	// Language overrides the campaign's language for this plan only.
+	Language string `json:"language,omitempty" jsonschema:"description=ISO 639-1. Set ONLY when the user explicitly asks for a language for this request; otherwise leave empty."`
 }
 
 // RunContentPlanOutput is returned to the model after a content plan runs.
@@ -317,6 +321,8 @@ type GeneratePostsInput struct {
 	AllAssets bool `json:"allAssets,omitempty" jsonschema:"description=Use all the campaign's assets, not only the asset open on the user's screen; set it when the user asks for that."`
 	// CampaignID names the campaign of an offer made on another screen.
 	CampaignID string `json:"campaignId,omitempty" jsonschema:"description=Leave empty: the campaign is this thread's. Set only by offers made on other screens."`
+	// Language overrides the campaign's language for these posts only.
+	Language string `json:"language,omitempty" jsonschema:"description=ISO 639-1. Set ONLY when the user explicitly asks for a language for this request; otherwise leave empty."`
 }
 
 // GeneratePostsOutput is returned to the model after targeted posts are created.
@@ -687,7 +693,7 @@ func toolRunContentPlan(ctx context.Context, in RunContentPlanInput) (*RunConten
 		}
 	})
 
-	resp, err := st.contentPlan(explore(ctx, in.Exploratory), content_plan.ContentPlanRequest{CampaignID: st.campaignID, AssetIDs: in.AssetIDs}, nested)
+	resp, err := st.contentPlan(explore(ctx, in.Exploratory), content_plan.ContentPlanRequest{CampaignID: st.campaignID, AssetIDs: in.AssetIDs, LanguageOverride: languageOverride(ctx, in.Language)}, nested)
 	if err != nil {
 		return nil, err
 	}
@@ -698,10 +704,22 @@ func toolRunContentPlan(ctx context.Context, in RunContentPlanInput) (*RunConten
 		emit(st.onEvent, SSEEventAssetsUsed, AssetsUsedEventPayload{Assets: used})
 	}
 
-	res := &ContentPlanResult{IdeaCount: len(resp.Ideas), Warnings: resp.Warnings, UsedAssets: used, Grounding: traced(ctx, st, groundingOf(in.Exploratory, used, resp.Ideas))}
+	res := &ContentPlanResult{IdeaCount: len(resp.Ideas), Warnings: resp.Warnings, UsedAssets: used, Grounding: traced(ctx, st, groundingOf(in.Exploratory, used, resp.Ideas)), Language: resp.Language}
 	st.contentPlanResult = res
 	st.recordWrite(actionContentPlan)
 	return &RunContentPlanOutput{IdeaCount: res.IdeaCount, WarningCount: len(res.Warnings), UsedAssets: used, Grounding: res.Grounding}, nil
+}
+
+// languageOverride turns the language a tool call names into a catalog code.
+// One the catalog doesn't know is dropped, so the plan falls back to the
+// campaign's language rather than failing.
+func languageOverride(ctx context.Context, requested string) string {
+	code, ok := language.Normalize(requested)
+	if !ok {
+		slog.WarnContext(ctx, "dropping an unsupported language override", logging.AttrComponent, logComponent, "language", requested)
+		return ""
+	}
+	return code
 }
 
 // toAssetRefs maps the content_plan provenance list into the assistant's local
@@ -925,6 +943,8 @@ func toolGeneratePosts(ctx context.Context, in GeneratePostsInput) (assistantkit
 		WindowEnd:   windowEnd,
 		PostType:    in.PostType,
 		AssetIDs:    in.AssetIDs,
+		// The override is the user's for this request only; nothing saves it.
+		LanguageOverride: languageOverride(ctx, in.Language),
 	}, nested)
 	if ve, ok := errors.AsType[*content_plan.ValidationError](err); ok {
 		return assistantkit.Refuse[GeneratePostsOutput](ve.Msg), nil
@@ -949,6 +969,7 @@ func toolGeneratePosts(ctx context.Context, in GeneratePostsInput) (assistantkit
 		Grounding:   grounding,
 		WindowStart: windowStart,
 		WindowEnd:   windowEnd,
+		Language:    resp.Language,
 		UndoID:      st.logIdeasCreated(ctx, resp.Ideas),
 	}
 	st.recordWrite(actionPostsGenerated)
