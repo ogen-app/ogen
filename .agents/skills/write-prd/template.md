@@ -15,7 +15,7 @@ A table when behaviour differs across layers or components.
 
 ## 4. Scope
 **In:** bullet list.
-**Out:** bullet list, each with a reason (or a link to section 13).
+**Out:** bullet list, each with a reason (or a link to section 15).
 
 ## 5. UX & interaction flows
 Step-by-step flows, states (empty, loading, error, success), copy, wireframes.
