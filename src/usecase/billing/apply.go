@@ -341,8 +341,7 @@ func (s *Service) saveSnapshot(ctx context.Context, tx bun.IDB, prev *models.Bil
 // copySnapshot writes the provider's view onto the mirror row.
 func (s *Service) copySnapshot(sub *models.BillingSubscription, snap billingdom.Subscription, products billingdom.ProductMap) {
 	sub.ProviderCustomerID = snap.CustomerID
-	// provider_variant_id is what the previous release reads.
-	sub.ProviderProductID, sub.ProviderVariantID = snap.ProductID, snap.ProductID
+	sub.ProviderProductID = snap.ProductID
 	sub.Status, sub.ProviderStatus = snap.Status, snap.ProviderStatus
 	sub.TestMode = snap.TestMode
 	sub.RenewsAt, sub.EndsAt, sub.TrialEndsAt = snap.RenewsAt, snap.EndsAt, snap.TrialEndsAt

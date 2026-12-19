@@ -32,7 +32,7 @@ type PaymentRow struct {
 
 // paymentUpdateColumns are rewritten when a newer copy of a payment lands.
 var paymentUpdateColumns = []string{
-	"provider_subscription_id", "provider_variant_id", "provider_product_id", "billing_reason", "currency",
+	"provider_subscription_id", "provider_product_id", "billing_reason", "currency",
 	"subtotal", "discount", "tax", "total", "refunded",
 	"status", "occurred_at", "provider_updated_at",
 }
@@ -80,8 +80,7 @@ func (r *billingRepository) ListPayments(ctx context.Context, q PaymentsQuery) (
 		ColumnExpr("COALESCE(tv.tier_id, '') AS tier_id").
 		Join("LEFT JOIN billing_subscriptions AS bs ON bp.provider_subscription_id <> '' AND bs.provider = bp.provider AND bs.test_mode = bp.test_mode AND bs.provider_subscription_id = bp.provider_subscription_id").
 		Join("LEFT JOIN billing_product_mappings AS bpm ON bp.provider = ? AND bpm.test_mode = bp.test_mode AND bpm.product_id = NULLIF(bp.provider_product_id, '') AND bpm.currency = bp.currency", models.BillingProviderPolar).
-		Join("LEFT JOIN billing_variant_mappings AS bvm ON bp.provider = ? AND bvm.test_mode = bp.test_mode AND bvm.variant_id = NULLIF(bp.provider_variant_id, '')", models.BillingProviderLemonSqueezy).
-		Join("LEFT JOIN tenant_tier_version_prices AS tvp ON tvp.id = COALESCE(bpm.tier_version_price_id, bvm.tier_version_price_id, bs.tier_version_price_id)").
+		Join("LEFT JOIN tenant_tier_version_prices AS tvp ON tvp.id = COALESCE(bpm.tier_version_price_id, bs.tier_version_price_id)").
 		Join("LEFT JOIN tenant_tier_versions AS tv ON tv.id = tvp.tier_version_id").
 		Where("bp.test_mode = ?", q.TestMode).
 		Where(`NOT (bp.provider = ? AND bp.source = 'order' AND EXISTS (

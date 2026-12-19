@@ -379,7 +379,7 @@ func TestUpgradeKeepsTargetPriceWhenUnmappedMidway(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := h.mirror("s1")
-	if m.ProviderProductID != maxProduct || m.ProviderVariantID != maxProduct || m.TierVersionPriceID == nil || *m.TierVersionPriceID != h.maxPrice.ID {
+	if m.ProviderProductID != maxProduct || m.TierVersionPriceID == nil || *m.TierVersionPriceID != h.maxPrice.ID {
 		t.Fatalf("mirror after upgrade = product %s price %v", m.ProviderProductID, m.TierVersionPriceID)
 	}
 	if got := h.currentVersion(tenantID); got != h.maxPrice.TierVersionID+"/"+models.AssignmentReasonUpgrade {

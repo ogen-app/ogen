@@ -110,8 +110,7 @@ func (s *Service) paymentRow(p billingdom.Payment, table billingdom.FXTable) (mo
 	}
 	row := models.BillingPayment{
 		ID: id, Provider: s.provider(), Source: p.Source, ProviderID: p.ProviderID, Kind: p.Kind, TestMode: p.TestMode,
-		// provider_variant_id is what the previous release reads.
-		ProviderSubscriptionID: p.SubscriptionID, ProviderProductID: p.ProductID, ProviderVariantID: p.ProductID, BillingReason: p.BillingReason,
+		ProviderSubscriptionID: p.SubscriptionID, ProviderProductID: p.ProductID, BillingReason: p.BillingReason,
 		Currency: strings.ToUpper(p.Currency),
 		Subtotal: p.Subtotal, Discount: p.Discount, Tax: p.Tax, Total: p.Total, Refunded: p.Refunded,
 		FeeIsEstimated: p.Fee == nil,

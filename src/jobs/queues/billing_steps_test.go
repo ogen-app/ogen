@@ -80,16 +80,6 @@ func driveBilling(t *testing.T, steps *queues.JobSteps, kind string, args string
 	return queues.StepOutput{}, nil
 }
 
-func TestScheduledChangeJobsDrainAsNoOps(t *testing.T) {
-	steps := queues.NewJobSteps(queues.Deps{BillingSteps: &fakeBillingSteps{}})
-	out, calls := driveBilling(t, steps, queues.BillingScheduledChangeQueue, `{"change_id":"ch1"}`, func(queues.HTTPCall) queues.StepResult {
-		return queues.StepResult{}
-	})
-	if out.Done == nil || out.Done.Outcome != "retired" || len(calls) != 0 {
-		t.Fatalf("out = %+v, calls = %v", out, calls)
-	}
-}
-
 func TestReconcileStepsFanOutOneReadPerSubscription(t *testing.T) {
 	svc := &fakeBillingSteps{plan: billingdom.ReconcilePlan{Subscriptions: []string{"41", "42"}}}
 	steps := queues.NewJobSteps(queues.Deps{BillingSteps: svc})

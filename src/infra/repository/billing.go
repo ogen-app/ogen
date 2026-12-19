@@ -306,8 +306,7 @@ func (r *billingRepository) Invalidate(ctx context.Context, db bun.IDB, ids []st
 }
 
 func (r *billingRepository) InsertWebhookEvent(ctx context.Context, e *models.BillingWebhookEvent) (*models.BillingWebhookEvent, bool, error) {
-	// Either key can collide: the event id on a redelivery, the body hash on
-	// a byte-identical one.
+	// The event id collides on a redelivery.
 	res, err := r.db.NewInsert().Model(e).On("CONFLICT DO NOTHING").Exec(ctx)
 	if err != nil {
 		return nil, false, err
@@ -316,16 +315,9 @@ func (r *billingRepository) InsertWebhookEvent(ctx context.Context, e *models.Bi
 		return nil, true, nil
 	}
 	existing := new(models.BillingWebhookEvent)
-	q := r.db.NewSelect().Model(existing)
-	if e.ProviderEventID != nil {
-		q = q.WhereGroup(" AND ", func(q *bun.SelectQuery) *bun.SelectQuery {
-			return q.Where("bwe.provider = ? AND bwe.provider_event_id = ?", e.Provider, *e.ProviderEventID).
-				WhereOr("bwe.body_sha256 = ?", e.BodySHA256)
-		})
-	} else {
-		q = q.Where("bwe.body_sha256 = ?", e.BodySHA256)
-	}
-	if err := q.Limit(1).Scan(ctx); err != nil {
+	if err := r.db.NewSelect().Model(existing).
+		Where("bwe.provider = ? AND bwe.provider_event_id = ?", e.Provider, e.ProviderEventID).
+		Limit(1).Scan(ctx); err != nil {
 		return nil, false, err
 	}
 	return existing, false, nil

@@ -19,9 +19,6 @@ const DefaultPolarAPIVersion = "2026-10"
 type Settings struct {
 	// Provider is none | polar.
 	Provider string
-	// LegacyProvider is a BILLING_PROVIDER value this build no longer
-	// serves (lemonsqueezy). Billing is then off, and boot reports it.
-	LegacyProvider string
 	// TestMode runs against the provider's sandbox.
 	TestMode bool
 	// OrganizationID is the provider organization of the running mode;
@@ -51,9 +48,7 @@ func (s Settings) Enabled() bool {
 	return s.Provider != "" && s.Provider != ProviderNone
 }
 
-// ParseSettings validates the env values into Settings. A provider this
-// build dropped turns billing off instead of failing boot, so the image can
-// roll out before the env names the new provider.
+// ParseSettings validates the env values into Settings.
 func ParseSettings(in SettingsInput) (Settings, error) {
 	provider := cmp.Or(strings.ToLower(strings.TrimSpace(in.Provider)), ProviderNone)
 	s := Settings{
@@ -64,9 +59,6 @@ func ParseSettings(in SettingsInput) (Settings, error) {
 	}
 	switch provider {
 	case ProviderNone:
-		return s, nil
-	case models.BillingProviderLemonSqueezy:
-		s.Provider, s.LegacyProvider = ProviderNone, provider
 		return s, nil
 	case models.BillingProviderPolar:
 	default:

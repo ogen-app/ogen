@@ -1,7 +1,6 @@
 package server
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"strings"
@@ -249,7 +248,7 @@ func ts(t *time.Time) *timestamppb.Timestamp {
 func toSubscriptionProto(s *models.BillingSubscription, prices map[string]billingdom.Price, duplicate bool) *billingv1.Subscription {
 	p := &billingv1.Subscription{
 		Id: s.ID, Provider: s.Provider, ProviderSubscriptionId: s.ProviderSubscriptionID, ProviderCustomerId: s.ProviderCustomerID,
-		ProviderProductId: cmp.Or(s.ProviderProductID, s.ProviderVariantID), Status: s.Status, TestMode: s.TestMode,
+		ProviderProductId: s.ProviderProductID, Status: s.Status, TestMode: s.TestMode,
 		ProviderStatus: s.ProviderStatus, PendingProductId: s.PendingProductID, PendingEffectiveAt: ts(s.PendingEffectiveAt),
 		CancelAtPeriodEnd: s.CancelAtPeriodEnd,
 		RenewsAt:          ts(s.RenewsAt), EndsAt: ts(s.EndsAt), TrialEndsAt: ts(s.TrialEndsAt), FirstPaidAt: ts(s.FirstPaidAt),
@@ -300,7 +299,7 @@ func (s *billingAdminService) ListPayments(ctx context.Context, req *billingv1.L
 func toPaymentProto(r billing.PaymentRow) *billingv1.Payment {
 	p := &billingv1.Payment{
 		Id: r.ID, Provider: r.Provider, ProviderId: r.ProviderID, Kind: r.Kind,
-		TenantId: r.ResolvedTenantID, TierId: r.TierID, ProviderProductId: cmp.Or(r.ProviderProductID, r.ProviderVariantID), Currency: r.Currency,
+		TenantId: r.ResolvedTenantID, TierId: r.TierID, ProviderProductId: r.ProviderProductID, Currency: r.Currency,
 		Subtotal: r.Subtotal, Discount: r.Discount, Tax: r.Tax, Total: r.Total, Refunded: r.Refunded,
 		SubtotalUsd: r.SubtotalUSD, DiscountUsd: r.DiscountUSD, TaxUsd: r.TaxUSD, TotalUsd: r.TotalUSD, RefundedUsd: r.RefundedUSD,
 		Fee: r.Fee, FeeUsd: r.FeeUSD, FeeIsEstimated: r.FeeIsEstimated,

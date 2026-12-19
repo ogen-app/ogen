@@ -383,7 +383,7 @@ func (s *Service) takeUpgradeAnswer(row *models.BillingSubscription, snap billin
 	switch {
 	case snap.Status == "" && fresh:
 		// A status Ogen does not know: only the product is taken.
-		row.ProviderProductID, row.ProviderVariantID, row.TierVersionPriceID = productID, productID, new(target.ID)
+		row.ProviderProductID, row.TierVersionPriceID = productID, new(target.ID)
 	case snap.Status != "" && fresh:
 		s.copySnapshot(row, snap, products)
 		// The product was resolved to target before the switch; a mapping

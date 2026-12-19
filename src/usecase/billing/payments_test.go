@@ -95,7 +95,7 @@ func TestWebhookPaymentsAreRecordedOnceAndListed(t *testing.T) {
 	}
 	charge, oneOff := rows[0], rows[1]
 	if charge.ProviderID != "o1" || charge.ResolvedTenantID != tenantID || charge.TierID != h.proPrice.TierID || charge.Currency != "EUR" ||
-		charge.ProviderProductID != proProduct || charge.ProviderVariantID != proProduct {
+		charge.ProviderProductID != proProduct {
 		t.Fatalf("charge = %+v", charge)
 	}
 	// 29.00 EUR at 1.1 = 31.90 USD; fee 5% + 50¢ = 2.10 USD = 1.91 EUR.

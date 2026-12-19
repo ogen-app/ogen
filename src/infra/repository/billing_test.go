@@ -189,13 +189,8 @@ func TestBillingWebhookEvents(t *testing.T) {
 	if _, inserted, err := repo.InsertWebhookEvent(ctx, ev); err != nil || !inserted {
 		t.Fatalf("first insert: %v %v", inserted, err)
 	}
-	dup := &models.BillingWebhookEvent{ID: "we-2", Provider: models.BillingProviderLemonSqueezy, EventName: "subscription_created", BodySHA256: "abc", Payload: json.RawMessage(`{}`)}
-	existing, inserted, err := repo.InsertWebhookEvent(ctx, dup)
-	if err != nil || inserted || existing == nil || existing.ID != "we-1" {
-		t.Fatalf("duplicate insert: %+v %v %v", existing, inserted, err)
-	}
 	// A Polar redelivery is the same event id with any body.
-	evID := "evt_1"
+	evID, otherID := "evt_1", "evt_2"
 	polarEv := &models.BillingWebhookEvent{ID: "we-3", Provider: models.BillingProviderPolar, EventName: "subscription.created", BodySHA256: "def", ProviderEventID: &evID, Payload: json.RawMessage(`{}`)}
 	if _, inserted, err := repo.InsertWebhookEvent(ctx, polarEv); err != nil || !inserted {
 		t.Fatalf("polar insert: %v %v", inserted, err)
@@ -203,6 +198,11 @@ func TestBillingWebhookEvents(t *testing.T) {
 	redelivery := &models.BillingWebhookEvent{ID: "we-4", Provider: models.BillingProviderPolar, EventName: "subscription.created", BodySHA256: "ghi", ProviderEventID: &evID, Payload: json.RawMessage(`{}`)}
 	if existing, inserted, err := repo.InsertWebhookEvent(ctx, redelivery); err != nil || inserted || existing.ID != "we-3" {
 		t.Fatalf("polar redelivery: %+v %v %v", existing, inserted, err)
+	}
+	// The body is no key: another event with the same body is its own row.
+	sameBody := &models.BillingWebhookEvent{ID: "we-2", Provider: models.BillingProviderPolar, EventName: "subscription.updated", BodySHA256: "def", ProviderEventID: &otherID, Payload: json.RawMessage(`{}`)}
+	if _, inserted, err := repo.InsertWebhookEvent(ctx, sameBody); err != nil || !inserted {
+		t.Fatalf("same body, other event: %v %v", inserted, err)
 	}
 	tid := "t1"
 	if err := repo.FinishWebhookEvent(ctx, "we-1", models.WebhookOutcomeFailed, "boom", &tid, time.Now()); err != nil {
