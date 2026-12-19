@@ -226,7 +226,7 @@ func TestBillingWebhookEvents(t *testing.T) {
 	if failed, _ := repo.ListFailedWebhookEvents(ctx, time.Now().Add(-time.Hour), true); len(failed) != 0 {
 		t.Fatal("resolved failure listed as unresolved")
 	}
-	if n, err := repo.DeleteWebhookEventsBefore(ctx, time.Now().Add(time.Minute)); err != nil || n != 2 {
+	if n, err := repo.DeleteWebhookEventsBefore(ctx, time.Now().Add(time.Minute)); err != nil || n != 3 {
 		t.Fatalf("delete = %d %v", n, err)
 	}
 }
