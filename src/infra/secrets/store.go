@@ -50,12 +50,6 @@ const (
 	// runs in the sandbox, so the live product map can be prepared and
 	// checked before the switch. Optional.
 	NamePolarAccessTokenLive = "polar_access_token_live"
-	// The Lemon Squeezy secrets of the provider before Polar. Still accepted
-	// so a rolled-back release finds them; removed with the rest of the
-	// Lemon Squeezy schema.
-	NameLemonSqueezyAPIKey        = "lemonsqueezy_api_key"
-	NameLemonSqueezyWebhookSecret = "lemonsqueezy_webhook_secret"
-	NameLemonSqueezyAPIKeyLive    = "lemonsqueezy_api_key_live"
 	// Anthropic Admin key (sk-ant-admin…), distinct from the API key: it reads
 	// the organization's cost report for Harbor's credit reconciliation.
 	// Optional; never leased to river-service.
@@ -84,9 +78,6 @@ var AllowedNames = []string{
 	NamePolarWebhookSecretSandbox,
 	NamePolarWebhookSecretProduction,
 	NamePolarAccessTokenLive,
-	NameLemonSqueezyAPIKey,
-	NameLemonSqueezyWebhookSecret,
-	NameLemonSqueezyAPIKeyLive,
 	NameAnthropicAdminAPIKey,
 }
 

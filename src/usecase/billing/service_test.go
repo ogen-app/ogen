@@ -32,7 +32,7 @@ func TestWebhookStartsSubscriptionAndLiftsGate(t *testing.T) {
 	}
 	m := h.mirror("s1")
 	if m.Status != models.SubscriptionStatusOnTrial || m.TierVersionPriceID == nil || *m.TierVersionPriceID != h.proPrice.ID || m.AccountID == nil || m.FirstPaidAt != nil ||
-		m.ProviderProductID != proProduct || m.ProviderVariantID != proProduct || m.ProviderStatus != models.SubscriptionStatusOnTrial || m.Provider != models.BillingProviderPolar {
+		m.ProviderProductID != proProduct || m.ProviderStatus != models.SubscriptionStatusOnTrial || m.Provider != models.BillingProviderPolar {
 		t.Fatalf("mirror = %+v", m)
 	}
 	if !h.notifier.has("subscription_started") {
@@ -380,7 +380,7 @@ func (h *harness) lemonSqueezyRow(id, tenantID, accountID string, trial bool) {
 	h.t.Helper()
 	renews := h.now.Add(10 * 24 * time.Hour)
 	row := &models.BillingSubscription{ID: id, TenantID: tenantID, Provider: models.BillingProviderLemonSqueezy, ProviderSubscriptionID: "ls-" + id,
-		ProviderVariantID: "101", Status: models.SubscriptionStatusActive, TestMode: true, RenewsAt: &renews, ProviderUpdatedAt: h.now, CreatedAt: h.now, UpdatedAt: h.now}
+		ProviderProductID: "101", Status: models.SubscriptionStatusActive, TestMode: true, RenewsAt: &renews, ProviderUpdatedAt: h.now, CreatedAt: h.now, UpdatedAt: h.now}
 	if accountID != "" {
 		row.AccountID = new(accountID)
 	}

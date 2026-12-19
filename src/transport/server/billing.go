@@ -133,10 +133,6 @@ func (d *deps) initBilling(ctx context.Context) error {
 		return err
 	}
 	d.billing = svc
-	if legacy := svc.Settings().LegacyProvider; legacy != "" {
-		slog.ErrorContext(ctx, "billing: BILLING_PROVIDER names a provider this release no longer serves; billing is off until it is set to polar",
-			logging.AttrComponent, "billing", "provider", legacy)
-	}
 	if svc.Enabled() {
 		d.auth = handlers.RequireAuth(d.r.sessionRepo, d.r.userRepo, d.cfg.SessionCookieName, handlers.WithBillingGate(d.r.billingRepo.Gated))
 		d.warnBillingConfig(ctx, svc)

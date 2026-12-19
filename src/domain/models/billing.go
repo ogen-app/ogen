@@ -41,36 +41,33 @@ const (
 type BillingSubscription struct {
 	bun.BaseModel `bun:"table:billing_subscriptions,alias:bs" swaggerignore:"true"`
 
-	ID                     string  `bun:"id,pk"`
-	TenantID               string  `bun:"tenant_id,notnull"`
-	AccountID              *string `bun:"account_id"`
-	Provider               string  `bun:"provider,notnull"`
-	ProviderSubscriptionID string  `bun:"provider_subscription_id,notnull"`
-	ProviderCustomerID     string  `bun:"provider_customer_id,notnull"`
-	ProviderOrderID        string  `bun:"provider_order_id,notnull"`
-	// ProviderVariantID is written alongside ProviderProductID while the
-	// previous release, which reads it, can still be rolled back to.
-	ProviderVariantID  string     `bun:"provider_variant_id,notnull"`
-	ProviderProductID  string     `bun:"provider_product_id,notnull"`
-	TierVersionPriceID *string    `bun:"tier_version_price_id"`
-	Status             string     `bun:"status,notnull"`
-	ProviderStatus     string     `bun:"provider_status,notnull"`
-	CancelAtPeriodEnd  bool       `bun:"cancel_at_period_end,notnull"`
-	PendingProductID   string     `bun:"pending_product_id,notnull"`
-	PendingEffectiveAt *time.Time `bun:"pending_effective_at"`
-	TestMode           bool       `bun:"test_mode,notnull"`
-	RenewsAt           *time.Time `bun:"renews_at"`
-	EndsAt             *time.Time `bun:"ends_at"`
-	TrialEndsAt        *time.Time `bun:"trial_ends_at"`
-	FirstPaidAt        *time.Time `bun:"first_paid_at"`
-	CardBrand          string     `bun:"card_brand,notnull"`
-	CardLastFour       string     `bun:"card_last_four,notnull"`
-	ProviderUpdatedAt  time.Time  `bun:"provider_updated_at,notnull"`
-	InvalidatedAt      *time.Time `bun:"invalidated_at"`
-	InvalidatedReason  string     `bun:"invalidated_reason,notnull"`
-	TeardownAt         *time.Time `bun:"teardown_at"`
-	CreatedAt          time.Time  `bun:"created_at,notnull,default:current_timestamp"`
-	UpdatedAt          time.Time  `bun:"updated_at,notnull,default:current_timestamp"`
+	ID                     string     `bun:"id,pk"`
+	TenantID               string     `bun:"tenant_id,notnull"`
+	AccountID              *string    `bun:"account_id"`
+	Provider               string     `bun:"provider,notnull"`
+	ProviderSubscriptionID string     `bun:"provider_subscription_id,notnull"`
+	ProviderCustomerID     string     `bun:"provider_customer_id,notnull"`
+	ProviderOrderID        string     `bun:"provider_order_id,notnull"`
+	ProviderProductID      string     `bun:"provider_product_id,notnull"`
+	TierVersionPriceID     *string    `bun:"tier_version_price_id"`
+	Status                 string     `bun:"status,notnull"`
+	ProviderStatus         string     `bun:"provider_status,notnull"`
+	CancelAtPeriodEnd      bool       `bun:"cancel_at_period_end,notnull"`
+	PendingProductID       string     `bun:"pending_product_id,notnull"`
+	PendingEffectiveAt     *time.Time `bun:"pending_effective_at"`
+	TestMode               bool       `bun:"test_mode,notnull"`
+	RenewsAt               *time.Time `bun:"renews_at"`
+	EndsAt                 *time.Time `bun:"ends_at"`
+	TrialEndsAt            *time.Time `bun:"trial_ends_at"`
+	FirstPaidAt            *time.Time `bun:"first_paid_at"`
+	CardBrand              string     `bun:"card_brand,notnull"`
+	CardLastFour           string     `bun:"card_last_four,notnull"`
+	ProviderUpdatedAt      time.Time  `bun:"provider_updated_at,notnull"`
+	InvalidatedAt          *time.Time `bun:"invalidated_at"`
+	InvalidatedReason      string     `bun:"invalidated_reason,notnull"`
+	TeardownAt             *time.Time `bun:"teardown_at"`
+	CreatedAt              time.Time  `bun:"created_at,notnull,default:current_timestamp"`
+	UpdatedAt              time.Time  `bun:"updated_at,notnull,default:current_timestamp"`
 }
 
 // Webhook ingest outcomes.
@@ -83,7 +80,7 @@ const (
 )
 
 // BillingWebhookEvent is one provider webhook delivery. ProviderEventID is
-// the dedupe key; BodySHA256 deduped Lemon Squeezy, which sent no event id.
+// the dedupe key; BodySHA256 records the body received.
 type BillingWebhookEvent struct {
 	bun.BaseModel `bun:"table:billing_webhook_events,alias:bwe" swaggerignore:"true"`
 
@@ -169,24 +166,22 @@ type BillingPayment struct {
 	TestMode               bool    `bun:"test_mode,notnull"`
 	TenantID               *string `bun:"tenant_id"`
 	ProviderSubscriptionID string  `bun:"provider_subscription_id,notnull"`
-	// ProviderVariantID mirrors ProviderProductID for the rollback window.
-	ProviderVariantID string `bun:"provider_variant_id,notnull"`
-	ProviderProductID string `bun:"provider_product_id,notnull"`
-	BillingReason     string `bun:"billing_reason,notnull"`
-	Currency          string `bun:"currency,notnull"`
-	Subtotal          int64  `bun:"subtotal,notnull"`
-	Discount          int64  `bun:"discount,notnull"`
-	Tax               int64  `bun:"tax,notnull"`
-	Total             int64  `bun:"total,notnull"`
-	Refunded          int64  `bun:"refunded,notnull"`
-	SubtotalUSD       *int64 `bun:"subtotal_usd"`
-	DiscountUSD       *int64 `bun:"discount_usd"`
-	TaxUSD            *int64 `bun:"tax_usd"`
-	TotalUSD          *int64 `bun:"total_usd"`
-	RefundedUSD       *int64 `bun:"refunded_usd"`
-	Fee               int64  `bun:"fee,notnull"`
-	FeeUSD            *int64 `bun:"fee_usd"`
-	FeeIsEstimated    bool   `bun:"fee_is_estimated,notnull"`
+	ProviderProductID      string  `bun:"provider_product_id,notnull"`
+	BillingReason          string  `bun:"billing_reason,notnull"`
+	Currency               string  `bun:"currency,notnull"`
+	Subtotal               int64   `bun:"subtotal,notnull"`
+	Discount               int64   `bun:"discount,notnull"`
+	Tax                    int64   `bun:"tax,notnull"`
+	Total                  int64   `bun:"total,notnull"`
+	Refunded               int64   `bun:"refunded,notnull"`
+	SubtotalUSD            *int64  `bun:"subtotal_usd"`
+	DiscountUSD            *int64  `bun:"discount_usd"`
+	TaxUSD                 *int64  `bun:"tax_usd"`
+	TotalUSD               *int64  `bun:"total_usd"`
+	RefundedUSD            *int64  `bun:"refunded_usd"`
+	Fee                    int64   `bun:"fee,notnull"`
+	FeeUSD                 *int64  `bun:"fee_usd"`
+	FeeIsEstimated         bool    `bun:"fee_is_estimated,notnull"`
 	// FXRate is the USD per unit of Currency the *USD amounts used, as a
 	// decimal; FXSource identity | ecb | polar; all nil when not converted or
 	// converted by the provider (Lemon Squeezy).

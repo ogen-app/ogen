@@ -45,7 +45,6 @@ func (s *JobSteps) registerBilling() {
 	b := billingSteps{svc: s.deps.BillingSteps}
 	s.kinds[BillingReconcileQueue] = b.reconcile
 	s.kinds[BillingResyncKind] = b.resync
-	s.kinds[BillingScheduledChangeQueue] = retiredScheduledChange
 }
 
 type resyncArgs struct {
@@ -89,12 +88,6 @@ func (b billingSteps) resync(ctx context.Context, in StepInput) (StepOutput, err
 		return retry("billing_resync_subscription", err)
 	}
 	return done("resynced")
-}
-
-// retiredScheduledChange drains billing_apply_scheduled_change jobs queued
-// before the provider held downgrades itself: there is nothing left to do.
-func retiredScheduledChange(context.Context, StepInput) (StepOutput, error) {
-	return done("retired")
 }
 
 // planProviderCall asks river-service to make the call op plans.

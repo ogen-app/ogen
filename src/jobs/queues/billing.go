@@ -18,17 +18,3 @@ const BillingReconcileQueue = "billing_reconcile"
 // BillingWebhookSweepQueue prunes the billing webhook log daily.
 // river-service schedules it; the pass runs in ogen.
 const BillingWebhookSweepQueue = "billing_webhook_events_sweep"
-
-// BillingScheduledChangeQueue advanced a Lemon Squeezy downgrade in two timed
-// steps. The provider now holds a downgrade itself, so nothing enqueues it;
-// jobs still queued drain as no-ops.
-const BillingScheduledChangeQueue = "billing_apply_scheduled_change"
-
-// BillingScheduledChangeTask is the queued job's arguments, kept so jobs
-// queued before still decode.
-type BillingScheduledChangeTask struct {
-	ChangeID string `json:"change_id"`
-}
-
-// Kind implements JobArgs.
-func (BillingScheduledChangeTask) Kind() string { return BillingScheduledChangeQueue }

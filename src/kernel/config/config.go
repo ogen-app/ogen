@@ -394,9 +394,8 @@ type Config struct {
 
 	// Billing. BillingProvider "none" (the default) turns billing off: the
 	// billing routes answer 503, new workspaces are not gated, and nothing is
-	// called upstream. "polar" enables Polar as merchant of record;
-	// "lemonsqueezy", the provider before it, also turns billing off (and
-	// boot says so). The access token and webhook secret live in the
+	// called upstream. "polar" enables Polar as merchant of record; any
+	// other value fails boot. The access token and webhook secret live in the
 	// encrypted secret store (PolarAccessToken / PolarWebhookSecret are
 	// first-boot seeds only); everything here is non-secret.
 	BillingProvider string `envconfig:"BILLING_PROVIDER" default:"none"`

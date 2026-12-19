@@ -13,13 +13,9 @@ func TestParseSettings(t *testing.T) {
 	if s, err := ParseSettings(SettingsInput{}); err != nil || s.Enabled() {
 		t.Fatalf("empty: %+v %v", s, err)
 	}
-	// The provider this build dropped turns billing off instead of failing
-	// boot.
-	s, err = ParseSettings(SettingsInput{Provider: "lemonsqueezy"})
-	if err != nil || s.Enabled() || s.LegacyProvider != "lemonsqueezy" {
-		t.Fatalf("lemonsqueezy: %+v %v", s, err)
-	}
-	if _, err := ParseSettings(SettingsInput{Provider: "stripe"}); err == nil {
-		t.Fatal("unknown provider accepted")
+	for _, provider := range []string{"lemonsqueezy", "stripe"} {
+		if _, err := ParseSettings(SettingsInput{Provider: provider}); err == nil {
+			t.Fatalf("%s accepted", provider)
+		}
 	}
 }
