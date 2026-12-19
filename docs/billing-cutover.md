@@ -24,10 +24,8 @@ Settings involved:
 | Harbor → Billing → Product mapping | sandbox map | sandbox product ids | (kept, unused) |
 | Harbor → Billing → Product mapping | live map | prepared ahead | production product ids |
 
-`BILLING_PROVIDER=lemonsqueezy`, the provider before Polar, turns billing off and
-boot logs an error saying so: the release can be deployed before the env names
-Polar. Never set `BILLING_PROVIDER=polar` on a release older than the Polar one:
-that release refuses to boot.
+`BILLING_PROVIDER` takes `none` or `polar`; any other value, `lemonsqueezy`
+included, fails boot.
 
 ## Tokens
 
@@ -132,6 +130,23 @@ change or re-read them. Once Polar is configured:
    kept. A second run finds nothing.
 4. A free month taken with Lemon Squeezy does not count against the Polar one.
 5. Turn the Lemon Squeezy webhook off in the Lemon Squeezy dashboard.
+
+The release after the Polar one drops the Lemon Squeezy schema on boot: the
+variant map (`billing_variant_mappings`), the `provider_variant_id` columns
+(their values live on in `provider_product_id`) and the `lemonsqueezy_*`
+secrets. Lemon Squeezy subscriptions, payments and webhooks stay as history.
+Before deploying it:
+
+1. Set `BILLING_PROVIDER` to `polar` or `none` in every environment: that
+   release refuses to boot on `lemonsqueezy`.
+2. Export the variant map if you want it kept:
+   `\copy billing_variant_mappings TO 'variant-mappings.csv' CSV HEADER`.
+   Payments of Lemon Squeezy history are then attributed to a tier through
+   their subscription's price only.
+3. The `lemonsqueezy_*` secrets are deleted. Nothing calls Lemon Squeezy any
+   more; keep a copy in the password manager first only if you want one.
+4. No older release can be rolled back to once it has booted: they read the
+   dropped columns.
 
 ## 3. Rehearse on staging (sandbox)
 
