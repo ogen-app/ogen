@@ -74,15 +74,17 @@ func IdentityConversion() Conversion {
 // ToUSD finds the conversion of a payment in currency made at a time. A USD
 // payment converts at 1. Otherwise the rate is the one of the payment's UTC
 // day, or of the latest day before it when that day has none (a weekend or a
-// holiday), and only once a rate of that day or later is known, so the result
-// does not depend on when the lookup runs. ErrNoRate otherwise.
+// holiday). It is used only once the rate of the ECB business day it comes from
+// is known, so the result does not depend on when the lookup runs: a business
+// day waits for its own rate, a weekend or closing day converts as soon as the
+// business day before it is in. ErrNoRate otherwise.
 func (t FXTable) ToUSD(currency string, at time.Time) (Conversion, error) {
 	currency = strings.ToUpper(currency)
 	if currency == "USD" {
 		return IdentityConversion(), nil
 	}
 	d := day(at)
-	if t.latest.Before(d) {
+	if t.latest.Before(rateDay(d)) {
 		return Conversion{}, ErrNoRate
 	}
 	usd, okUSD := t.on("USD", d)
@@ -164,4 +166,45 @@ func pow10(n int) int64 {
 func day(t time.Time) time.Time {
 	y, m, d := t.UTC().Date()
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// rateDay is the ECB business day whose rate a day uses: the day itself, or
+// the latest business day before it.
+func rateDay(d time.Time) time.Time {
+	for !ecbPublishes(d) {
+		d = d.AddDate(0, 0, -1)
+	}
+	return d
+}
+
+// ecbPublishes reports whether the ECB publishes reference rates on a day:
+// every weekday except the TARGET closing days (1 January, Good Friday, Easter
+// Monday, 1 May, 25 and 26 December).
+func ecbPublishes(d time.Time) bool {
+	if wd := d.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	_, m, dom := d.Date()
+	switch {
+	case m == time.January && dom == 1, m == time.May && dom == 1, m == time.December && (dom == 25 || dom == 26):
+		return false
+	}
+	easter := easterSunday(d.Year())
+	return !d.Equal(easter.AddDate(0, 0, -2)) && !d.Equal(easter.AddDate(0, 0, 1))
+}
+
+// easterSunday is the Western (Gregorian) Easter Sunday of a year, by the
+// anonymous Gregorian algorithm.
+func easterSunday(year int) time.Time {
+	a := year % 19
+	b, c := year/100, year%100
+	d, e := b/4, b%4
+	f := (b + 8) / 25
+	g := (b - f + 1) / 3
+	h := (19*a + b - d - g + 15) % 30
+	i, k := c/4, c%4
+	l := (32 + 2*e + 2*i - h - k) % 7
+	m := (a + 11*h + 22*l) / 451
+	n := h + l - 7*m + 114
+	return time.Date(year, time.Month(n/31), n%31+1, 0, 0, 0, 0, time.UTC)
 }
