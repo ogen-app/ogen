@@ -82,6 +82,51 @@ func TestFXTableToUSD(t *testing.T) {
 	}
 }
 
+func TestFXTableWaitsOnlyForBusinessDays(t *testing.T) {
+	at := func(y int, m time.Month, d, h int) time.Time { return time.Date(y, m, d, h, 0, 0, 0, time.UTC) }
+	cases := []struct {
+		name    string
+		latest  time.Time // the newest stored rate
+		payment time.Time
+		want    bool // converts now, at latest's rate
+	}{
+		{"saturday after friday's rate", at(2026, 12, 18, 0), at(2026, 12, 19, 20), true},
+		{"sunday after friday's rate", at(2026, 12, 18, 0), at(2026, 12, 20, 9), true},
+		{"monday before its own rate", at(2026, 12, 18, 0), at(2026, 12, 21, 10), false},
+		{"business day with its own rate", at(2026, 12, 21, 0), at(2026, 12, 21, 10), true},
+		{"christmas on a weekday", at(2024, 12, 24, 0), at(2024, 12, 25, 12), true},
+		{"st stephen's on a weekday", at(2024, 12, 24, 0), at(2024, 12, 26, 12), true},
+		{"the day after both", at(2024, 12, 24, 0), at(2024, 12, 27, 12), false},
+		{"good friday", at(2026, 4, 2, 0), at(2026, 4, 3, 12), true},
+		{"easter monday", at(2026, 4, 2, 0), at(2026, 4, 6, 12), true},
+		{"tuesday after easter", at(2026, 4, 2, 0), at(2026, 4, 7, 12), false},
+		{"new year on a thursday", at(2025, 12, 31, 0), at(2026, 1, 1, 12), true},
+		{"1 may on a friday through the weekend", at(2026, 4, 30, 0), at(2026, 5, 3, 12), true},
+		{"24 december is a business day", at(2026, 12, 23, 0), at(2026, 12, 24, 12), false},
+	}
+	for _, c := range cases {
+		table := NewFXTable([]FXRate{{Date: c.latest, Currency: "USD", PerEUR: rate("1.05")}})
+		conv, err := table.ToUSD("EUR", c.payment)
+		switch {
+		case c.want && (err != nil || !conv.Date.Equal(c.latest)):
+			t.Errorf("%s: %+v %v, want the rate of %s", c.name, conv, err, c.latest.Format(time.DateOnly))
+		case !c.want && !errors.Is(err, ErrNoRate):
+			t.Errorf("%s: %+v %v, want ErrNoRate", c.name, conv, err)
+		}
+	}
+}
+
+func TestEasterSunday(t *testing.T) {
+	for year, want := range map[int]string{
+		2000: "2000-04-23", 2024: "2024-03-31", 2025: "2025-04-20",
+		2026: "2026-04-05", 2027: "2027-03-28", 2038: "2038-04-25",
+	} {
+		if got := easterSunday(year).Format(time.DateOnly); got != want {
+			t.Errorf("easterSunday(%d) = %s, want %s", year, got, want)
+		}
+	}
+}
+
 func TestConversionRoundsHalfEven(t *testing.T) {
 	c := Conversion{Rate: big.NewRat(1, 2), currency: "EUR"}
 	for in, want := range map[int64]int64{1: 0, 3: 2, 5: 2, 7: 4, -3: -2} {
