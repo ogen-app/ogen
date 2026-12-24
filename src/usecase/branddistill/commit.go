@@ -84,8 +84,8 @@ func (s *Service) Commit(ctx context.Context, in CommitInput) (*CommitResult, er
 	if err != nil {
 		return nil, err
 	}
-	if err := commitable(run); err != nil {
-		return nil, err
+	if err := proposalWaiting(run); err != nil {
+		return nil, s.withChild(ctx, err)
 	}
 	batch, err := buildBatch(run, in)
 	if err != nil {
@@ -97,7 +97,7 @@ func (s *Service) Commit(ctx context.Context, in CommitInput) (*CommitResult, er
 		if err != nil {
 			return err
 		}
-		if err := commitable(locked); err != nil {
+		if err := proposalWaiting(locked); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
@@ -116,7 +116,7 @@ func (s *Service) Commit(ctx context.Context, in CommitInput) (*CommitResult, er
 		return s.repos.Runs.Save(ctx, tx, locked, "status", "committed_by", "committed_at", "committed_ids")
 	})
 	if err != nil {
-		return nil, err
+		return nil, s.withChild(ctx, err)
 	}
 	committedTotal.Add("voices", int64(len(res.Voices)))
 	committedTotal.Add("audiences", int64(len(res.Audiences)))
@@ -127,23 +127,6 @@ func (s *Service) Commit(ctx context.Context, in CommitInput) (*CommitResult, er
 	runsTotal.Add("committed", 1)
 	s.publish(ctx, committed)
 	return &CommitResult{Run: committed, Result: res}, nil
-}
-
-func commitable(run *models.BrandDistillRun) error {
-	switch run.Status {
-	case models.BrandDistillStatusReady:
-		switch {
-		case run.Proposal == nil:
-			return ErrNotReady
-		case run.ChildRunID != nil:
-			// A refine is composing a newer proposal from this one.
-			return ErrInProgress
-		}
-		return nil
-	case models.BrandDistillStatusCommitted:
-		return ErrCommitted
-	}
-	return ErrNotReady
 }
 
 // proposalIndex finds a proposal's items by id.

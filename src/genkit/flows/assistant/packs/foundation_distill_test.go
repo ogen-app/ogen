@@ -2,7 +2,9 @@ package packs
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -119,6 +121,17 @@ func TestDistill(t *testing.T) {
 	}
 	if got, err := getBrandDistill(read, d, DistillRef{RunID: "w1"}); err != nil || got.RunID != "w1" {
 		t.Fatalf("named = %+v, %v", got, err)
+	}
+}
+
+// A reading whose proposal moved to its refine names the newer reading.
+func TestDistillErrNamesTheNewerReading(t *testing.T) {
+	for _, kind := range []error{branddistill.ErrSuperseded, branddistill.ErrInProgress} {
+		err := distillErr(&branddistill.MovedError{Err: kind, ChildID: "w3"})
+		r, ok := errors.AsType[*assistantkit.Refusal](err)
+		if !ok || !strings.Contains(r.Reason, "reading w3") {
+			t.Fatalf("%v: refusal = %v", kind, err)
+		}
 	}
 }
 

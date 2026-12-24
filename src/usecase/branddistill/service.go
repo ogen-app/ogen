@@ -71,8 +71,12 @@ var (
 	// ErrScrapingUnavailable means a website was given but pages cannot be
 	// imported here.
 	ErrScrapingUnavailable = errors.New("url scraping is not configured")
-	// ErrNotReady means the run has no proposal waiting.
+	// ErrNotReady means the run has no proposal waiting; it comes as a
+	// *NotReadyError saying why.
 	ErrNotReady = errors.New("the run has no proposal waiting")
+	// ErrSuperseded means answers made a newer run that holds the proposal
+	// now; it comes as a *MovedError naming that run.
+	ErrSuperseded = errors.New("answers made a newer proposal")
 	// ErrCommitted means the run was committed already.
 	ErrCommitted = errors.New("the run was committed already")
 	// ErrRefineLimit means the run chain has had all its answer rounds.
@@ -94,6 +98,74 @@ type InputError struct {
 }
 
 func (e *InputError) Error() string { return e.Msg }
+
+// NotReadyError is ErrNotReady for a run in Status, or for a read, which has
+// no proposal of its own.
+type NotReadyError struct {
+	Status models.BrandDistillStatus
+	Read   bool
+}
+
+func (e *NotReadyError) Error() string {
+	switch {
+	case e.Read:
+		return "a source read has no proposal of its own; save or answer its run"
+	case e.Status.Open():
+		return "the run is still reading your brand; its proposal is not ready yet"
+	case e.Status == models.BrandDistillStatusDiscarded:
+		return "the run was discarded"
+	case e.Status == models.BrandDistillStatusExpired:
+		return "the run's proposal expired; read your brand again"
+	case e.Status == models.BrandDistillStatusFailed:
+		return "the run failed and has no proposal"
+	}
+	return ErrNotReady.Error()
+}
+
+func (e *NotReadyError) Is(target error) bool { return target == ErrNotReady }
+
+// MovedError is a refusal of a run whose proposal moved to its refine,
+// ChildID: Err is ErrSuperseded once the refine is ready, ErrInProgress while
+// it composes. Child is that run, nil when it could not be read.
+type MovedError struct {
+	Err     error
+	ChildID string
+	Child   *models.BrandDistillRun
+}
+
+func (e *MovedError) Error() string { return e.Err.Error() }
+
+func (e *MovedError) Unwrap() error { return e.Err }
+
+// proposalWaiting is nil when the run's proposal waits to be saved or answered, and
+// otherwise says where it went or why there is none.
+func proposalWaiting(run *models.BrandDistillRun) error {
+	switch {
+	case run.ReadOf != nil:
+		return &NotReadyError{Status: run.Status, Read: true}
+	case run.Status == models.BrandDistillStatusCommitted:
+		return ErrCommitted
+	case run.Status == models.BrandDistillStatusSuperseded && run.ChildRunID != nil:
+		return &MovedError{Err: ErrSuperseded, ChildID: *run.ChildRunID}
+	case run.Status != models.BrandDistillStatusReady || run.Proposal == nil:
+		return &NotReadyError{Status: run.Status}
+	case run.ChildRunID != nil:
+		// A refine is composing a newer proposal from this one.
+		return &MovedError{Err: ErrInProgress, ChildID: *run.ChildRunID}
+	}
+	return nil
+}
+
+// withChild adds the refine a MovedError names, so a client can follow it
+// without asking again; other errors pass through.
+func (s *Service) withChild(ctx context.Context, err error) error {
+	if m, ok := errors.AsType[*MovedError](err); ok && m.Child == nil {
+		if child, gerr := s.repos.Runs.Get(ctx, m.ChildID); gerr == nil {
+			m.Child = child
+		}
+	}
+	return err
+}
 
 // Input error codes.
 const (

@@ -2393,7 +2393,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "run_not_ready, run_committed or distill_in_progress",
+                        "description": "run_superseded with childRunId and the newer run, distill_in_progress with childRunId and the run composing from it, run_not_ready with the run's status, or run_committed",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -2471,7 +2471,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "run_not_ready or run_committed",
+                        "description": "run_superseded with childRunId and the newer run, distill_in_progress with childRunId and the run composing from it, run_not_ready with the run's status, or run_committed",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true

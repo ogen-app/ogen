@@ -243,6 +243,44 @@ var _ = Describe("Brand distillation", Ordered, Serial, func() {
 		Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
 	})
 
+	It("answers a superseded run with 409 run_superseded, the newer run's id and the run", func() {
+		child := &models.BrandDistillRun{ID: "run-5", Status: models.BrandDistillStatusReady, ParentRunID: new("run-3")}
+		fake.err = &branddistill.MovedError{Err: branddistill.ErrSuperseded, ChildID: "run-5", Child: child}
+		for _, path := range []string{"/api/brand/distills/run-3/commit", "/api/brand/distills/run-3/answers"} {
+			resp, body := do("POST", path, fiber.Map{
+				"facts":   []fiber.Map{{"proposalId": "f1", "statement": "x"}},
+				"answers": []fiber.Map{{"questionId": "q", "answer": "a"}},
+			})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusConflict), path)
+			Expect(body["code"]).To(Equal("run_superseded"), path)
+			Expect(body["childRunId"]).To(Equal("run-5"), path)
+			Expect(body["run"]).To(HaveKeyWithValue("id", "run-5"), path)
+			Expect(body["run"]).To(HaveKeyWithValue("status", "ready"), path)
+		}
+	})
+
+	It("answers a run whose refine composes with distill_in_progress and the refine", func() {
+		child := &models.BrandDistillRun{ID: "run-5", Status: models.BrandDistillStatusComposing}
+		fake.err = &branddistill.MovedError{Err: branddistill.ErrInProgress, ChildID: "run-5", Child: child}
+		resp, body := do("POST", "/api/brand/distills/run-3/commit", fiber.Map{"facts": []fiber.Map{{"proposalId": "f1", "statement": "x"}}})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+		Expect(body["code"]).To(Equal("distill_in_progress"))
+		Expect(body["childRunId"]).To(Equal("run-5"))
+		Expect(body["run"]).To(HaveKeyWithValue("id", "run-5"))
+	})
+
+	It("says why a run has no proposal, with its status", func() {
+		for _, status := range []models.BrandDistillStatus{models.BrandDistillStatusDiscarded, models.BrandDistillStatusExpired} {
+			fake.err = &branddistill.NotReadyError{Status: status}
+			resp, body := do("POST", "/api/brand/distills/run-3/commit", fiber.Map{"facts": []fiber.Map{{"proposalId": "f1", "statement": "x"}}})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
+			Expect(body["code"]).To(Equal("run_not_ready"))
+			Expect(body["status"]).To(Equal(string(status)))
+			Expect(body["error"]).To(Equal(fake.err.Error()))
+			Expect(body).NotTo(HaveKey("childRunId"))
+		}
+	})
+
 	It("shows the site's name and never its icon's storage key", func() {
 		fake.run = &models.BrandDistillRun{ID: "run-5", Status: models.BrandDistillStatusReady, Website: &models.DistillWebsite{
 			URL: "https://acme.com", Mapped: true, PagesFound: 4, SiteName: "Acme", FaviconKey: "t/default/assets/a1/favicon.png",

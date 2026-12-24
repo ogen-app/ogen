@@ -19,6 +19,7 @@ import (
 
 const (
 	codeDistillRunNotReady      = "run_not_ready"
+	codeDistillRunSuperseded    = "run_superseded"
 	codeDistillRunCommitted     = "run_committed"
 	codeDistillRefineLimit      = "refine_limit"
 	codeScrapingUnavailable     = "scraping_unavailable"
@@ -224,6 +225,20 @@ func (h *BrandDistillHandler) distillError(c *fiber.Ctx, err error, run *models.
 			extra["proposalId"] = in.ProposalID
 		}
 		return rejectCoded(c, fiber.StatusUnprocessableEntity, in.Code, in.Msg, extra)
+	}
+	if m, ok := errors.AsType[*branddistill.MovedError](err); ok {
+		var child any
+		if m.Child != nil {
+			child = h.runView(c, m.Child)
+		}
+		extra := fiber.Map{"childRunId": m.ChildID, "run": child}
+		if errors.Is(err, branddistill.ErrSuperseded) {
+			return rejectCoded(c, fiber.StatusConflict, codeDistillRunSuperseded, "your answers made a newer proposal; save that one", extra)
+		}
+		return rejectCoded(c, fiber.StatusConflict, codeDistillInProgress, "a newer proposal from your answers is still being written", extra)
+	}
+	if nr, ok := errors.AsType[*branddistill.NotReadyError](err); ok {
+		return rejectCoded(c, fiber.StatusConflict, codeDistillRunNotReady, nr.Error(), fiber.Map{"status": nr.Status})
 	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -458,7 +473,7 @@ func (h *BrandDistillHandler) Get(c *fiber.Ctx) error {
 // @Success      202   {object}  brandDistillRun
 // @Failure      401   {object}  map[string]string
 // @Failure      404   {object}  map[string]string
-// @Failure      409   {object}  map[string]any  "run_not_ready, run_committed or distill_in_progress"
+// @Failure      409   {object}  map[string]any  "run_superseded with childRunId and the newer run, distill_in_progress with childRunId and the run composing from it, run_not_ready with the run's status, or run_committed"
 // @Failure      422   {object}  map[string]any  "empty_request, invalid_answer or refine_limit"
 // @Router       /api/brand/distills/{id}/answers [post]
 func (h *BrandDistillHandler) Answers(c *fiber.Ctx) error {
@@ -625,7 +640,7 @@ func commitInput(body brandDistillCommitRequest) (branddistill.CommitInput, erro
 // @Success      200   {object}  brandDistillCommitResponse
 // @Failure      401   {object}  map[string]string
 // @Failure      404   {object}  map[string]string
-// @Failure      409   {object}  map[string]any  "run_not_ready or run_committed"
+// @Failure      409   {object}  map[string]any  "run_superseded with childRunId and the newer run, distill_in_progress with childRunId and the run composing from it, run_not_ready with the run's status, or run_committed"
 // @Failure      422   {object}  map[string]any  "nothing_to_save, unknown_proposal_item or invalid_item, with proposalId"
 // @Router       /api/brand/distills/{id}/commit [post]
 func (h *BrandDistillHandler) Commit(c *fiber.Ctx) error {
