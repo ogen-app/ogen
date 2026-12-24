@@ -128,6 +128,12 @@ func distillErr(err error) error {
 	if _, ok := errors.AsType[*entitlements.FeatureNotAvailableError](err); ok {
 		return assistantkit.Refused("reading the brand isn't on this plan")
 	}
+	if m, ok := errors.AsType[*branddistill.MovedError](err); ok {
+		if errors.Is(err, branddistill.ErrSuperseded) {
+			return assistantkit.Refused(fmt.Sprintf("answers made a newer proposal from that reading; save or answer reading %s instead", m.ChildID))
+		}
+		return assistantkit.Refused(fmt.Sprintf("answers are making a newer proposal from that reading; check on reading %s with getBrandDistill", m.ChildID))
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return assistantkit.Refused("there's no such brand reading")

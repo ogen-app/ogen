@@ -408,7 +408,7 @@ func TestRefineComposesAgainFromTheSamePassages(t *testing.T) {
 	if f.charges(t) != 1 {
 		t.Fatal("a refine was charged")
 	}
-	if _, err := f.svc.Refine(f.ctx, tenant, run.ID, nil, []branddistill.Answer{{QuestionID: "x", Answer: "y"}}); !errors.Is(err, branddistill.ErrNotReady) {
+	if _, err := f.svc.Refine(f.ctx, tenant, run.ID, nil, []branddistill.Answer{{QuestionID: "x", Answer: "y"}}); !errors.Is(err, branddistill.ErrSuperseded) {
 		t.Fatalf("refining a superseded run: %v", err)
 	}
 }

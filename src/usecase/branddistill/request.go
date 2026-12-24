@@ -209,17 +209,10 @@ func (s *Service) Refine(ctx context.Context, tenantID, runID string, userID *st
 		if err != nil {
 			return err
 		}
-		switch {
-		case parent.ReadOf != nil:
-			// A read has no proposal of its own; its run is refined.
-			return ErrNotReady
-		case parent.Status == models.BrandDistillStatusCommitted:
-			return ErrCommitted
-		case parent.Status != models.BrandDistillStatusReady:
-			return ErrNotReady
-		case parent.ChildRunID != nil:
-			return ErrInProgress
-		case parent.Depth >= MaxRefines:
+		if err := proposalWaiting(parent); err != nil {
+			return err
+		}
+		if parent.Depth >= MaxRefines {
 			return ErrRefineLimit
 		}
 		child = &models.BrandDistillRun{
@@ -242,7 +235,7 @@ func (s *Service) Refine(ctx context.Context, tenantID, runID string, userID *st
 		if errors.Is(err, repository.ErrBrandDistillOpen) {
 			return s.inProgress(ctx, err)
 		}
-		return nil, err
+		return nil, s.withChild(ctx, err)
 	}
 	runsTotal.Add("refined", 1)
 	return child, s.start(ctx, tenantID, child)
