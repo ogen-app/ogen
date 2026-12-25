@@ -282,6 +282,35 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		return types
 	}
 
+	// result reads a link's done-page result: its status code and body.
+	type resultJSON struct {
+		Status        string `json:"status"`
+		WorkspaceName string `json:"workspaceName"`
+		Platform      string `json:"platform"`
+		Accounts      []struct {
+			Name     string `json:"name"`
+			Username string `json:"username"`
+		} `json:"accounts"`
+	}
+	result := func(link string) (int, resultJSON) {
+		GinkgoHelper()
+		resp, raw := public("GET", tokenOf(link)+"/result", nil)
+		var out resultJSON
+		if resp.StatusCode == fiber.StatusOK {
+			Expect(json.Unmarshal(raw, &out)).To(Succeed())
+		}
+		return resp.StatusCode, out
+	}
+
+	// notificationData is the data of the owner's notification of typ about
+	// link id.
+	notificationData := func(id, typ string) map[string]any {
+		GinkgoHelper()
+		var n models.Notification
+		Expect(db.NewSelect().Model(&n).Where("entity_id = ?", id).Where("type = ?", typ).Scan(tenantCtx())).To(Succeed())
+		return n.Data
+	}
+
 	It("lets only owners create and list links", func() {
 		resp, raw := call(memberCookie, "POST", "", fiber.Map{"platform": "linkedin"})
 		Expect(resp.StatusCode).To(Equal(fiber.StatusForbidden), string(raw))
@@ -653,7 +682,9 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		})
 
 		It("connects an account and closes the link, which then can't be used again", func() {
-			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter"})
+			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter", "recipientName": "Anna Kovalenko"})
+			code, _ := result(link)
+			Expect(code).To(Equal(fiber.StatusGone)) // nothing to show before a sign-in ends
 			start(tokenOf(link))
 			cn := lastSession()
 			sess, err := repository.NewZernioConnectSessionRepository(db).GetLive(ctx, cn, time.Now())
@@ -674,9 +705,28 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			resp, _ = public("POST", tokenOf(link)+"/start", nil)
 			Expect(resp.StatusCode).To(Equal(fiber.StatusGone))
 
-			// The creator is told, in the app and by email.
+			// The creator is told, in the app and by email, with the names the
+			// app words the notification from.
 			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
 			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
+			Expect(notificationData(inv.ID, connectinvite.NotifyConnected)).To(SatisfyAll(
+				HaveKeyWithValue("platform", "twitter"),
+				HaveKeyWithValue("recipient_name", "Anna Kovalenko"),
+				HaveKeyWithValue("account_name", "bloomcoffee"),
+			))
+
+			// The done page reads how it ended, without a cookie, for 15 minutes.
+			code, res := result(link)
+			Expect(code).To(Equal(fiber.StatusOK))
+			Expect(res.Status).To(Equal(models.ConnectInviteConnected))
+			Expect(res.Platform).To(Equal("twitter"))
+			Expect(res.WorkspaceName).NotTo(BeEmpty())
+			Expect(res.Accounts).To(HaveLen(1))
+			Expect(res.Accounts[0].Username).To(Equal("bloomcoffee"))
+			_, err = db.NewUpdate().Model((*models.ConnectInvite)(nil)).Set("used_at = ?", time.Now().Add(-16*time.Minute)).Where("id = ?", inv.ID).Exec(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			code, _ = result(link)
+			Expect(code).To(Equal(fiber.StatusGone))
 		})
 
 		It("records an outcome even when telling the creator fails, and the sweep tells them once", func() {
@@ -733,7 +783,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 				ConnectedAt: now, LastSyncedAt: now,
 			}).Exec(tenantCtx())
 			Expect(err).NotTo(HaveOccurred())
-			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter", "reconnectAccountId": "acc_lumen_x"})
+			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter", "reconnectAccountId": "acc_lumen_x", "recipientName": "Anna", "recipientEmail": "anna@example.com"})
 
 			resp, raw := public("GET", tokenOf(link), nil)
 			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
@@ -770,6 +820,35 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			var account models.SocialAccount
 			Expect(db.NewSelect().Model(&account).Where("sa.id = ?", "acc_lumen_x").Scan(tenantCtx())).To(Succeed())
 			Expect(account.ConnectedViaInviteID).To(Equal(inv.ID))
+
+			// Owners see which link connected it, and who it went to; members
+			// don't.
+			listAccounts := func(cookie *http.Cookie) map[string]any {
+				GinkgoHelper()
+				req := httptest.NewRequest("GET", "/api/integrations/zernio/accounts", nil)
+				req.AddCookie(cookie)
+				resp, err := app.Test(req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+				var out struct {
+					Accounts []map[string]any `json:"accounts"`
+				}
+				Expect(json.NewDecoder(resp.Body).Decode(&out)).To(Succeed())
+				for _, a := range out.Accounts {
+					if a["id"] == "acc_lumen_x" {
+						return a
+					}
+				}
+				Fail("acc_lumen_x not listed")
+				return nil
+			}
+			Expect(listAccounts(ownerCookie)["connectedVia"]).To(SatisfyAll(
+				HaveKeyWithValue("inviteId", inv.ID),
+				HaveKeyWithValue("recipientEmail", "anna@example.com"),
+				HaveKeyWithValue("recipientName", "Anna"),
+				HaveKey("connectedAt"),
+			))
+			Expect(listAccounts(memberCookie)).To(HaveKeyWithValue("connectedVia", BeNil()))
 		})
 
 		It("tells the creator once that a link expired unused", func() {
@@ -848,6 +927,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 				Expect(pending.Options).To(HaveLen(2))
 				Expect(pending.Options[0].AlreadyConnected).To(BeTrue())
 				Expect(pending.Options[1].AlreadyConnected).To(BeFalse())
+				Expect(string(raw)).To(ContainSubstring(`"signedInAs":null`)) // the profile named nobody
 
 				resp, raw = public("POST", tokenOf(link)+"/pending/"+cn+"/select", fiber.Map{"targetId": "page_bloom"})
 				Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
@@ -862,6 +942,37 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 				Expect(db.NewSelect().Model(&stored).Where("id = ?", inv.ID).Scan(ctx)).To(Succeed())
 				Expect(stored.SocialAccountID).To(Equal("acc_fb_new"))
 				Expect(stored.AccountDisplay.Name).To(Equal("Lumen Studio"))
+			})
+
+			It("tells the done page which pages were already connected, and the picker who signed in", func() {
+				_, link := create(ownerCookie, fiber.Map{"platform": "facebook"})
+
+				// Two pages and a named profile: the picker says who signed in.
+				start(tokenOf(link))
+				cn := lastSession()
+				callback(url.Values{"ogen_cn": {cn}, "step": {"select_page"}, "tempToken": {"tt"}, "connect_token": {"ct"}, "userProfile": {`{"id":"u1","name":"Dana Reyes","username":"dana.r"}`}})
+				resp, raw := public("GET", tokenOf(link)+"/pending/"+cn, nil)
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(raw))
+				Expect(string(raw)).To(ContainSubstring(`"signedInAs":{"name":"Dana Reyes","username":"dana.r"}`))
+
+				// Only the page the workspace has: done?already=1, and the done
+				// page names it while the link stays open.
+				stub.handle("GET", "/connect/facebook/select-page", func(w http.ResponseWriter, r *http.Request) {
+					writeJSON(w, http.StatusOK, map[string]any{"pages": []map[string]string{{"id": "page_bloom", "name": "Bloom Coffee"}}})
+				})
+				start(tokenOf(link))
+				resp = callback(url.Values{"ogen_cn": {lastSession()}, "step": {"select_page"}, "tempToken": {"tt"}, "connect_token": {"ct"}})
+				Expect(resp.Header.Get("Location")).To(Equal(link + "/done?already=1"))
+				code, res := result(link)
+				Expect(code).To(Equal(fiber.StatusOK))
+				Expect(res.Status).To(Equal(models.ConnectInviteEventAlreadyConnected))
+				Expect(res.Accounts).To(HaveLen(1))
+				Expect(res.Accounts[0].Name).To(Equal("Bloom Coffee"))
+
+				// A new sign-in replaces that result.
+				start(tokenOf(link))
+				code, _ = result(link)
+				Expect(code).To(Equal(fiber.StatusGone))
 			})
 
 			It("lets a reconnect link renew the page it names", func() {

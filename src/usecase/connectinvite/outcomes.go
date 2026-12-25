@@ -121,7 +121,7 @@ func (s *Service) tellConnectedTx(ctx context.Context, tx bun.Tx, inv *models.Co
 	body := fmt.Sprintf("%s connected %s through your link.", whoOf(inv), onPlatform(account, inv.Platform))
 	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
 		Level: models.NotificationLevelSuccess, Type: NotifyConnected, Title: "Account connected", Body: body,
-		DedupeKey: "ci:" + inv.ID + ":connected",
+		DedupeKey: "ci:" + inv.ID + ":connected", Data: map[string]any{"account_name": account},
 	}))
 	if err != nil {
 		return nil, err
@@ -138,15 +138,15 @@ func (s *Service) tellConnectedTx(ctx context.Context, tx bun.Tx, inv *models.Co
 // owner can fix. It returns the notification to publish once tx commits.
 func (s *Service) tellFailedTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, code, day string) (*models.Notification, error) {
 	reason := failureReasons[code]
-	body := fmt.Sprintf("%s couldn't connect %s: %s.", whoOf(inv), PlatformLabel(inv.Platform), reason)
-	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
-		Level: models.NotificationLevelWarning, Type: NotifyFailed, Title: "Connect link didn't work", Body: body,
-		DedupeKey: "ci:" + inv.ID + ":failed:" + day, Data: map[string]any{"code": code},
-	}))
+	accountName, err := s.reconnectName(ctx, inv)
 	if err != nil {
 		return nil, err
 	}
-	accountName, err := s.reconnectName(ctx, inv)
+	body := fmt.Sprintf("%s couldn't connect %s: %s.", whoOf(inv), PlatformLabel(inv.Platform), reason)
+	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
+		Level: models.NotificationLevelWarning, Type: NotifyFailed, Title: "Connect link didn't work", Body: body,
+		DedupeKey: "ci:" + inv.ID + ":failed:" + day, Data: map[string]any{"code": code, "account_name": accountName},
+	}))
 	if err != nil {
 		return nil, err
 	}
@@ -243,8 +243,12 @@ func (s *Service) EmailBounced(ctx context.Context, tenantID, inviteID string, s
 // since it was listed isn't reported. Each expiry gets its own notice: an
 // extended link that expires again is reported again.
 func (s *Service) tellExpired(ctx context.Context, inv *models.ConnectInvite, now time.Time) error {
+	accountName, err := s.reconnectName(ctx, inv)
+	if err != nil {
+		return err
+	}
 	var n *models.Notification
-	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err = s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		ok, err := s.Invites.MarkExpiredNotifiedTx(ctx, tx, inv.ID, now)
 		if err != nil || !ok {
 			return err
@@ -253,6 +257,7 @@ func (s *Service) tellExpired(ctx context.Context, inv *models.ConnectInvite, no
 			Level: models.NotificationLevelInfo, Type: NotifyExpired, Title: "Connect link expired",
 			Body:      fmt.Sprintf("Your %s link%s expired before it was used.", PlatformLabel(inv.Platform), forWhom(inv)),
 			DedupeKey: "ci:" + inv.ID + ":expired:" + strconv.FormatInt(inv.ExpiresAt.Unix(), 10),
+			Data:      map[string]any{"account_name": accountName},
 		}))
 		return err
 	})
@@ -274,7 +279,9 @@ func (s *Service) LinkAccounts(ctx context.Context) error {
 	return err
 }
 
-// spec fills in what every notification about inv carries.
+// spec fills in what every notification about inv carries. Data names the
+// platform and the recipient (empty when unnamed), so the app can word the
+// notification itself; each type adds account_name.
 func (s *Service) spec(inv *models.ConnectInvite, spec notify.Spec) notify.Spec {
 	spec.EntityType = "connect_invite"
 	spec.EntityID = inv.ID
@@ -283,6 +290,7 @@ func (s *Service) spec(inv *models.ConnectInvite, spec notify.Spec) notify.Spec 
 		spec.Data = map[string]any{}
 	}
 	spec.Data["platform"] = inv.Platform
+	spec.Data["recipient_name"] = inv.RecipientName
 	return spec
 }
 

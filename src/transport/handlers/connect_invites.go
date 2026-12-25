@@ -512,6 +512,42 @@ func connectedAccount(inv models.ConnectInvite, accounts map[string]*connectInvi
 	return v
 }
 
+// connectedViaView is the connect link an account came through.
+type connectedViaView struct {
+	InviteID       string     `json:"inviteId"`
+	RecipientName  string     `json:"recipientName"`
+	RecipientEmail string     `json:"recipientEmail"`
+	ConnectedAt    *time.Time `json:"connectedAt"`
+}
+
+// connectedVia maps the connect links the accounts came through, by link id,
+// for an owner; for anyone else, or with connect links off, it maps nothing.
+func (h *ZernioHandler) connectedVia(c *fiber.Ctx, accounts []models.SocialAccount) (map[string]*connectedViaView, error) {
+	var ids []string
+	for _, a := range accounts {
+		if a.ConnectedViaInviteID != "" {
+			ids = append(ids, a.ConnectedViaInviteID)
+		}
+	}
+	if h.invites == nil || len(ids) == 0 {
+		return nil, nil
+	}
+	// An extra on the list: a caller that can't be read just doesn't get it.
+	caller, err := callerUser(c, h.invites.users)
+	if err != nil || caller.Role != models.RoleOwner {
+		return nil, nil //nolint:nilerr // the list doesn't depend on it
+	}
+	invs, err := h.invites.svc.Invites.ListByIDs(reqCtx(c), caller.TenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*connectedViaView, len(invs))
+	for _, inv := range invs {
+		out[inv.ID] = &connectedViaView{InviteID: inv.ID, RecipientName: inv.RecipientName, RecipientEmail: inv.RecipientEmail, ConnectedAt: inv.UsedAt}
+	}
+	return out, nil
+}
+
 // connectInviteError maps a connect-link use-case error onto its response.
 func connectInviteError(c *fiber.Ctx, err error) error {
 	if pe, ok := errors.AsType[*connectinvite.PendingExistsError](err); ok {

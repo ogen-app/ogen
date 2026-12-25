@@ -92,6 +92,12 @@ type ConnectInviteRepository interface {
 	// ListPendingNotices returns, across tenants, up to limit events whose
 	// creator still has to be told, oldest first.
 	ListPendingNotices(ctx context.Context, limit int) ([]models.ConnectInviteEvent, error)
+	// LatestEvent returns the link's newest event of one of types, or
+	// sql.ErrNoRows.
+	LatestEvent(ctx context.Context, tenantID, inviteID string, types []string) (*models.ConnectInviteEvent, error)
+	// ListByIDs returns the tenant's links with the given ids; unknown ids are
+	// skipped.
+	ListByIDs(ctx context.Context, tenantID string, ids []string) ([]models.ConnectInvite, error)
 	// AddEventTx appends an entry to a link's timeline.
 	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
 	// ListEvents returns a link's timeline, oldest first.
@@ -406,6 +412,34 @@ func (r *connectInviteRepository) ListPendingNotices(ctx context.Context, limit 
 		Where("cie.notice_pending").
 		OrderExpr("cie.created_at ASC, cie.id ASC").
 		Limit(limit).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *connectInviteRepository) LatestEvent(ctx context.Context, tenantID, inviteID string, types []string) (*models.ConnectInviteEvent, error) {
+	ev := new(models.ConnectInviteEvent)
+	if err := r.db.NewSelect().Model(ev).
+		Where("cie.invite_id = ?", inviteID).
+		Where("cie.tenant_id = ?", tenantID).
+		Where("cie.type IN (?)", bun.List(types)).
+		OrderExpr("cie.created_at DESC, cie.id DESC").
+		Limit(1).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return ev, nil
+}
+
+func (r *connectInviteRepository) ListByIDs(ctx context.Context, tenantID string, ids []string) ([]models.ConnectInvite, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var out []models.ConnectInvite
+	if err := r.db.NewSelect().Model(&out).
+		Where("ci.tenant_id = ?", tenantID).
+		Where("ci.id IN (?)", bun.List(ids)).
 		Scan(ctx); err != nil {
 		return nil, err
 	}

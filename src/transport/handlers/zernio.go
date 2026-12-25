@@ -417,6 +417,10 @@ type accountInfo struct {
 	// PublishIssue says why posts to the account fail
 	// (telegram_bot_not_admin); absent while publishing works.
 	PublishIssue string `json:"publishIssue,omitempty"`
+	// ConnectedVia is the connect link the account was connected through,
+	// with who it was sent to. Shown to owners only (members can't see
+	// links); null otherwise.
+	ConnectedVia *connectedViaView `json:"connectedVia"`
 
 	Settings accountSettingsResponse `json:"settings"`
 }
@@ -448,6 +452,10 @@ func (h *ZernioHandler) ListAccounts(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		via, err := h.connectedVia(c, fetched)
+		if err != nil {
+			return err
+		}
 		rows = make([]accountInfo, 0, len(fetched))
 		for _, a := range fetched {
 			rows = append(rows, accountInfo{
@@ -461,6 +469,7 @@ func (h *ZernioHandler) ListAccounts(c *fiber.Ctx) error {
 				LastSyncedAt: a.LastSyncedAt,
 				ChatType:     a.ChatType,
 				PublishIssue: a.PublishIssue,
+				ConnectedVia: via[a.ConnectedViaInviteID],
 				Settings:     settingsResponse(a.Settings),
 			})
 		}

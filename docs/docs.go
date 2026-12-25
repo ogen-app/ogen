@@ -15861,6 +15861,53 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/public/connect-invites/{token}/result": {
+            "get": {
+                "description": "Public. For the link's done page, for 15 minutes after the sign-in ended: connected with the account it connected, or already_connected with the pages that were connected to the workspace before. Any other link, or after that, answers the same 410 as the other link endpoints.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "How a connect link's latest sign-in ended",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.publicResultResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/public/connect-invites/{token}/start": {
             "post": {
                 "description": "Public. Makes a fresh sign-in link for the platform and returns it; the browser goes there next. A new connect checks the workspace's connected-accounts limit first. A link can be started again after a failed sign-in, until it connects, expires or is revoked.",
@@ -18850,6 +18897,14 @@ const docTemplate = `{
                 "connectedAt": {
                     "type": "string"
                 },
+                "connectedVia": {
+                    "description": "ConnectedVia is the connect link the account was connected through,\nwith who it was sent to. Shown to owners only (members can't see\nlinks); null otherwise.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handlers.connectedViaView"
+                        }
+                    ]
+                },
                 "displayName": {
                     "type": "string"
                 },
@@ -20695,6 +20750,23 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "platform": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.connectedViaView": {
+            "type": "object",
+            "properties": {
+                "connectedAt": {
+                    "type": "string"
+                },
+                "inviteId": {
+                    "type": "string"
+                },
+                "recipientEmail": {
+                    "type": "string"
+                },
+                "recipientName": {
                     "type": "string"
                 }
             }
@@ -23368,6 +23440,14 @@ const docTemplate = `{
                 },
                 "platform": {
                     "type": "string"
+                },
+                "signedInAs": {
+                    "description": "SignedInAs is who signed in to the platform; null when Zernio didn't\nsay.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handlers.publicSignedInAs"
+                        }
+                    ]
                 }
             }
         },
@@ -23386,11 +23466,62 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.publicResultAccount": {
+            "type": "object",
+            "properties": {
+                "avatarUrl": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.publicResultResponse": {
+            "type": "object",
+            "properties": {
+                "accounts": {
+                    "description": "Accounts is the account the link connected, or the ones that were\nalready connected.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.publicResultAccount"
+                    }
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "status": {
+                    "description": "Status is connected, or already_connected when every page the sign-in\nreached was connected to the workspace before (the link stays open).",
+                    "type": "string",
+                    "enum": [
+                        "connected",
+                        "already_connected"
+                    ]
+                },
+                "workspaceName": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.publicSelectResponse": {
             "type": "object",
             "properties": {
                 "redirectTo": {
                     "description": "RedirectTo is the link's done page.",
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.publicSignedInAs": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "username": {
                     "type": "string"
                 }
             }

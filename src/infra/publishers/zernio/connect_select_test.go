@@ -264,3 +264,21 @@ func TestSelectConnectTargetLinkedIn(t *testing.T) {
 		})
 	}
 }
+
+func TestSignedInAs(t *testing.T) {
+	for _, tc := range []struct {
+		raw            string
+		name, username string
+	}{
+		{`{"id":"m1","displayName":"Jane Doe","vanityName":"jane"}`, "Jane Doe", "jane"},
+		{`{"id":"m1","name":"Dana Reyes","username":"dana.r"}`, "Dana Reyes", "dana.r"},
+		{`{"id":"m1"}`, "", ""},
+		{``, "", ""},
+		{`["not","an","object"]`, "", ""},
+	} {
+		name, username := SignedInAs(json.RawMessage(tc.raw))
+		if name != tc.name || username != tc.username {
+			t.Errorf("SignedInAs(%s) = %q, %q; want %q, %q", tc.raw, name, username, tc.name, tc.username)
+		}
+	}
+}

@@ -46,6 +46,9 @@ const (
 	ConnectInviteEventConnected     = "connected"
 	ConnectInviteEventRevoked       = "revoked"
 	ConnectInviteEventExtended      = "extended"
+	// ConnectInviteEventAlreadyConnected is a sign-in whose every page the
+	// workspace had already; the link stays open.
+	ConnectInviteEventAlreadyConnected = "already_connected"
 )
 
 // ConnectInvite is a link a workspace owner sends so whoever owns a social
