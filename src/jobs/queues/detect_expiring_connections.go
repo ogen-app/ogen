@@ -58,6 +58,9 @@ type DetectExpiringConnectionsProcessor struct {
 	// Jobs writes the expiry email to the job outbox. Nil fails the enqueue,
 	// so the email is reported instead of silently dropped.
 	Jobs *Enqueuer
+	// Invites names who connected an account through a connect link, for the
+	// email's "Ask <name> to reconnect" button. Nil leaves the name out.
+	Invites repository.ConnectInviteRepository
 }
 
 func newDetectExpiringConnections(d Deps) *DetectExpiringConnectionsProcessor {
@@ -69,6 +72,7 @@ func newDetectExpiringConnections(d Deps) *DetectExpiringConnectionsProcessor {
 		LeadDays:   d.ExpiryLeadDays,
 		Notifier:   d.Notifier,
 		Jobs:       d.Jobs,
+		Invites:    d.ConnectInviteRepo,
 	}
 }
 
@@ -321,30 +325,58 @@ func (p *DetectExpiringConnectionsProcessor) emitNotification(ctx context.Contex
 
 // enqueueEmail queues a send_email job for one owner through the outbox.
 func (p *DetectExpiringConnectionsProcessor) enqueueEmail(ctx context.Context, owner models.User, tenantID string, h zernio.AccountHealth, local models.SocialAccount, stage, idemKey string, now time.Time) error {
-	vars := map[string]string{
-		"platform":      platformLabel(h.Platform),
-		"account_name":  accountLabel(h, local),
-		"stage":         stage,
-		"reconnect_url": p.reconnectURL(h.AccountID),
-	}
-	if h.TokenExpiresAt != nil {
-		vars["expires_at"] = h.TokenExpiresAt.UTC().Format("January 2, 2006")
-		vars["expires_in"] = humanizeUntil(*h.TokenExpiresAt, now)
-	}
 	task := SendEmailTask{
 		UserID:         owner.ID,
 		TenantID:       tenantID,
 		TemplateKey:    templates.KeyConnectionExpiring,
 		EmailKind:      models.EmailKindTransactional,
 		IdempotencyKey: idemKey,
-		Vars:           vars,
+		Vars:           p.emailVars(ctx, tenantID, h, local, stage, now),
 	}
 	return p.Jobs.enqueue(ctx, task, nil)
+}
+
+// emailVars are the connection_expiring template's vars for one account.
+func (p *DetectExpiringConnectionsProcessor) emailVars(ctx context.Context, tenantID string, h zernio.AccountHealth, local models.SocialAccount, stage string, now time.Time) map[string]string {
+	vars := map[string]string{
+		"platform":      platformLabel(h.Platform),
+		"account_name":  accountLabel(h, local),
+		"stage":         stage,
+		"reconnect_url": p.reconnectURL(h.AccountID),
+		// The owner may not own the account: the second button sends whoever
+		// does a link to reconnect it.
+		"ask_owner_url":     p.askOwnerURL(h.AccountID),
+		"connected_by_name": p.connectedBy(ctx, tenantID, local),
+	}
+	if h.TokenExpiresAt != nil {
+		vars["expires_at"] = h.TokenExpiresAt.UTC().Format("January 2, 2006")
+		vars["expires_in"] = humanizeUntil(*h.TokenExpiresAt, now)
+	}
+	return vars
 }
 
 func (p *DetectExpiringConnectionsProcessor) reconnectURL(accountID string) string {
 	base := strings.TrimRight(p.AppBaseURL, "/")
 	return base + "/workspace-settings?reconnect=" + url.QueryEscape(accountID)
+}
+
+func (p *DetectExpiringConnectionsProcessor) askOwnerURL(accountID string) string {
+	base := strings.TrimRight(p.AppBaseURL, "/")
+	return base + "/workspace-settings?ask_owner=" + url.QueryEscape(accountID)
+}
+
+// connectedBy is who connected the account through a connect link, as the
+// link's sender named them; empty when nobody did or the link didn't name
+// them.
+func (p *DetectExpiringConnectionsProcessor) connectedBy(ctx context.Context, tenantID string, local models.SocialAccount) string {
+	if p.Invites == nil || local.ConnectedViaInviteID == "" {
+		return ""
+	}
+	inv, err := p.Invites.Get(ctx, tenantID, local.ConnectedViaInviteID)
+	if err != nil {
+		return ""
+	}
+	return inv.RecipientName
 }
 
 func (p *DetectExpiringConnectionsProcessor) leadDays() int {

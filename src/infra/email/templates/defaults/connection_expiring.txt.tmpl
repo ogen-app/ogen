@@ -16,7 +16,12 @@ Reconnect it now so your scheduled posts keep publishing without interruption.
 Reconnect [[ .Platform ]]:
 
 [[ .ReconnectURL ]]
+[[ if .AskOwnerURL ]]
+If it isn't your account, [[ if .ConnectedByName ]]ask [[ .ConnectedByName ]] to reconnect it[[ else ]]ask the account's owner to reconnect it[[ end ]],
+without an Ogen login:
 
+[[ .AskOwnerURL ]]
+[[ end ]]
 Reconnecting takes a few seconds and re-authorizes Ogen to keep posting on your
 behalf.
 

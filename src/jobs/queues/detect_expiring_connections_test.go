@@ -2,6 +2,7 @@ package queues
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -256,5 +257,43 @@ func TestHumanizeUntil(t *testing.T) {
 		if got := humanizeUntil(tc.in, now); got != tc.want {
 			t.Errorf("humanizeUntil(%v) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+// inviteNames finds a connect link's recipient name by id.
+type inviteNames struct {
+	repository.ConnectInviteRepository
+	names map[string]string
+}
+
+func (r inviteNames) Get(_ context.Context, _, id string) (*models.ConnectInvite, error) {
+	name, ok := r.names[id]
+	if !ok {
+		return nil, sql.ErrNoRows
+	}
+	return &models.ConnectInvite{ID: id, RecipientName: name}, nil
+}
+
+func TestExpiryEmailAsksTheAccountsOwner(t *testing.T) {
+	p := &DetectExpiringConnectionsProcessor{
+		AppBaseURL: "https://app.example/",
+		Invites:    inviteNames{names: map[string]string{"ci1": "Anna Kovalenko"}},
+	}
+	h := zernio.AccountHealth{AccountID: "acc 1", Platform: "linkedin"}
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+
+	vars := p.emailVars(t.Context(), "t1", h, models.SocialAccount{ID: "acc 1", ConnectedViaInviteID: "ci1"}, templates.StageActionRequired, now)
+	if got := vars["ask_owner_url"]; got != "https://app.example/workspace-settings?ask_owner=acc+1" {
+		t.Errorf("ask_owner_url = %q", got)
+	}
+	if got := vars["connected_by_name"]; got != "Anna Kovalenko" {
+		t.Errorf("connected_by_name = %q", got)
+	}
+
+	// An account nobody connected through a link still offers the button,
+	// unnamed.
+	vars = p.emailVars(t.Context(), "t1", h, models.SocialAccount{ID: "acc 1"}, templates.StageActionRequired, now)
+	if vars["ask_owner_url"] == "" || vars["connected_by_name"] != "" {
+		t.Errorf("unknown owner: %v", vars)
 	}
 }
