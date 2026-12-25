@@ -15823,7 +15823,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "already_connected",
+                        "description": "already_connected, or sign_in_busy",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -15889,6 +15889,15 @@ const docTemplate = `{
                     },
                     "402": {
                         "description": "limit_reached",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "sign_in_busy: another step held the link too long; try again",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

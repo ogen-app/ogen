@@ -84,6 +84,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		ownerCookie  *http.Cookie
 		memberCookie *http.Cookie
 		store        zernio.SettingsStore
+		svc          *connectinvite.Service
 	)
 	ctx := context.Background()
 
@@ -131,7 +132,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		lim := entitlements.NewLimiter(resolver, cat, entitlements.ModeEnforce).
 			Register("connected_accounts", entitlements.CounterFunc(func(context.Context, string) (int64, error) { return accountCount.Load(), nil }))
 
-		svc := &connectinvite.Service{
+		svc = &connectinvite.Service{
 			DB:         db,
 			Invites:    repository.NewConnectInviteRepository(db),
 			Accounts:   accountRepo,
@@ -727,6 +728,29 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 				Expect(stored.AccountDisplay.Name).To(Equal("Lumen Studio"))
 			})
 
+			It("lets a reconnect link renew the page it names", func() {
+				inv, link := create(ownerCookie, fiber.Map{"platform": "facebook", "reconnectAccountId": "acc_fb_bloom"})
+				cn := pick(link)
+
+				resp, raw := public("GET", tokenOf(link)+"/pending/"+cn, nil)
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(raw))
+				var pending struct {
+					Options []struct {
+						ID               string `json:"id"`
+						AlreadyConnected bool   `json:"alreadyConnected"`
+					} `json:"options"`
+				}
+				Expect(json.Unmarshal(raw, &pending)).To(Succeed())
+				Expect(pending.Options).To(HaveLen(2))
+				Expect(pending.Options[0].ID).To(Equal("page_bloom"))
+				Expect(pending.Options[0].AlreadyConnected).To(BeFalse())
+
+				resp, raw = public("POST", tokenOf(link)+"/pending/"+cn+"/select", fiber.Map{"targetId": "page_bloom"})
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(raw))
+				Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteConnected))
+				Expect(selects.Load()).To(Equal(int32(1)))
+			})
+
 			It("connects at most one account when two picks race", func() {
 				inv, link := create(ownerCookie, fiber.Map{"platform": "facebook"})
 				first := pick(link)
@@ -819,6 +843,25 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			mu.Lock()
 			Expect(connectSeen).To(HaveLen(2))
 			mu.Unlock()
+		})
+
+		It("doesn't wait on a held link with a connection open, and answers 409 sign_in_busy past the wait", func() {
+			svc.LockWait = 300 * time.Millisecond
+			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter"})
+			tx, err := db.BeginTx(ctx, nil)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = repository.NewConnectInviteRepository(db).LockTx(ctx, tx, models.DefaultTenantID, inv.ID)
+			Expect(err).NotTo(HaveOccurred())
+
+			resp, raw := public("POST", tokenOf(link)+"/start", nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusConflict), string(raw))
+			Expect(errorOf(raw)).To(Equal("sign_in_busy"))
+			mu.Lock()
+			Expect(connectSeen).To(BeEmpty())
+			mu.Unlock()
+
+			Expect(tx.Rollback()).To(Succeed())
+			start(tokenOf(link))
 		})
 
 		It("records the account a sign-in creates after the link was revoked", func() {
