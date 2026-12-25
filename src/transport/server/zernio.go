@@ -58,6 +58,7 @@ func initZernio(
 	sweepLock func(context.Context) (release func(), ok bool),
 	avatars zernio.AvatarCopier,
 	telegramChats repository.TelegramChatRepository,
+	connectInvites repository.ConnectInviteRepository,
 ) zernioRuntime {
 	// 30s in-process TTL cache around zernio.* setting reads. All
 	// downstream callers (handlers, bootstrap, worker) share this
@@ -88,7 +89,19 @@ func initZernio(
 	// Every replica runs a worker; the lock lets one sweep at a time.
 	worker.SetSweepLock(sweepLock)
 	worker.SetAvatarCopier(avatars)
-	worker.SetAfterApply(telegramChats.ApplyPendingChats)
+	worker.SetAfterApply(func(ctx context.Context) error {
+		if err := telegramChats.ApplyPendingChats(ctx); err != nil {
+			return err
+		}
+		// A connect link can close before the sync mirrors its account; once
+		// it has, the account records the link it came through.
+		if tenantID, ok := tenantctx.From(ctx); ok {
+			if _, err := connectInvites.LinkAccounts(ctx, tenantID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 
 	workerCtx, workerCancel := context.WithCancel(ctx)
 	// The Zernio bootstrap + sync worker run outside any request and

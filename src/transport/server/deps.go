@@ -39,6 +39,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/create"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/overview"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/summaries"
+	"github.com/ogen-app/ogen/src/usecase/connectinvite"
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/loginsecurity"
 	"github.com/ogen-app/ogen/src/usecase/notes"
@@ -114,6 +115,7 @@ type services struct {
 	googleLogin       *oauthlogin.Service // nil while Google sign-in is not configured
 	plugins           *plugins.Service
 	withdraw          *withdraw.Service
+	connectInvites    *connectinvite.Service
 }
 
 func newDeps(db, analyticsDB *bun.DB, cfg *config.Config, secretStore secrets.Store, cipher *envelope.Cipher, hub eventhub.Hub, plan *shutdownPlan) *deps {
@@ -182,7 +184,7 @@ func (d *deps) initMetering(context.Context) error {
 // worker run in the background, so boot never blocks on Zernio.
 func (d *deps) startZernio(ctx context.Context) error {
 	avatars := avatarcopy.New(repository.NewAvatarCopyRepository(d.db), d.store, d.clients.previewRenderer())
-	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey), avatars, d.r.telegramChatRepo)
+	d.zernio = initZernio(ctx, d.cfg, d.secretStore, d.r.settingRepo, d.r.socialAccountRepo, d.hub, d.usage.recorder, advisoryLock(d.db, zernioSyncLockKey), avatars, d.r.telegramChatRepo, d.r.connectInviteRepo)
 	d.shutdown.add(stageIntegrations, func() error {
 		d.zernio.shutdown()
 		return nil
@@ -231,6 +233,29 @@ func (d *deps) ensureEnqueuer() {
 	}
 }
 
+// connectInviteService builds the connect-link use case once: the owner and
+// public endpoints and the connect-link sweep share it.
+func (d *deps) connectInviteService() *connectinvite.Service {
+	if d.svc.connectInvites == nil {
+		d.ensureEnqueuer()
+		d.svc.connectInvites = &connectinvite.Service{
+			DB:         d.db,
+			Invites:    d.r.connectInviteRepo,
+			Accounts:   d.r.socialAccountRepo,
+			Tenants:    d.r.tenantRepo,
+			Users:      d.r.userRepo,
+			Sealer:     d.cipher,
+			AppBaseURL: d.cfg.AppBaseURL,
+			Emails:     d.enqueuer,
+			Results:    d.enqueuer,
+			Notify:     d.notifier,
+			Hub:        d.hub,
+			Activity:   d.activity.recorder,
+		}
+	}
+	return d.svc.connectInvites
+}
+
 // initJobs wires email (its jobs' halves run here), the enqueuer and the
 // outbox relay. The jobs themselves run in river-service.
 func (d *deps) initJobs(ctx context.Context) error {
@@ -250,6 +275,7 @@ func (d *deps) initJobs(ctx context.Context) error {
 	if d.cfg.HarborWebhookURL != "" && d.cfg.ReceiptsInboundAddress != "" {
 		d.email.Webhook.SetReceipts(d.cfg.ReceiptsInboundAddress, d.enqueuer)
 	}
+	d.email.Webhook.SetConnectInviteBounces(d.connectInviteService())
 	if err := d.initRelay(ctx); err != nil {
 		return err
 	}

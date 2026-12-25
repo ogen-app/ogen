@@ -79,6 +79,8 @@ func queueDeps(d *deps) queues.Deps {
 		FeedbackRepo:          r.feedbackRepo,
 		FeedbackOrphanAfter:   time.Duration(cfg.FeedbackOrphanAttachmentHours) * time.Hour,
 		FeedbackReplyEmails:   feedback.NewReplyEmails(repository.NewFeedbackAdminRepository(d.db), d.enqueuer, cfg.AppBaseURL),
+		ConnectInviteRepo:     r.connectInviteRepo,
+		ConnectInvites:        d.connectInviteService(),
 		Jobs:                  d.enqueuer,
 	}
 }

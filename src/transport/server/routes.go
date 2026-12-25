@@ -19,7 +19,6 @@ import (
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/assets"
 	"github.com/ogen-app/ogen/src/usecase/assistantundo"
-	"github.com/ogen-app/ogen/src/usecase/connectinvite"
 	"github.com/ogen-app/ogen/src/usecase/feedback"
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/linkpreview"
@@ -165,18 +164,7 @@ func registerIntegrationRoutes(app *fiber.App, d *deps) {
 		WithAccess(platformaccess.New(r.tenantGroupRepo)).
 		WithTelegram(r.telegramChatRepo, repository.NewTelegramCodeSessionRepository(d.db), d.cfg.ZernioTelegramBot).
 		WithBoards(pinterestboards.New(z.Integration.Client, r.socialAccountBoardRepo)).
-		WithConnectInvites(&connectinvite.Service{
-			DB:         d.db,
-			Invites:    repository.NewConnectInviteRepository(d.db),
-			Accounts:   r.socialAccountRepo,
-			Tenants:    r.tenantRepo,
-			Users:      r.userRepo,
-			Sealer:     d.cipher,
-			AppBaseURL: d.cfg.AppBaseURL,
-			Emails:     d.enqueuer,
-			Hub:        d.hub,
-			Activity:   d.activity.recorder,
-		}, r.userRepo).Register(app)
+		WithConnectInvites(d.connectInviteService(), r.userRepo).Register(app)
 	handlers.NewFigmaPluginHandler(handlers.FigmaPluginDeps{
 		Pairing:       d.svc.plugins,
 		AppBaseURL:    d.cfg.AppBaseURL,

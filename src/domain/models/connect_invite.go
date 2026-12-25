@@ -135,6 +135,21 @@ type ConnectInviteEvent struct {
 	CreatedAt time.Time       `bun:"created_at,notnull,default:current_timestamp" json:"createdAt"`
 }
 
+// ConnectInviteResultEmail tells a link's creator how it went: TemplateKey
+// is the connected or failed template, Key deduplicates the send.
+type ConnectInviteResultEmail struct {
+	TemplateKey   string
+	Key           string
+	TenantID      string
+	CreatorID     string
+	Platform      string // display label
+	RecipientName string
+	AccountName   string
+	Reason        string // why a sign-in failed, as a sentence
+	ExpiresAt     string // formatted date
+	DetailsURL    string
+}
+
 // ConnectInviteEmail is the email that sends a connect link to its
 // recipient. Send counts the link's emails, so a resend is a new email.
 type ConnectInviteEmail struct {

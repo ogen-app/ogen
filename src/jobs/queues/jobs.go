@@ -151,6 +151,11 @@ type Deps struct {
 	// FeedbackReplyEmails backs the feedback_reply_emails sweep; nil makes
 	// it a no-op.
 	FeedbackReplyEmails FeedbackReplyEmailer
+	// ConnectInviteRepo names who connected an account through a connect
+	// link in the connection-expiry email; nil leaves the name out.
+	ConnectInviteRepo repository.ConnectInviteRepository
+	// ConnectInvites runs the connect-link sweep; nil makes it a no-op.
+	ConnectInvites ConnectInviteSweeper
 
 	// The weekly report jobs. A nil Store or Collector makes them no-ops.
 	WeeklyReport WeeklyReportDeps
@@ -491,6 +496,27 @@ func (e *Enqueuer) EnqueueConnectInviteEmailTx(ctx context.Context, tx *sql.Tx, 
 			"expires_at":     m.ExpiresAt,
 			VarReplyTo:       m.SenderEmail,
 			VarFromName:      fromName,
+		},
+	}, nil)
+}
+
+// EnqueueConnectInviteResultEmail queues the email that tells a connect
+// link's creator the link connected an account, or that a sign-in through it
+// failed for a reason the account's owner can fix.
+func (e *Enqueuer) EnqueueConnectInviteResultEmail(ctx context.Context, m models.ConnectInviteResultEmail) error {
+	return e.enqueue(ctx, SendEmailTask{
+		UserID:         m.CreatorID,
+		TenantID:       m.TenantID,
+		TemplateKey:    m.TemplateKey,
+		EmailKind:      models.EmailKindTransactional,
+		IdempotencyKey: m.Key,
+		Vars: map[string]string{
+			"platform":       m.Platform,
+			"recipient_name": m.RecipientName,
+			"account_name":   m.AccountName,
+			"reason":         m.Reason,
+			"expires_at":     m.ExpiresAt,
+			"details_url":    m.DetailsURL,
 		},
 	}, nil)
 }

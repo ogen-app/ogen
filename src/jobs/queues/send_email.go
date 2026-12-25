@@ -381,6 +381,11 @@ func templateData(rcpt emailRecipient, appURL, unsubURL string, vars map[string]
 		// A var is a string, so the flag rides as "true".
 		PasswordCleared: vars["password_cleared"] == "true",
 		Message:         vars["message"],
+		RecipientName:   vars["recipient_name"],
+		Reason:          vars["reason"],
+		DetailsURL:      vars["details_url"],
+		AskOwnerURL:     vars["ask_owner_url"],
+		ConnectedByName: vars["connected_by_name"],
 	}
 }
 

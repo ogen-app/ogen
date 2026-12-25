@@ -19,6 +19,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
 // resendWebhookTolerance bounds how far a webhook timestamp may drift from now
@@ -45,6 +46,21 @@ type ResendWebhookHandler struct {
 	// turns the receipt path off.
 	receiptsAddress string
 	receipts        ReceiptNotifier
+
+	// inviteBounces marks a connect link whose email bounced; nil skips it.
+	inviteBounces ConnectInviteBounces
+}
+
+// ConnectInviteBounces records that the email sending a connect link to its
+// recipient bounced. *connectinvite.Service implements it.
+type ConnectInviteBounces interface {
+	EmailBounced(ctx context.Context, tenantID, inviteID string) error
+}
+
+// SetConnectInviteBounces marks a connect link's email bounced when Resend
+// reports the bounce.
+func (h *ResendWebhookHandler) SetConnectInviteBounces(b ConnectInviteBounces) {
+	h.inviteBounces = b
 }
 
 // ReceiptNotifier queues the "a receipt arrived" event for Harbor, once per
@@ -141,6 +157,7 @@ func (h *ResendWebhookHandler) Handle(c *fiber.Ctx) error {
 		sideErr = errors.Join(
 			h.suppressAll(ctx, evt.Data.To, models.EmailSuppressionReasonBounce),
 			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventBounced, occurredAt),
+			h.connectInviteBounced(ctx, evt.Data.EmailID),
 		)
 	case "email.complained":
 		sideErr = errors.Join(
@@ -238,6 +255,24 @@ func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageI
 		return err
 	}
 	return nil
+}
+
+// connectInviteBounced marks the connect link a bounced email sent, when it
+// was one: its idempotency key is connect_invite:<id>:<send>.
+func (h *ResendWebhookHandler) connectInviteBounced(ctx context.Context, providerMessageID string) error {
+	if h.inviteBounces == nil || providerMessageID == "" || h.logs == nil {
+		return nil
+	}
+	log, err := h.logs.GetByProviderMessageID(ctx, providerMessageID)
+	if err != nil || log == nil {
+		return err
+	}
+	rest, ok := strings.CutPrefix(log.IdempotencyKey, "connect_invite:")
+	if !ok || log.TenantID == "" {
+		return nil
+	}
+	inviteID, _, _ := strings.Cut(rest, ":")
+	return h.inviteBounces.EmailBounced(tenantctx.With(ctx, log.TenantID), log.TenantID, inviteID)
 }
 
 // receiptReceived queues the Harbor notification for an inbound email sent to
