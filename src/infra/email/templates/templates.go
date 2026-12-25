@@ -44,6 +44,9 @@ const (
 	// KeyFeedbackReply tells a tester the Ogen team replied and they haven't
 	// opened it in a day. Its body ranges over Data.Feedback.Items.
 	KeyFeedbackReply = "feedback_reply"
+	// KeyConnectInvite sends a connect link to whoever owns a social
+	// account, on behalf of the workspace owner who created it.
+	KeyConnectInvite = "connect_invite"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -174,6 +177,12 @@ const (
 	varTenantInviteURL = "The tester invite's signup link; single-use, bound to the invited address."
 	varInviteExpiresAt = "The date the invite link stops working, e.g. 8 November 2026."
 	varInviteMessage   = "The Ogen team's optional personal message (empty when none)."
+	varRecipientName   = "The name the sender gave for the recipient (empty when none)."
+	varConnectURL      = "The connect link; works once, until it expires or is revoked."
+	varSenderName      = "Display name of the workspace owner who sent the link."
+	varLinkExpiresAt   = "The date the link stops working, e.g. 8 November 2026."
+	varLinkNote        = "The sender's optional note (empty when none)."
+	varReconnectName   = "The account to reconnect; empty for a link that connects a new account."
 )
 
 // transactionalVars / marketingVars build the per-template variable doc sets.
@@ -223,6 +232,23 @@ func tenantInviteVars() models.StringMap {
 		"Message":   varInviteMessage,
 	}
 }
+
+// connectInviteVars documents the connect_invite template's placeholders. The
+// recipient has no Ogen account, so Name is what the sender called them.
+func connectInviteVars() models.StringMap {
+	return models.StringMap{
+		"Name":          varRecipientName,
+		"WorkspaceName": varWorkspaceName,
+		"InviterName":   varSenderName,
+		"Platform":      varPlatform,
+		"AccountName":   varReconnectName,
+		"Message":       varLinkNote,
+		"InviteURL":     varConnectURL,
+		"ExpiresAt":     varLinkExpiresAt,
+	}
+}
+
+const connectInviteSubject = `[[ if .AccountName ]][[ .InviterName ]] asks you to reconnect [[ .AccountName ]] on [[ .Platform ]][[ else ]][[ .InviterName ]] asks you to connect [[ .Platform ]] to [[ .WorkspaceName ]][[ end ]]`
 
 // connectionExpiringVars documents the connection_expiring template's
 // placeholders: the standard transactional set plus the account /
@@ -335,6 +361,7 @@ var defaultSpecs = []defaultSpec{
 	{KeyWeeklyReport, models.EmailKindTransactional, weeklyReportSubject, weeklyReportVars()},
 	{KeyFeedbackStatus, models.EmailKindTransactional, feedbackStatusSubject, feedbackVars()},
 	{KeyFeedbackReply, models.EmailKindTransactional, feedbackReplySubject, feedbackVars()},
+	{KeyConnectInvite, models.EmailKindTransactional, connectInviteSubject, connectInviteVars()},
 }
 
 // Defaults returns the built-in default templates, reading each body from the

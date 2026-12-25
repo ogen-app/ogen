@@ -1,0 +1,22 @@
+[[ if .AccountName ]]Reconnect [[ .AccountName ]] on [[ .Platform ]]
+
+[[ if .Name ]]Hi [[ .Name ]], [[ end ]][[ .InviterName ]] publishes to [[ .AccountName ]] from the
+[[ .WorkspaceName ]] workspace on Ogen, and its connection needs renewing. Sign
+in to [[ .Platform ]] once to keep scheduled posts going.
+[[ else ]]Connect your [[ .Platform ]] account to [[ .WorkspaceName ]]
+
+[[ if .Name ]]Hi [[ .Name ]], [[ end ]][[ .InviterName ]] asks you to connect your [[ .Platform ]] account to
+the [[ .WorkspaceName ]] workspace on Ogen, so they can publish posts to it.
+[[ end ]][[ if .Message ]]
+[[ .Message ]]
+[[ end ]]
+You sign in on [[ .Platform ]] itself: your password is never shared with Ogen
+or with [[ .InviterName ]]. Ogen can publish posts and read their statistics,
+and nothing else. You don't need an Ogen account.
+
+[[ .InviteURL ]]
+
+This link works once and expires on [[ .ExpiresAt ]]. Reply to this email to
+reach [[ .InviterName ]]. If you weren't expecting it, you can safely ignore it.
+
+— Sent by Ogen on behalf of [[ .InviterName ]]

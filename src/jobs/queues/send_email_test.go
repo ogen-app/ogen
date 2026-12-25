@@ -253,6 +253,33 @@ func TestSendEmailHappyPathTransactional(t *testing.T) {
 	}
 }
 
+func TestSendEmailOnSomeonesBehalf(t *testing.T) {
+	sender := &fakeSender{id: "msg_1"}
+	p := newProcessor(sender, newFakeSuppRepo(), &fakeEmailLogRepo{}, "<p>x</p>")
+	p.Deps.ReplyTo = "support@ogen.test"
+
+	tk := task("welcome", models.EmailKindTransactional)
+	tk.Vars = map[string]string{VarReplyTo: "dana@lumen.test", VarFromName: "Dana Reyes via Ogen"}
+	if err := p.Process(t.Context(), tk); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	got := sender.sent[0]
+	if got.From != `"Dana Reyes via Ogen" <hello@ogen.test>` {
+		t.Errorf("from: got %q", got.From)
+	}
+	if got.ReplyTo != "dana@lumen.test" {
+		t.Errorf("reply-to: got %q", got.ReplyTo)
+	}
+
+	// Without the vars the configured From and Reply-To stand.
+	if err := p.Process(t.Context(), task("welcome", models.EmailKindTransactional)); err != nil {
+		t.Fatalf("process: %v", err)
+	}
+	if got := sender.sent[1]; got.From != "Ogen <hello@ogen.test>" || got.ReplyTo != "support@ogen.test" {
+		t.Errorf("defaults: from %q, reply-to %q", got.From, got.ReplyTo)
+	}
+}
+
 func TestSendEmailDisabledWhenNoSender(t *testing.T) {
 	logs := &fakeEmailLogRepo{}
 	p := newProcessor(nil, newFakeSuppRepo(), logs, "<p>x</p>")

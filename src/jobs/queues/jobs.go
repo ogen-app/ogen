@@ -464,6 +464,37 @@ func (e *Enqueuer) EnqueueInvitationEmailTx(ctx context.Context, tx *sql.Tx, ten
 	}, nil)
 }
 
+// EnqueueConnectInviteEmailTx enqueues the email that sends a connect link to
+// its recipient, inside the transaction that creates the link or counts the
+// resend, so the mail exists iff that write does. It goes out from Ogen's
+// address under the sender's name, and replies reach the sender. The
+// idempotency key names the send, so a resend is a new email.
+func (e *Enqueuer) EnqueueConnectInviteEmailTx(ctx context.Context, tx *sql.Tx, m models.ConnectInviteEmail) error {
+	fromName := ""
+	if m.SenderName != "" {
+		fromName = m.SenderName + " via Ogen"
+	}
+	return e.insertTx(ctx, tx, SendEmailTask{
+		TenantID:       m.TenantID,
+		ToEmail:        m.ToEmail,
+		ToName:         m.ToName,
+		TemplateKey:    templates.KeyConnectInvite,
+		EmailKind:      models.EmailKindTransactional,
+		IdempotencyKey: "connect_invite:" + m.InviteID + ":" + strconv.Itoa(m.Send),
+		Vars: map[string]string{
+			"invite_url":     m.ConnectURL,
+			"inviter_name":   m.SenderName,
+			"workspace_name": m.WorkspaceName,
+			"platform":       m.Platform,
+			"account_name":   m.AccountName,
+			"message":        m.Note,
+			"expires_at":     m.ExpiresAt,
+			VarReplyTo:       m.SenderEmail,
+			VarFromName:      fromName,
+		},
+	}, nil)
+}
+
 // EnqueueTenantInviteEmailTx enqueues a tester invite email inside the
 // transaction that mints or rotates the invite's token, so the mail exists iff
 // the token does. The recipient has no account yet and the mail has no tenant.
