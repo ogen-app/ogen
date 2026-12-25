@@ -122,10 +122,30 @@ func (c *Client) DeleteProfile(ctx context.Context, id string) error {
 // Caller is responsible for log redaction — the returned URL contains
 // a short-lived token that must not appear in log lines verbatim.
 func (c *Client) CreateConnectLink(ctx context.Context, profileID, platform, redirectURL string) (string, error) {
+	return c.CreateConnectLinkFor(ctx, ConnectLinkRequest{ProfileID: profileID, Platform: platform, RedirectURL: redirectURL})
+}
+
+// ConnectLinkRequest is a connect link to fetch. ReconnectAccountID renews
+// that account in place instead of adding a new one; Zernio then fails the
+// sign-in with error=reconnect_account_mismatch when someone signs in as a
+// different account.
+type ConnectLinkRequest struct {
+	ProfileID          string
+	Platform           string
+	RedirectURL        string
+	ReconnectAccountID string
+}
+
+// CreateConnectLinkFor is CreateConnectLink for a full request.
+func (c *Client) CreateConnectLinkFor(ctx context.Context, r ConnectLinkRequest) (string, error) {
 	if c == nil {
 		return "", errors.New("zernio: client is disabled")
 	}
+	profileID, platform, redirectURL := r.ProfileID, r.Platform, r.RedirectURL
 	q := url.Values{"profileId": {profileID}, "headless": {"true"}}
+	if r.ReconnectAccountID != "" {
+		q.Set("reconnectAccountId", r.ReconnectAccountID)
+	}
 	if redirectURL == "" {
 		redirectURL = c.redirectURL
 	}
