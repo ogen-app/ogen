@@ -77,6 +77,11 @@ DELETE {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}
 GET {{baseUrl}}/api/public/connect-invites/{{token}}
 Accept: application/json
 
+### How the latest sign-in ended, for the done page (15 minutes after it ended)
+# {status: connected | already_connected, workspaceName, platform, accounts}
+GET {{baseUrl}}/api/public/connect-invites/{{token}}/result
+Accept: application/json
+
 ### The page rendered: mark the link opened (first call only)
 POST {{baseUrl}}/api/public/connect-invites/{{token}}/opened
 

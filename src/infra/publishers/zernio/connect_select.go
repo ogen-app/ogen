@@ -337,6 +337,17 @@ func isJSONObject(raw json.RawMessage) bool {
 	return len(trimmed) > 0 && trimmed[0] == '{'
 }
 
+// SignedInAs reads who signed in from the userProfile a headless redirect
+// carried: their display name and handle, each empty when Zernio didn't send
+// it.
+func SignedInAs(userProfile json.RawMessage) (name, username string) {
+	if !isJSONObject(userProfile) {
+		return "", ""
+	}
+	me := decodeConnectTarget(userProfile)
+	return me.Name, me.Username
+}
+
 func decodeConnectTarget(raw json.RawMessage) ConnectTarget {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &m); err != nil {

@@ -3,6 +3,7 @@ package connectinvite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
@@ -57,6 +58,12 @@ func (s *Service) checkUsable(ctx context.Context, inv *models.ConnectInvite) er
 	if !inv.Usable(s.now()) {
 		return ErrUnavailable
 	}
+	return s.checkWorkspace(ctx, inv)
+}
+
+// checkWorkspace answers ErrUnavailable for a link whose workspace isn't
+// active.
+func (s *Service) checkWorkspace(ctx context.Context, inv *models.ConnectInvite) error {
 	status, err := s.Tenants.GetStatus(ctx, inv.TenantID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != models.TenantStatusActive) {
 		return ErrUnavailable
@@ -103,6 +110,114 @@ func (s *Service) exclusive(ctx context.Context, inv *models.ConnectInvite, fn f
 		case <-time.After(lockRetry):
 		}
 	}
+}
+
+// resultWindow is how long after a sign-in ends its link's done page can
+// still read how it ended.
+const resultWindow = 15 * time.Minute
+
+// signInOutcomes are the events that end or start a sign-in through a link;
+// the newest says how the latest one went.
+var signInOutcomes = []string{
+	models.ConnectInviteEventSignInStarted, models.ConnectInviteEventFailed,
+	models.ConnectInviteEventConnected, models.ConnectInviteEventAlreadyConnected,
+}
+
+// AlreadyConnected records a sign-in through inv whose every page the
+// workspace has already. The link stays open; the done page names accounts.
+func (s *Service) AlreadyConnected(ctx context.Context, inv *models.ConnectInvite, accounts []models.ConnectInviteAccount) error {
+	if err := s.addEventTx(ctx, s.DB, inv, models.ConnectInviteEventAlreadyConnected, "", map[string]any{"accounts": accounts}); err != nil {
+		return err
+	}
+	s.publish(ctx, inv.TenantID, inv.ID)
+	return nil
+}
+
+// Result is how the latest sign-in through a link ended, for its done page.
+type Result struct {
+	// Status is ConnectInviteConnected, or ConnectInviteEventAlreadyConnected
+	// when every page the sign-in reached was connected before.
+	Status        string
+	WorkspaceName string
+	Platform      string
+	// Accounts are how the accounts looked: the one the link connected, or
+	// the ones that were already connected.
+	Accounts []models.ConnectInviteAccount
+	// Account is the connected account once the sync has mirrored it; nil
+	// until then, and for already_connected.
+	Account *models.SocialAccount
+}
+
+// Result tells the done page how the latest sign-in through the link a token
+// opens ended, for resultWindow after it ended. Every other link answers
+// ErrUnavailable, as Resolve does.
+func (s *Service) Result(ctx context.Context, token string) (context.Context, *Result, error) {
+	if token == "" {
+		return ctx, nil, ErrUnavailable
+	}
+	inv, err := s.Invites.GetByHash(ctx, models.HashInvitationToken(token))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ctx, nil, ErrUnavailable
+	}
+	if err != nil {
+		return ctx, nil, err
+	}
+	if err := s.checkWorkspace(ctx, inv); err != nil {
+		return ctx, nil, err
+	}
+	ctx = tenantctx.With(ctx, inv.TenantID)
+	res, err := s.result(ctx, inv)
+	if err != nil {
+		return ctx, nil, err
+	}
+	if t, err := s.Tenants.GetByID(ctx, inv.TenantID); err == nil {
+		res.WorkspaceName = t.Name
+	}
+	res.Platform = inv.Platform
+	return ctx, res, nil
+}
+
+func (s *Service) result(ctx context.Context, inv *models.ConnectInvite) (*Result, error) {
+	now := s.now()
+	switch inv.Status {
+	case models.ConnectInviteConnected:
+		if inv.UsedAt == nil || now.Sub(*inv.UsedAt) > resultWindow {
+			return nil, ErrUnavailable
+		}
+		res := &Result{Status: models.ConnectInviteConnected}
+		if inv.AccountDisplay != nil {
+			res.Accounts = []models.ConnectInviteAccount{*inv.AccountDisplay}
+		}
+		if inv.SocialAccountID != "" {
+			rows, err := s.Accounts.ListByIDs(ctx, []string{inv.SocialAccountID})
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) > 0 {
+				res.Account = &rows[0]
+			}
+		}
+		return res, nil
+	case models.ConnectInviteRevoked:
+		return nil, ErrUnavailable
+	}
+	ev, err := s.Invites.LatestEvent(ctx, inv.TenantID, inv.ID, signInOutcomes)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ev.Type != models.ConnectInviteEventAlreadyConnected || now.Sub(ev.CreatedAt) > resultWindow {
+		return nil, ErrUnavailable
+	}
+	var data struct {
+		Accounts []models.ConnectInviteAccount `json:"accounts"`
+	}
+	if err := json.Unmarshal(ev.Data, &data); err != nil {
+		return nil, err
+	}
+	return &Result{Status: models.ConnectInviteEventAlreadyConnected, Accounts: data.Accounts}, nil
 }
 
 // Load returns one of the workspace's links, for the sign-in callback that

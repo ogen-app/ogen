@@ -44,6 +44,7 @@ func (h *ZernioHandler) registerPublicConnectInvites(app *fiber.App) {
 	}
 	r := app.Group("/api/public/connect-invites/:token", h.throttlePublicConnectInvite)
 	r.Get("", h.PreviewConnectInvite)
+	r.Get("/result", h.ConnectInviteResult)
 	r.Post("/opened", h.OpenedConnectInvite)
 	r.Post("/start", h.StartConnectInvite)
 	r.Get("/pending/:sessionId", h.GetConnectInvitePending)
@@ -96,6 +97,31 @@ type publicConnectTarget struct {
 type publicPendingResponse struct {
 	Platform string                `json:"platform"`
 	Options  []publicConnectTarget `json:"options"`
+	// SignedInAs is who signed in to the platform; null when Zernio didn't
+	// say.
+	SignedInAs *publicSignedInAs `json:"signedInAs"`
+}
+
+type publicSignedInAs struct {
+	Name     string `json:"name"`
+	Username string `json:"username,omitempty"`
+}
+
+type publicResultAccount struct {
+	Name      string `json:"name"`
+	Username  string `json:"username,omitempty"`
+	AvatarURL string `json:"avatarUrl"`
+}
+
+type publicResultResponse struct {
+	// Status is connected, or already_connected when every page the sign-in
+	// reached was connected to the workspace before (the link stays open).
+	Status        string `json:"status" enums:"connected,already_connected"`
+	WorkspaceName string `json:"workspaceName"`
+	Platform      string `json:"platform"`
+	// Accounts is the account the link connected, or the ones that were
+	// already connected.
+	Accounts []publicResultAccount `json:"accounts"`
 }
 
 type publicSelectResponse struct {
@@ -141,6 +167,36 @@ func (h *ZernioHandler) PreviewConnectInvite(c *fiber.Ctx) error {
 		}
 	}
 	return c.JSON(resp)
+}
+
+// ConnectInviteResult godoc
+// @Summary      How a connect link's latest sign-in ended
+// @Description  Public. For the link's done page, for 15 minutes after the sign-in ended: connected with the account it connected, or already_connected with the pages that were connected to the workspace before. Any other link, or after that, answers the same 410 as the other link endpoints.
+// @Tags         connect-invites
+// @Produce      json
+// @Param        token  path      string  true  "Link token"
+// @Success      200    {object}  publicResultResponse
+// @Failure      410    {object}  map[string]string  "link_unavailable"
+// @Failure      429    {object}  map[string]string
+// @Router       /api/public/connect-invites/{token}/result [get]
+func (h *ZernioHandler) ConnectInviteResult(c *fiber.Ctx) error {
+	ctx, res, err := h.invites.svc.Result(reqCtx(c), c.Params("token"))
+	if errors.Is(err, connectinvite.ErrUnavailable) {
+		return fiber.NewError(fiber.StatusGone, linkUnavailable)
+	}
+	if err != nil {
+		return err
+	}
+	accounts := make([]publicResultAccount, 0, len(res.Accounts))
+	for _, a := range res.Accounts {
+		accounts = append(accounts, publicResultAccount{Name: a.Name, Username: a.Username, AvatarURL: a.AvatarURL})
+	}
+	// Once the sync has the account, its own name and picture copy win over
+	// how the platform described it at sign-in.
+	if a := res.Account; a != nil {
+		accounts = []publicResultAccount{{Name: accountName(a), Username: a.Username, AvatarURL: h.avatars.url(ctx, a.AvatarKey)}}
+	}
+	return c.JSON(publicResultResponse{Status: res.Status, WorkspaceName: res.WorkspaceName, Platform: res.Platform, Accounts: accounts})
 }
 
 // OpenedConnectInvite godoc
@@ -302,7 +358,7 @@ func (h *ZernioHandler) GetConnectInvitePending(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(publicPendingResponse{Platform: sess.Platform, Options: opts})
+	return c.JSON(publicPendingResponse{Platform: sess.Platform, Options: opts, SignedInAs: h.signedInAs(sess)})
 }
 
 // SelectConnectInvitePending godoc
@@ -383,6 +439,23 @@ func (h *ZernioHandler) SelectConnectInvitePending(c *fiber.Ctx) error {
 		return err
 	}
 	return c.JSON(publicSelectResponse{RedirectTo: done})
+}
+
+// signedInAs is who signed in for sess, from its sealed user profile; nil
+// when the profile names nobody.
+func (h *ZernioHandler) signedInAs(sess *models.ZernioConnectSession) *publicSignedInAs {
+	if len(sess.SealedSecrets) == 0 {
+		return nil
+	}
+	secrets, err := h.openSecrets(sess.SealedSecrets)
+	if err != nil {
+		return nil
+	}
+	name, username := zernio.SignedInAs(secrets.UserProfile)
+	if name == "" {
+		return nil
+	}
+	return &publicSignedInAs{Name: name, Username: username}
 }
 
 // resolveConnectInvite finds the usable link the :token opens and returns a
@@ -601,6 +674,14 @@ func (h *ZernioHandler) inviteSelectStep(c *fiber.Ctx, ctx context.Context, sess
 		return pages.fail(ctx, "no_targets")
 	case !slices.ContainsFunc(targets, func(t publicConnectTarget) bool { return !t.AlreadyConnected }):
 		_ = h.connectSessions.Delete(ctx, sess.ID)
+		// The done page names them; the link stays open.
+		accounts := make([]models.ConnectInviteAccount, 0, len(targets))
+		for _, t := range targets {
+			accounts = append(accounts, *targetDisplay(t.ConnectTarget))
+		}
+		if err := h.invites.svc.AlreadyConnected(ctx, inv, accounts); err != nil {
+			slog.WarnContext(ctx, "connect invite already-connected not recorded", logging.AttrComponent, "zernio", logging.AttrError, err)
+		}
 		return pages.done(true)
 	case len(targets) == 1:
 		return h.inviteConnectOnly(ctx, sess, pages, sel, targets[0].ConnectTarget, connectToken)
