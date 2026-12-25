@@ -36,6 +36,9 @@ type connectSecrets struct {
 	ConnectToken string          `json:"connectToken"`
 	TempToken    string          `json:"tempToken"`
 	UserProfile  json.RawMessage `json:"userProfile,omitempty"`
+	// AuthURL is the sign-in link a connect link's session handed out, kept
+	// while the sign-in is under way so a second start reuses it.
+	AuthURL string `json:"authUrl,omitempty"`
 }
 
 // ConnectCallback is Zernio's headless post-OAuth redirect target.

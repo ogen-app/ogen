@@ -30,17 +30,43 @@ func (s *Service) Resolve(ctx context.Context, token string) (context.Context, *
 	if err != nil {
 		return ctx, nil, err
 	}
-	if !inv.Usable(s.now()) {
-		return ctx, nil, ErrUnavailable
-	}
-	status, err := s.Tenants.GetStatus(ctx, inv.TenantID)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != models.TenantStatusActive) {
-		return ctx, nil, ErrUnavailable
-	}
-	if err != nil {
+	if err := s.checkUsable(ctx, inv); err != nil {
 		return ctx, nil, err
 	}
 	return tenantctx.With(ctx, inv.TenantID), inv, nil
+}
+
+// checkUsable answers ErrUnavailable for a link that is closed or expired,
+// or whose workspace isn't active.
+func (s *Service) checkUsable(ctx context.Context, inv *models.ConnectInvite) error {
+	if !inv.Usable(s.now()) {
+		return ErrUnavailable
+	}
+	status, err := s.Tenants.GetStatus(ctx, inv.TenantID)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status != models.TenantStatusActive) {
+		return ErrUnavailable
+	}
+	return err
+}
+
+// Exclusive runs fn while holding the link, so one sign-in step changes it at
+// a time. The link is checked again once held: one that can no longer be
+// used answers ErrUnavailable without running fn.
+func (s *Service) Exclusive(ctx context.Context, inv *models.ConnectInvite, fn func(ctx context.Context) error) error {
+	return s.exclusive(ctx, inv, func(ctx context.Context, _ bun.Tx) error { return fn(ctx) })
+}
+
+func (s *Service) exclusive(ctx context.Context, inv *models.ConnectInvite, fn func(ctx context.Context, tx bun.Tx) error) error {
+	return s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		cur, err := s.Invites.LockTx(ctx, tx, inv.TenantID, inv.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.checkUsable(ctx, cur); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
 }
 
 // Load returns one of the workspace's links, for the sign-in callback that
@@ -126,7 +152,8 @@ func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code stri
 }
 
 // Connected closes the link with the account the platform created during
-// sign-in. It closes a revoked link too, because the account exists anyway.
+// sign-in. It closes a revoked or expired link too, because the account
+// exists anyway.
 func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) error {
 	var closed bool
 	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) (err error) {
@@ -140,19 +167,13 @@ func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, acco
 }
 
 // ConnectOnce runs pick, which attaches the account the recipient chose, and
-// closes the link with it. One pick runs at a time per link, and a link that
-// is connected or revoked by then answers ErrUnavailable without running it,
-// so a link connects at most one account.
+// closes the link with it. It runs as an Exclusive step, so a link that is
+// connected, revoked or expired by then, or whose workspace was suspended,
+// answers ErrUnavailable without running pick, and a link connects at most
+// one account.
 func (s *Service) ConnectOnce(ctx context.Context, inv *models.ConnectInvite, pick func() (string, *models.ConnectInviteAccount, error)) error {
 	var closed bool
-	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		cur, err := s.Invites.LockTx(ctx, tx, inv.TenantID, inv.ID)
-		if err != nil {
-			return err
-		}
-		if cur.Closed() {
-			return ErrUnavailable
-		}
+	err := s.exclusive(ctx, inv, func(ctx context.Context, tx bun.Tx) error {
 		accountID, display, err := pick()
 		if err != nil {
 			return err

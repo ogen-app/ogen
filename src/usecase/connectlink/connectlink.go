@@ -43,6 +43,8 @@ type Service struct {
 // Link is an issued connect link.
 type Link struct {
 	ProfileID string
+	// SessionID is the connect session the OAuth callback resolves.
+	SessionID string
 	URL       string
 	ExpiresAt time.Time
 }
@@ -90,7 +92,7 @@ func (s *Service) Create(ctx context.Context, r Request) (*Link, error) {
 	if err := s.markConnectInitiated(ctx); err != nil {
 		return nil, err
 	}
-	return &Link{ProfileID: profileID, URL: url, ExpiresAt: now.Add(s.SessionTTL)}, nil
+	return &Link{ProfileID: profileID, SessionID: sessionID, URL: url, ExpiresAt: now.Add(s.SessionTTL)}, nil
 }
 
 // Prepare readies the tenant for a connect that doesn't go through a link

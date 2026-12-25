@@ -25,9 +25,10 @@ type ZernioConnectSessionRepository interface {
 	Update(ctx context.Context, s *models.ZernioConnectSession) error
 	// Delete removes a session by id (idempotent — unknown id is a no-op).
 	Delete(ctx context.Context, id string) error
-	// DeleteByInvite removes the sessions a connect link started, returning
-	// how many it removed.
-	DeleteByInvite(ctx context.Context, inviteID string) (int64, error)
+	// LiveSignInForInvite returns the newest session a connect link started
+	// that still waits for the platform's sign-in as of now, or
+	// sql.ErrNoRows.
+	LiveSignInForInvite(ctx context.Context, inviteID string, now time.Time) (*models.ZernioConnectSession, error)
 	// DeleteExpired removes rows whose expires_at is at or before `now`,
 	// returning the number swept. Called from the periodic cleanup job.
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
@@ -83,12 +84,16 @@ func (r *zernioConnectSessionRepository) DeleteExpired(ctx context.Context, now 
 	return res.RowsAffected()
 }
 
-func (r *zernioConnectSessionRepository) DeleteByInvite(ctx context.Context, inviteID string) (int64, error) {
-	res, err := r.db.NewDelete().Model((*models.ZernioConnectSession)(nil)).
-		Where("invite_id = ?", inviteID).
-		Exec(ctx)
-	if err != nil {
-		return 0, err
+func (r *zernioConnectSessionRepository) LiveSignInForInvite(ctx context.Context, inviteID string, now time.Time) (*models.ZernioConnectSession, error) {
+	s := new(models.ZernioConnectSession)
+	if err := r.db.NewSelect().Model(s).
+		Where("zcs.invite_id = ?", inviteID).
+		Where("zcs.status = ?", models.ZernioConnectStatusPendingAuth).
+		Where("zcs.expires_at > ?", now).
+		OrderExpr("zcs.created_at DESC").
+		Limit(1).
+		Scan(ctx); err != nil {
+		return nil, err
 	}
-	return res.RowsAffected()
+	return s, nil
 }

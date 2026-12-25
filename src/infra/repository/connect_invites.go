@@ -32,7 +32,9 @@ type ConnectInviteRepository interface {
 	// a link to email for platform usable takes first, so the check for an
 	// existing usable link and the write that follows it can't interleave.
 	LockRecipientTx(ctx context.Context, tx bun.Tx, tenantID, platform, email string) error
-	// LockTx reads the link for update.
+	// LockTx reads the link for update. The lock is NO KEY UPDATE, so rows
+	// that reference the link (its connect sessions, its events) can still be
+	// written from other connections while it is held.
 	LockTx(ctx context.Context, tx bun.Tx, tenantID, id string) (*models.ConnectInvite, error)
 	// FindUsableTx returns the tenant's still-usable link for platform sent to
 	// email other than excludeID, or sql.ErrNoRows.
@@ -132,7 +134,7 @@ func (r *connectInviteRepository) LockTx(ctx context.Context, tx bun.Tx, tenantI
 	if err := tx.NewSelect().Model(inv).
 		Where("ci.id = ?", id).
 		Where("ci.tenant_id = ?", tenantID).
-		For("UPDATE").
+		For("NO KEY UPDATE").
 		Scan(ctx); err != nil {
 		return nil, err
 	}
