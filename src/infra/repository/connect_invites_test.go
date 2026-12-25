@@ -79,11 +79,17 @@ func TestConnectInviteExpiredToNotify(t *testing.T) {
 	if strings.Join(ids, ",") != "ci-pending,ci-failed" && strings.Join(ids, ",") != "ci-failed,ci-pending" {
 		t.Fatalf("expired to notify = %v, want ci-pending and ci-failed", ids)
 	}
-	if ok, err := repo.MarkExpiredNotified(t.Context(), "ci-pending", now); err != nil || !ok {
+	if ok, err := repo.MarkExpiredNotifiedTx(t.Context(), db, "ci-pending", now); err != nil || !ok {
 		t.Fatalf("mark: ok=%v err=%v", ok, err)
 	}
-	if ok, _ := repo.MarkExpiredNotified(t.Context(), "ci-pending", now); ok {
+	if ok, _ := repo.MarkExpiredNotifiedTx(t.Context(), db, "ci-pending", now); ok {
 		t.Fatalf("marked twice")
+	}
+	// A link extended after it was listed, or revoked, isn't marked.
+	for _, id := range []string{"ci-live", "ci-revoked"} {
+		if ok, err := repo.MarkExpiredNotifiedTx(t.Context(), db, id, now); err != nil || ok {
+			t.Fatalf("mark %s: ok=%v err=%v, want not marked", id, ok, err)
+		}
 	}
 	invs, _ = repo.ListExpiredToNotify(t.Context(), now, 10)
 	if len(invs) != 1 || invs[0].ID != "ci-failed" {

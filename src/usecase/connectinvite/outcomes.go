@@ -2,12 +2,16 @@ package connectinvite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
@@ -119,17 +123,8 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return err
 		}
 		for i := range invs {
-			inv := &invs[i]
-			ok, err := s.Invites.MarkExpiredNotified(ctx, inv.ID, now)
-			if err != nil {
+			if err := s.tellExpired(tenantctx.With(ctx, invs[i].TenantID), &invs[i], now); err != nil {
 				return err
-			}
-			if ok {
-				s.notify(tenantctx.With(ctx, inv.TenantID), inv, notify.Spec{
-					Level: models.NotificationLevelInfo, Type: NotifyExpired, Title: "Connect link expired",
-					Body:      fmt.Sprintf("Your %s link%s expired before it was used.", PlatformLabel(inv.Platform), forWhom(inv)),
-					DedupeKey: "ci:" + inv.ID + ":expired",
-				})
 			}
 		}
 		if len(invs) < sweepBatch {
@@ -138,25 +133,63 @@ func (s *Service) Sweep(ctx context.Context) error {
 	}
 }
 
-// EmailBounced records that the email sending a link to its recipient
-// bounced, so the owner sees it in the link's list and timeline.
-func (s *Service) EmailBounced(ctx context.Context, tenantID, inviteID string) error {
-	inv, err := s.load(ctx, tenantID, inviteID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
+// EmailBounced records that the send-th email sending a link to its
+// recipient bounced. Every bounce goes on the link's timeline once, however
+// often it is reported; only a bounce of the latest email marks the link's
+// email bounced, so a late bounce of an earlier one can't hide a resend that
+// went through.
+func (s *Service) EmailBounced(ctx context.Context, tenantID, inviteID string, send int) error {
+	changed := false
+	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		inv, err := s.Invites.LockTx(ctx, tx, tenantID, inviteID)
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		seen, err := s.Invites.HasBounceTx(ctx, tx, inviteID, send)
+		if err != nil || seen {
+			return err
+		}
+		if err := s.addEventTx(ctx, tx, inv, models.ConnectInviteEventEmailBounced, "", map[string]any{"send": send}); err != nil {
+			return err
+		}
+		changed = true
+		if send != inv.EmailSentCount {
+			return nil
+		}
+		return s.Invites.SetEmailBouncedTx(ctx, tx, tenantID, inviteID, s.now())
+	})
+	if err == nil && changed {
+		s.publish(ctx, tenantID, inviteID)
 	}
-	ok, err := s.Invites.MarkEmailBounced(ctx, tenantID, inviteID, s.now())
-	if err != nil || !ok {
+	return err
+}
+
+// tellExpired notifies a link's creator that it expired unused. The marker
+// and the notification commit together, so a failure leaves the link for the
+// next sweep, and the marker's update rechecks the link, so one extended
+// since it was listed isn't reported. Each expiry gets its own notice: an
+// extended link that expires again is reported again.
+func (s *Service) tellExpired(ctx context.Context, inv *models.ConnectInvite, now time.Time) error {
+	var n *models.Notification
+	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		ok, err := s.Invites.MarkExpiredNotifiedTx(ctx, tx, inv.ID, now)
+		if err != nil || !ok {
+			return err
+		}
+		n, err = s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
+			Level: models.NotificationLevelInfo, Type: NotifyExpired, Title: "Connect link expired",
+			Body:      fmt.Sprintf("Your %s link%s expired before it was used.", PlatformLabel(inv.Platform), forWhom(inv)),
+			DedupeKey: "ci:" + inv.ID + ":expired:" + strconv.FormatInt(inv.ExpiresAt.Unix(), 10),
+		}))
 		return err
+	})
+	if err == nil {
+		s.Notify.Publish(ctx, n)
 	}
-	if err := s.addEventTx(ctx, s.DB, inv, models.ConnectInviteEventEmailBounced, "", nil); err != nil {
-		return err
-	}
-	s.publish(ctx, tenantID, inviteID)
-	return nil
+	return err
 }
 
 // LinkAccounts records on the accounts of ctx's tenant the connect link that
@@ -174,6 +207,14 @@ func (s *Service) LinkAccounts(ctx context.Context) error {
 // notify drops a notification about inv for its creator. ctx must carry
 // inv's tenant.
 func (s *Service) notify(ctx context.Context, inv *models.ConnectInvite, spec notify.Spec) {
+	spec = s.spec(inv, spec)
+	if err := s.Notify.Emit(ctx, inv.CreatedBy, spec); err != nil {
+		slog.WarnContext(ctx, "connect invite notification failed", logging.AttrComponent, "connectinvite", "type", spec.Type, logging.AttrError, err)
+	}
+}
+
+// spec fills in what every notification about inv carries.
+func (s *Service) spec(inv *models.ConnectInvite, spec notify.Spec) notify.Spec {
 	spec.EntityType = "connect_invite"
 	spec.EntityID = inv.ID
 	spec.ActionURL = "/workspace-settings?link=" + inv.ID
@@ -181,9 +222,7 @@ func (s *Service) notify(ctx context.Context, inv *models.ConnectInvite, spec no
 		spec.Data = map[string]any{}
 	}
 	spec.Data["platform"] = inv.Platform
-	if err := s.Notify.Emit(ctx, inv.CreatedBy, spec); err != nil {
-		slog.WarnContext(ctx, "connect invite notification failed", logging.AttrComponent, "connectinvite", "type", spec.Type, logging.AttrError, err)
-	}
+	return spec
 }
 
 // email queues a result email about inv to its creator.

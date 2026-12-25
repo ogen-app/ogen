@@ -54,7 +54,7 @@ type ResendWebhookHandler struct {
 // ConnectInviteBounces records that the email sending a connect link to its
 // recipient bounced. *connectinvite.Service implements it.
 type ConnectInviteBounces interface {
-	EmailBounced(ctx context.Context, tenantID, inviteID string) error
+	EmailBounced(ctx context.Context, tenantID, inviteID string, send int) error
 }
 
 // SetConnectInviteBounces marks a connect link's email bounced when Resend
@@ -257,8 +257,8 @@ func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageI
 	return nil
 }
 
-// connectInviteBounced marks the connect link a bounced email sent, when it
-// was one: its idempotency key is connect_invite:<id>:<send>.
+// connectInviteBounced reports a bounced connect-link email to its link,
+// when it was one: its idempotency key is connect_invite:<id>:<send>.
 func (h *ResendWebhookHandler) connectInviteBounced(ctx context.Context, providerMessageID string) error {
 	if h.inviteBounces == nil || providerMessageID == "" || h.logs == nil {
 		return nil
@@ -271,8 +271,12 @@ func (h *ResendWebhookHandler) connectInviteBounced(ctx context.Context, provide
 	if !ok || log.TenantID == "" {
 		return nil
 	}
-	inviteID, _, _ := strings.Cut(rest, ":")
-	return h.inviteBounces.EmailBounced(tenantctx.With(ctx, log.TenantID), log.TenantID, inviteID)
+	inviteID, sendPart, _ := strings.Cut(rest, ":")
+	send, err := strconv.Atoi(sendPart)
+	if err != nil || inviteID == "" {
+		return nil
+	}
+	return h.inviteBounces.EmailBounced(tenantctx.With(ctx, log.TenantID), log.TenantID, inviteID, send)
 }
 
 // receiptReceived queues the Harbor notification for an inbound email sent to

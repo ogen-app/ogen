@@ -75,12 +75,15 @@ type ConnectInviteRepository interface {
 	// expired by now without connecting or being revoked and whose creator
 	// wasn't told yet.
 	ListExpiredToNotify(ctx context.Context, now time.Time, limit int) ([]models.ConnectInvite, error)
-	// MarkExpiredNotified records that a link's creator was told it expired.
-	// It reports whether this call recorded it.
-	MarkExpiredNotified(ctx context.Context, id string, now time.Time) (bool, error)
-	// MarkEmailBounced records that the link's email bounced. It reports
-	// whether this call recorded it.
-	MarkEmailBounced(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
+	// MarkExpiredNotifiedTx records that a link's creator is told it expired,
+	// if it still qualifies as of now: expired, not connected or revoked, and
+	// not told yet. It reports whether this call recorded it.
+	MarkExpiredNotifiedTx(ctx context.Context, db bun.IDB, id string, now time.Time) (bool, error)
+	// HasBounceTx reports whether the link logged a bounce of its send-th
+	// email.
+	HasBounceTx(ctx context.Context, db bun.IDB, inviteID string, send int) (bool, error)
+	// SetEmailBouncedTx records that the link's latest email bounced.
+	SetEmailBouncedTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) error
 	// AddEventTx appends an entry to a link's timeline.
 	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
 	// ListEvents returns a link's timeline, oldest first.
@@ -333,10 +336,13 @@ func (r *connectInviteRepository) LinkAccounts(ctx context.Context, tenantID str
 	return res.RowsAffected()
 }
 
+// expiredNoticeStatuses are the statuses of a link that can expire unused.
+var expiredNoticeStatuses = []string{models.ConnectInvitePending, models.ConnectInviteOpened, models.ConnectInviteFailed}
+
 func (r *connectInviteRepository) ListExpiredToNotify(ctx context.Context, now time.Time, limit int) ([]models.ConnectInvite, error) {
 	var out []models.ConnectInvite
 	if err := r.db.NewSelect().Model(&out).
-		Where("ci.status IN (?)", bun.List([]string{models.ConnectInvitePending, models.ConnectInviteOpened, models.ConnectInviteFailed})).
+		Where("ci.status IN (?)", bun.List(expiredNoticeStatuses)).
 		Where("ci.expires_at <= ?", now).
 		Where("ci.expired_notified_at IS NULL").
 		OrderExpr("ci.expires_at ASC").
@@ -347,24 +353,34 @@ func (r *connectInviteRepository) ListExpiredToNotify(ctx context.Context, now t
 	return out, nil
 }
 
-func (r *connectInviteRepository) MarkExpiredNotified(ctx context.Context, id string, now time.Time) (bool, error) {
-	res, err := r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+// MarkExpiredNotifiedTx rechecks what ListExpiredToNotify selected on, so a
+// link extended since it was listed isn't marked.
+func (r *connectInviteRepository) MarkExpiredNotifiedTx(ctx context.Context, db bun.IDB, id string, now time.Time) (bool, error) {
+	res, err := db.NewUpdate().Model((*models.ConnectInvite)(nil)).
 		Set("expired_notified_at = ?", now).
 		Where("id = ?", id).
 		Where("expired_notified_at IS NULL").
+		Where("status IN (?)", bun.List(expiredNoticeStatuses)).
+		Where("expires_at <= ?", now).
 		Exec(ctx)
 	return affectedOne(res, err)
 }
 
-func (r *connectInviteRepository) MarkEmailBounced(ctx context.Context, tenantID, id string, now time.Time) (bool, error) {
-	res, err := r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+func (r *connectInviteRepository) HasBounceTx(ctx context.Context, db bun.IDB, inviteID string, send int) (bool, error) {
+	return RowsExist(ctx, db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).
+		Where("cie.invite_id = ?", inviteID).
+		Where("cie.type = ?", models.ConnectInviteEventEmailBounced).
+		Where("(cie.data->>'send')::int = ?", send))
+}
+
+func (r *connectInviteRepository) SetEmailBouncedTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) error {
+	_, err := db.NewUpdate().Model((*models.ConnectInvite)(nil)).
 		Set("email_status = ?", models.ConnectInviteEmailBounced).
 		Set("updated_at = ?", now).
 		Where("id = ?", id).
 		Where("tenant_id = ?", tenantID).
-		Where("email_status <> ?", models.ConnectInviteEmailBounced).
 		Exec(ctx)
-	return affectedOne(res, err)
+	return err
 }
 
 func (r *connectInviteRepository) AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error {
