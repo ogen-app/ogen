@@ -3,6 +3,8 @@ package templates
 import (
 	"context"
 	"database/sql"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,12 +105,56 @@ func (f *fakeTemplateRepo) SyncVariables(_ context.Context, key string, vars mod
 	return nil
 }
 
+func (f *fakeTemplateRepo) ReplaceDefault(_ context.Context, t *models.EmailTemplate, previous []string) (bool, error) {
+	cur, ok := f.m[t.Key]
+	if !ok || !slices.Contains(previous, models.EmailTemplateCopyHash(cur.Subject, cur.HTML, cur.Text)) {
+		return false, nil
+	}
+	cur.Subject, cur.HTML, cur.Text = t.Subject, t.HTML, t.Text
+	cur.Version++
+	return true, nil
+}
+
 func (f *fakeTemplateRepo) List(context.Context) ([]models.EmailTemplate, error) {
 	out := make([]models.EmailTemplate, 0, len(f.m))
 	for _, t := range f.m {
 		out = append(out, *t)
 	}
 	return out, nil
+}
+
+// TestSeedDefaultsUpgradesAnUneditedPreviousDefault checks a stored template
+// still holding an earlier default (kept in testdata) moves to the current
+// one, while an edited one stays.
+func TestSeedDefaultsUpgradesAnUneditedPreviousDefault(t *testing.T) {
+	html, err := os.ReadFile("testdata/connection_expiring.v1.html.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := os.ReadFile("testdata/connection_expiring.v1.txt.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := defaultByKey(t, KeyConnectionExpiring)
+	if !slices.Contains(previousDefaults[KeyConnectionExpiring], models.EmailTemplateCopyHash(cur.Subject, string(html), string(text))) {
+		t.Fatal("previousDefaults doesn't list the testdata copy's hash")
+	}
+
+	for _, tc := range []struct {
+		name     string
+		html     string
+		upgraded bool
+	}{{"previous default", string(html), true}, {"edited", string(html) + "<!-- edited -->", false}} {
+		repo := newFakeTemplateRepo()
+		repo.m[KeyConnectionExpiring] = &models.EmailTemplate{Key: KeyConnectionExpiring, Subject: cur.Subject, HTML: tc.html, Text: string(text), Version: 1}
+		if _, err := SeedDefaults(t.Context(), repo); err != nil {
+			t.Fatalf("%s: seed: %v", tc.name, err)
+		}
+		got := repo.m[KeyConnectionExpiring]
+		if upgraded := got.HTML == cur.HTML && got.Version == 2; upgraded != tc.upgraded {
+			t.Errorf("%s: upgraded = %v, want %v", tc.name, upgraded, tc.upgraded)
+		}
+	}
 }
 
 func TestSeedDefaultsIdempotent(t *testing.T) {

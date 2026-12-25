@@ -2,12 +2,16 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/gofiber/fiber/v2"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/uptrace/bun"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
@@ -72,4 +76,34 @@ func seedTenantUserWithRole(db *bun.DB, name, email, password, role string) *mod
 	_, err = db.NewInsert().Model(u).Exec(context.Background())
 	Expect(err).NotTo(HaveOccurred())
 	return u
+}
+
+// quotaErrorHandler mirrors the production error handler for what handler
+// tests check: a *QuotaExceededError is a 402 entitlement_exceeded, a
+// *fiber.Error keeps its code, anything else is a 500.
+func quotaErrorHandler(c *fiber.Ctx, err error) error {
+	if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); ok {
+		return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{"error": "entitlement_exceeded", "feature": qe.Key})
+	}
+	code := fiber.StatusInternalServerError
+	if fe, ok := errors.AsType[*fiber.Error](err); ok {
+		code = fe.Code
+	}
+	return c.Status(code).JSON(fiber.Map{"error": err.Error()})
+}
+
+// seedTenantOwner inserts a workspace on tier with one owner, whose account
+// id is also its membership id and who signs in with email and password.
+func seedTenantOwner(db *bun.DB, tenantID, name, slug, tier, ownerID, ownerName, email, password string) {
+	GinkgoHelper()
+	ctx := context.Background()
+	now := time.Now().UTC()
+	_, err := db.NewInsert().Model(&models.Tenant{ID: tenantID, Name: name, Slug: slug, TierID: tier, CreatedAt: now, UpdatedAt: now}).Exec(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	hash, err := models.HashPassword(password)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = db.NewInsert().Model(&models.Account{ID: ownerID, Email: email, PasswordHash: hash, Name: ownerName}).Exec(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = db.NewInsert().Model(&models.User{ID: ownerID, AccountID: ownerID, TenantID: tenantID, Name: ownerName, Email: email, Role: models.RoleOwner}).Exec(ctx)
+	Expect(err).NotTo(HaveOccurred())
 }

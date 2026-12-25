@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"maps"
 	"mime/multipart"
@@ -18,7 +17,6 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/uptrace/bun"
 
-	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -66,17 +64,8 @@ var _ = Describe("Figma plugin API", Ordered, func() {
 
 	BeforeEach(func() {
 		app = fiber.New(fiber.Config{
-			BodyLimit: 100 << 20,
-			ErrorHandler: func(c *fiber.Ctx, err error) error {
-				if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); ok {
-					return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{"error": "entitlement_exceeded", "feature": qe.Key})
-				}
-				code := fiber.StatusInternalServerError
-				if fe, ok := errors.AsType[*fiber.Error](err); ok {
-					code = fe.Code
-				}
-				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-			},
+			BodyLimit:    100 << 20,
+			ErrorHandler: quotaErrorHandler,
 		})
 		userRepo := repository.NewUserRepository(db)
 		sessionRepo := repository.NewSessionRepository(db)

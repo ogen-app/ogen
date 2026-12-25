@@ -434,6 +434,16 @@ func Defaults() ([]models.EmailTemplate, error) {
 	return out, nil
 }
 
+// previousDefaults lists, per key, the copy hashes
+// (models.EmailTemplateCopyHash) of earlier defaults. SeedDefaults moves a
+// stored template still holding one of them to the current default; a copy an
+// operator edited never matches, so it stays. Add the outgoing default's hash
+// here when changing a default's copy; testdata keeps that copy for the test.
+var previousDefaults = map[string][]string{
+	// Before the "Ask the account's owner" button.
+	KeyConnectionExpiring: {"d0948138f7c123cb6b7e527c77f458d88345355fa643bf19658a0efe137908aa"},
+}
+
 // SeedDefaults upserts-if-absent the embedded default templates into the store.
 // Idempotent: existing (operator-edited) rows are left
 // untouched, so copy edits survive redeploys. Returns the count newly seeded.
@@ -450,6 +460,8 @@ func SeedDefaults(ctx context.Context, repo repository.EmailTemplateRepository) 
 		}
 		if created {
 			seeded++
+		} else if _, err := repo.ReplaceDefault(ctx, &defs[i], previousDefaults[defs[i].Key]); err != nil {
+			return seeded, err
 		}
 		// Keep the code-owned variable docs current even for rows seeded before
 		// a variable was added; operator-edited copy is left untouched.

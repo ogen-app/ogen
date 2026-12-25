@@ -1,7 +1,6 @@
 package repository_test
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -94,67 +93,5 @@ func TestConnectInviteExpiredToNotify(t *testing.T) {
 	invs, _ = repo.ListExpiredToNotify(t.Context(), now, 10)
 	if len(invs) != 1 || invs[0].ID != "ci-failed" {
 		t.Fatalf("after mark: %v", invs)
-	}
-}
-
-// TestConnectionExpiringAskOwnerMigration checks the migration gives the
-// stored connection_expiring template its new body only while the row still
-// holds the previous default.
-func TestConnectionExpiringAskOwnerMigration(t *testing.T) {
-	db := openMigratedDB(t)
-	ctx := t.Context()
-	up, err := os.ReadFile("../database/migrations/20261225100622_connection_expiring_ask_owner.up.sql")
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	// The statement quotes, in order: the new html and text, then the
-	// previous html and text it replaces.
-	parts := strings.Split(string(up), "$tmpl$")
-	if len(parts) != 9 {
-		t.Fatalf("migration has %d quoted parts, want 8", len(parts)-1)
-	}
-	newHTML, newText, oldHTML, oldText := parts[1], parts[3], parts[5], parts[7]
-	current, err := os.ReadFile("../email/templates/defaults/connection_expiring.html.tmpl")
-	if err != nil {
-		t.Fatalf("read template: %v", err)
-	}
-	if newHTML != string(current) {
-		t.Fatalf("the migration's new html is not the embedded default")
-	}
-
-	put := func(html, text string) {
-		t.Helper()
-		if _, err := db.ExecContext(ctx, "DELETE FROM email_templates WHERE key = 'connection_expiring'"); err != nil {
-			t.Fatalf("clear: %v", err)
-		}
-		if _, err := db.NewInsert().Model(&models.EmailTemplate{
-			Key: "connection_expiring", Subject: "s", HTML: html, Text: text, Kind: models.EmailKindTransactional, Version: 1,
-		}).Exec(ctx); err != nil {
-			t.Fatalf("seed template: %v", err)
-		}
-	}
-	stored := func() models.EmailTemplate {
-		t.Helper()
-		var got models.EmailTemplate
-		if err := db.NewSelect().Model(&got).Where("key = ?", "connection_expiring").Scan(ctx); err != nil {
-			t.Fatalf("read template: %v", err)
-		}
-		return got
-	}
-
-	put(oldHTML, oldText)
-	if _, err := db.ExecContext(ctx, string(up)); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	if got := stored(); got.HTML != newHTML || got.Text != newText || got.Version != 2 {
-		t.Fatalf("previous default not replaced: version %d", got.Version)
-	}
-
-	put("<p>edited</p>", oldText)
-	if _, err := db.ExecContext(ctx, string(up)); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
-	if got := stored(); got.HTML != "<p>edited</p>" || got.Version != 1 {
-		t.Fatalf("edited template overwritten")
 	}
 }

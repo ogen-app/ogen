@@ -24,6 +24,11 @@ type EmailTemplateRepository interface {
 	// the key doesn't exist. Called by the boot seeder so the docs always track
 	// the code, even for rows seeded before a variable was added.
 	SyncVariables(ctx context.Context, key string, vars models.StringMap) error
+	// ReplaceDefault gives the stored template t's copy (subject/html/text)
+	// and bumps its version, but only while the stored copy hashes to one of
+	// previous (models.EmailTemplateCopyHash): an earlier default nobody
+	// edited. It reports whether it replaced the copy.
+	ReplaceDefault(ctx context.Context, t *models.EmailTemplate, previous []string) (bool, error)
 	List(ctx context.Context) ([]models.EmailTemplate, error)
 }
 
@@ -67,6 +72,27 @@ func (r *emailTemplateRepository) SyncVariables(ctx context.Context, key string,
 		Where("key = ?", key).
 		Exec(ctx)
 	return err
+}
+
+func (r *emailTemplateRepository) ReplaceDefault(ctx context.Context, t *models.EmailTemplate, previous []string) (bool, error) {
+	if len(previous) == 0 {
+		return false, nil
+	}
+	res, err := r.db.NewUpdate().
+		Model((*models.EmailTemplate)(nil)).
+		Set("subject = ?", t.Subject).
+		Set("html = ?", t.HTML).
+		Set("text = ?", t.Text).
+		Set("version = version + 1").
+		Set("updated_at = now()").
+		Where("key = ?", t.Key).
+		Where("encode(sha256(convert_to(subject || chr(31) || html || chr(31) || text, 'UTF8')), 'hex') IN (?)", bun.List(previous)).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 func (r *emailTemplateRepository) List(ctx context.Context) ([]models.EmailTemplate, error) {

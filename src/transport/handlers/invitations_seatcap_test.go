@@ -36,18 +36,8 @@ var _ = Describe("InvitationsHandler seat cap (CON-295)", Ordered, func() {
 	BeforeAll(func() { db = mustOpenTestDBWithMigrations() })
 
 	BeforeEach(func() {
-		now := time.Now().UTC()
 		// A Trial-tier workspace already at its single-seat cap: one owner member.
-		_, err := db.NewInsert().Model(&models.Tenant{
-			ID: trialTenantID, Name: "SeatCap Co", Slug: "seatcap-co", TierID: "trial", CreatedAt: now, UpdatedAt: now,
-		}).Exec(ctx)
-		Expect(err).NotTo(HaveOccurred())
-		hash, err := models.HashPassword("owner-password")
-		Expect(err).NotTo(HaveOccurred())
-		_, err = db.NewInsert().Model(&models.Account{ID: "seatcap-owner", Email: "seatowner@example.com", PasswordHash: hash, Name: "Seat Owner"}).Exec(ctx)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = db.NewInsert().Model(&models.User{ID: "seatcap-owner", AccountID: "seatcap-owner", TenantID: trialTenantID, Name: "Seat Owner", Email: "seatowner@example.com", Role: models.RoleOwner}).Exec(ctx)
-		Expect(err).NotTo(HaveOccurred())
+		seedTenantOwner(db, trialTenantID, "SeatCap Co", "seatcap-co", "trial", "seatcap-owner", "Seat Owner", "seatowner@example.com", "owner-password")
 
 		// Mirror the production error handler so a *QuotaExceededError renders as 402
 		// (defaultErrorHandler in src/transport/server/server.go).

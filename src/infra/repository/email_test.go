@@ -10,6 +10,35 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
+// TestEmailTemplateRepoReplaceDefault checks the SQL copy hash agrees with
+// models.EmailTemplateCopyHash: a stored copy matching a previous hash is
+// replaced, anything else is left alone.
+func TestEmailTemplateRepoReplaceDefault(t *testing.T) {
+	db := openMigratedDB(t)
+	repo := repository.NewEmailTemplateRepository(db)
+	ctx := t.Context()
+
+	old := &models.EmailTemplate{Key: "k", Subject: "Hi [[ .Name ]]", HTML: "<p>é old</p>\n", Text: "old\n", Kind: models.EmailKindTransactional, Version: 1}
+	if _, err := repo.InsertIfAbsent(ctx, old); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	next := &models.EmailTemplate{Key: "k", Subject: "Hi [[ .Name ]]", HTML: "<p>new</p>", Text: "new"}
+
+	if ok, err := repo.ReplaceDefault(ctx, next, []string{models.EmailTemplateCopyHash("other", "x", "y")}); err != nil || ok {
+		t.Fatalf("unmatched hash replaced: ok=%v err=%v", ok, err)
+	}
+	if ok, err := repo.ReplaceDefault(ctx, next, []string{models.EmailTemplateCopyHash(old.Subject, old.HTML, old.Text)}); err != nil || !ok {
+		t.Fatalf("matching hash not replaced: ok=%v err=%v", ok, err)
+	}
+	got, err := repo.GetByKey(ctx, "k")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.HTML != "<p>new</p>" || got.Text != "new" || got.Version != 2 {
+		t.Fatalf("after replace: %+v", got)
+	}
+}
+
 func TestEmailTemplateRepoInsertIfAbsent(t *testing.T) {
 	db := openMigratedDB(t)
 	repo := repository.NewEmailTemplateRepository(db)

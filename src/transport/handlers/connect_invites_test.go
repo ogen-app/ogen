@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -116,16 +115,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		accountCount.Store(0)
 
 		app = fiber.New(fiber.Config{
-			ErrorHandler: func(c *fiber.Ctx, err error) error {
-				if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); ok {
-					return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{"error": "entitlement_exceeded", "feature": qe.Key})
-				}
-				code := fiber.StatusInternalServerError
-				if fe, ok := errors.AsType[*fiber.Error](err); ok {
-					code = fe.Code
-				}
-				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-			},
+			ErrorHandler: quotaErrorHandler,
 		})
 
 		userRepo := repository.NewUserRepository(db)
@@ -989,21 +979,12 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 
 		BeforeEach(func() {
 			now := time.Now().UTC()
-			_, err := db.NewInsert().Model(&models.Tenant{
-				ID: trialTenantID, Name: "Bloom Coffee", Slug: "bloom-coffee-ci", TierID: "trial", CreatedAt: now, UpdatedAt: now,
-			}).Exec(ctx)
-			Expect(err).NotTo(HaveOccurred())
-			hash, err := models.HashPassword("trial-password")
-			Expect(err).NotTo(HaveOccurred())
-			_, err = db.NewInsert().Model(&models.Account{ID: "ci-trial-owner", Email: "lumen@example.com", PasswordHash: hash, Name: "Lumen Owner"}).Exec(ctx)
-			Expect(err).NotTo(HaveOccurred())
-			_, err = db.NewInsert().Model(&models.User{ID: "ci-trial-owner", AccountID: "ci-trial-owner", TenantID: trialTenantID, Name: "Lumen Owner", Email: "lumen@example.com", Role: models.RoleOwner}).Exec(ctx)
-			Expect(err).NotTo(HaveOccurred())
+			seedTenantOwner(db, trialTenantID, "Bloom Coffee", "bloom-coffee-ci", "trial", "ci-trial-owner", "Lumen Owner", "lumen@example.com", "trial-password")
 			trialCookie = loginCookie(app, "lumen@example.com", "trial-password")
 
 			tctx := tenantctx.With(ctx, trialTenantID)
 			Expect(store.Set(tctx, zernio.SettingProfileID, "p_trial")).To(Succeed())
-			_, err = db.NewInsert().Model(&models.SocialAccount{
+			_, err := db.NewInsert().Model(&models.SocialAccount{
 				TenantScoped: models.TenantScoped{TenantID: trialTenantID},
 				ID:           "acc_bloom_li", Platform: "linkedin", ProfileID: "p_trial",
 				Username: "bloomcoffee", DisplayName: "Bloom Coffee", IsActive: true, RawJSON: "{}",
