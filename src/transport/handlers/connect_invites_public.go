@@ -171,6 +171,7 @@ func (h *ZernioHandler) OpenedConnectInvite(c *fiber.Ctx) error {
 // @Param        token  path      string  true  "Link token"
 // @Success      200    {object}  startConnectInviteResponse
 // @Failure      402    {object}  map[string]string  "limit_reached"
+// @Failure      409    {object}  map[string]string  "sign_in_busy: another step held the link too long; try again"
 // @Failure      410    {object}  map[string]string  "link_unavailable"
 // @Failure      429    {object}  map[string]string
 // @Failure      503    {object}  map[string]string  "degraded"
@@ -262,6 +263,9 @@ func startError(ctx context.Context, inv *models.ConnectInvite, err error) error
 	if errors.Is(err, connectinvite.ErrUnavailable) {
 		return fiber.NewError(fiber.StatusGone, linkUnavailable)
 	}
+	if errors.Is(err, connectinvite.ErrBusy) {
+		return fiber.NewError(fiber.StatusConflict, err.Error())
+	}
 	if errors.Is(err, connectlink.ErrDegraded) {
 		return fiber.NewError(fiber.StatusServiceUnavailable, "degraded")
 	}
@@ -294,7 +298,7 @@ func (h *ZernioHandler) GetConnectInvitePending(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	opts, err := h.markConnected(ctx, sess)
+	opts, err := h.markConnected(ctx, sess, inv)
 	if err != nil {
 		return err
 	}
@@ -314,7 +318,7 @@ func (h *ZernioHandler) GetConnectInvitePending(c *fiber.Ctx) error {
 // @Failure      400        {object}  map[string]string  "invalid_target"
 // @Failure      402        {object}  map[string]string  "limit_reached"
 // @Failure      404        {object}  map[string]string  "connection_not_found"
-// @Failure      409        {object}  map[string]string  "already_connected"
+// @Failure      409        {object}  map[string]string  "already_connected, or sign_in_busy"
 // @Failure      410        {object}  map[string]string  "link_unavailable"
 // @Failure      429        {object}  map[string]string
 // @Failure      502        {object}  map[string]string  "integration_degraded"
@@ -332,7 +336,7 @@ func (h *ZernioHandler) SelectConnectInvitePending(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	opts, err := h.markConnected(ctx, sess)
+	opts, err := h.markConnected(ctx, sess, inv)
 	if err != nil {
 		return err
 	}
@@ -358,6 +362,9 @@ func (h *ZernioHandler) SelectConnectInvitePending(c *fiber.Ctx) error {
 	if err != nil {
 		if errors.Is(err, connectinvite.ErrUnavailable) {
 			return fiber.NewError(fiber.StatusGone, linkUnavailable)
+		}
+		if errors.Is(err, connectinvite.ErrBusy) {
+			return fiber.NewError(fiber.StatusConflict, err.Error())
 		}
 		jobs.ZernioConnectSelectFailed.Add(1)
 		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
@@ -434,18 +441,21 @@ func (h *ZernioHandler) connectLinks() *connectlink.Service {
 
 // markConnected returns a session's targets, marking the ones the workspace
 // has connected already.
-func (h *ZernioHandler) markConnected(ctx context.Context, sess *models.ZernioConnectSession) ([]publicConnectTarget, error) {
+func (h *ZernioHandler) markConnected(ctx context.Context, sess *models.ZernioConnectSession, inv *models.ConnectInvite) ([]publicConnectTarget, error) {
 	var targets []zernio.ConnectTarget
 	if len(sess.Options) > 0 {
 		if err := json.Unmarshal(sess.Options, &targets); err != nil {
 			return nil, err
 		}
 	}
-	return h.markTargets(ctx, sess.Platform, targets)
+	return h.markTargets(ctx, inv, sess.Platform, targets)
 }
 
-func (h *ZernioHandler) markTargets(ctx context.Context, platform string, targets []zernio.ConnectTarget) ([]publicConnectTarget, error) {
-	connected, err := h.connectedPlatformIDs(ctx, platform)
+// markTargets marks the targets the workspace has connected already. The
+// account a reconnect link renews isn't one of them: renewing it is the
+// link's job.
+func (h *ZernioHandler) markTargets(ctx context.Context, inv *models.ConnectInvite, platform string, targets []zernio.ConnectTarget) ([]publicConnectTarget, error) {
+	connected, err := h.connectedPlatformIDs(ctx, platform, inv.ReconnectAccountID)
 	if err != nil {
 		return nil, err
 	}
@@ -457,8 +467,9 @@ func (h *ZernioHandler) markTargets(ctx context.Context, platform string, target
 }
 
 // connectedPlatformIDs returns the platform-side ids of the workspace's
-// active accounts on platform, as Zernio records them (platformUserId).
-func (h *ZernioHandler) connectedPlatformIDs(ctx context.Context, platform string) (map[string]bool, error) {
+// active accounts on platform other than exceptAccountID, as Zernio records
+// them (platformUserId).
+func (h *ZernioHandler) connectedPlatformIDs(ctx context.Context, platform, exceptAccountID string) (map[string]bool, error) {
 	profileID, _, err := h.settings.Get(ctx, zernio.SettingProfileID)
 	if err != nil || profileID == "" {
 		return nil, err
@@ -469,6 +480,9 @@ func (h *ZernioHandler) connectedPlatformIDs(ctx context.Context, platform strin
 	}
 	ids := map[string]bool{}
 	for _, a := range rows {
+		if a.ID == exceptAccountID {
+			continue
+		}
 		var raw struct {
 			PlatformUserID string `json:"platformUserId"`
 		}
@@ -576,7 +590,7 @@ func (h *ZernioHandler) inviteSelectStep(c *fiber.Ctx, ctx context.Context, sess
 		}
 		return err
 	}
-	targets, err := h.markTargets(ctx, sess.Platform, sel.Targets)
+	targets, err := h.markTargets(ctx, inv, sess.Platform, sel.Targets)
 	if err != nil {
 		return err
 	}
@@ -621,7 +635,9 @@ func (h *ZernioHandler) inviteConnectOnly(ctx context.Context, sess *models.Zern
 		return accountID, targetDisplay(target), err
 	})
 	if err != nil {
-		if errors.Is(err, connectinvite.ErrUnavailable) {
+		// Unavailable, or another step holds the link and will settle it: the
+		// link's page shows where it stands.
+		if errors.Is(err, connectinvite.ErrUnavailable) || errors.Is(err, connectinvite.ErrBusy) {
 			return pages.landing(nil)
 		}
 		jobs.ZernioConnectSelectFailed.Add(1)

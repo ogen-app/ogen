@@ -6,15 +6,28 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
 // This file holds the side of a link that its recipient uses, without an Ogen
 // login: the link's token is the only credential.
+
+// How long a sign-in step waits for a link another step holds, and how often
+// it tries again meanwhile. A holder is done in about one Zernio call.
+const (
+	lockWait  = 10 * time.Second
+	lockRetry = 100 * time.Millisecond
+)
+
+// ErrBusy means another sign-in step held the link for longer than a step
+// waits.
+var ErrBusy = errors.New("sign_in_busy")
 
 // Resolve returns the link a token opens, scoped to its workspace in the
 // returned context. Every link that can't be used answers ErrUnavailable:
@@ -51,22 +64,43 @@ func (s *Service) checkUsable(ctx context.Context, inv *models.ConnectInvite) er
 
 // Exclusive runs fn while holding the link, so one sign-in step changes it at
 // a time. The link is checked again once held: one that can no longer be
-// used answers ErrUnavailable without running fn.
+// used answers ErrUnavailable without running fn. A step that finds the link
+// held doesn't wait on it with a connection open (the holder needs pool
+// connections to finish); it lets go and tries again shortly, and answers
+// ErrBusy if the link stays held past LockWait.
 func (s *Service) Exclusive(ctx context.Context, inv *models.ConnectInvite, fn func(ctx context.Context) error) error {
 	return s.exclusive(ctx, inv, func(ctx context.Context, _ bun.Tx) error { return fn(ctx) })
 }
 
 func (s *Service) exclusive(ctx context.Context, inv *models.ConnectInvite, fn func(ctx context.Context, tx bun.Tx) error) error {
-	return s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		cur, err := s.Invites.LockTx(ctx, tx, inv.TenantID, inv.ID)
-		if err != nil {
+	wait := s.LockWait
+	if wait <= 0 {
+		wait = lockWait
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			cur, err := s.Invites.TryLockTx(ctx, tx, inv.TenantID, inv.ID)
+			if err != nil {
+				return err
+			}
+			if err := s.checkUsable(ctx, cur); err != nil {
+				return err
+			}
+			return fn(ctx, tx)
+		})
+		if !errors.Is(err, repository.ErrLocked) {
 			return err
 		}
-		if err := s.checkUsable(ctx, cur); err != nil {
-			return err
+		if time.Now().After(deadline) {
+			return ErrBusy
 		}
-		return fn(ctx, tx)
-	})
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockRetry):
+		}
+	}
 }
 
 // Load returns one of the workspace's links, for the sign-in callback that

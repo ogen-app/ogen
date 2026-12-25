@@ -92,6 +92,9 @@ type Service struct {
 	Activity *activity.Recorder
 	// Now is the clock; nil is time.Now in UTC.
 	Now func() time.Time
+	// LockWait bounds how long a sign-in step waits for a link another step
+	// holds; zero is 10 seconds.
+	LockWait time.Duration
 }
 
 func (s *Service) now() time.Time {

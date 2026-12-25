@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -32,6 +34,9 @@ type ConnectInviteRepository interface {
 	// a link to email for platform usable takes first, so the check for an
 	// existing usable link and the write that follows it can't interleave.
 	LockRecipientTx(ctx context.Context, tx bun.Tx, tenantID, platform, email string) error
+	// TryLockTx is LockTx without waiting: a link another transaction holds
+	// answers ErrLocked at once.
+	TryLockTx(ctx context.Context, tx bun.Tx, tenantID, id string) (*models.ConnectInvite, error)
 	// LockTx reads the link for update. The lock is NO KEY UPDATE, so rows
 	// that reference the link (its connect sessions, its events) can still be
 	// written from other connections while it is held.
@@ -136,6 +141,25 @@ func (r *connectInviteRepository) LockTx(ctx context.Context, tx bun.Tx, tenantI
 		Where("ci.tenant_id = ?", tenantID).
 		For("NO KEY UPDATE").
 		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+// ErrLocked means another transaction holds the row.
+var ErrLocked = errors.New("row locked")
+
+func (r *connectInviteRepository) TryLockTx(ctx context.Context, tx bun.Tx, tenantID, id string) (*models.ConnectInvite, error) {
+	inv := new(models.ConnectInvite)
+	err := tx.NewSelect().Model(inv).
+		Where("ci.id = ?", id).
+		Where("ci.tenant_id = ?", tenantID).
+		For("NO KEY UPDATE NOWAIT").
+		Scan(ctx)
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "55P03" {
+		return nil, ErrLocked
+	}
+	if err != nil {
 		return nil, err
 	}
 	return inv, nil
