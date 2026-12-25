@@ -500,11 +500,12 @@ func (e *Enqueuer) EnqueueConnectInviteEmailTx(ctx context.Context, tx *sql.Tx, 
 	}, nil)
 }
 
-// EnqueueConnectInviteResultEmail queues the email that tells a connect
+// EnqueueConnectInviteResultEmailTx queues the email that tells a connect
 // link's creator the link connected an account, or that a sign-in through it
-// failed for a reason the account's owner can fix.
-func (e *Enqueuer) EnqueueConnectInviteResultEmail(ctx context.Context, m models.ConnectInviteResultEmail) error {
-	return e.enqueue(ctx, SendEmailTask{
+// failed for a reason the account's owner can fix, inside the transaction
+// that records that outcome.
+func (e *Enqueuer) EnqueueConnectInviteResultEmailTx(ctx context.Context, tx *sql.Tx, m models.ConnectInviteResultEmail) error {
+	return e.insertTx(ctx, tx, SendEmailTask{
 		UserID:         m.CreatorID,
 		TenantID:       m.TenantID,
 		TemplateKey:    m.TemplateKey,

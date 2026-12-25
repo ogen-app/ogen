@@ -550,8 +550,8 @@ func (h *ZernioHandler) inviteCallback(c *fiber.Ctx, ctx context.Context, sess *
 
 	if c.Query("step") == "" || !zernio.SupportsConnectSelect(sess.Platform) {
 		// The platform created the account during sign-in, so the link closes
-		// with it even when it was revoked meanwhile.
-		_ = h.connectSessions.Delete(ctx, sess.ID)
+		// with it even when it was revoked meanwhile. The session goes once
+		// that is recorded, so a failed write can be retried by reloading.
 		var display *models.ConnectInviteAccount
 		if name := c.Query("username"); name != "" {
 			display = &models.ConnectInviteAccount{Name: name, Username: name}
@@ -559,6 +559,7 @@ func (h *ZernioHandler) inviteCallback(c *fiber.Ctx, ctx context.Context, sess *
 		if err := h.invites.svc.Connected(ctx, inv, c.Query("accountId"), display); err != nil {
 			return err
 		}
+		_ = h.connectSessions.Delete(ctx, sess.ID)
 		h.finalizeConnect(ctx)
 		jobs.ZernioConnectAutoFinalized.Add(1)
 		return pages.done(false)

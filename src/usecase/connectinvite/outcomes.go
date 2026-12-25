@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
-	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 )
@@ -42,10 +40,11 @@ var failureReasons = map[string]string{
 // sweepBatch bounds one pass of the expiry sweep's query.
 const sweepBatch = 100
 
-// ResultEmailer queues the emails that tell a link's creator how it went.
-// *queues.Enqueuer implements it.
+// ResultEmailer queues, inside the transaction that records the outcome, the
+// emails that tell a link's creator how it went. *queues.Enqueuer implements
+// it.
 type ResultEmailer interface {
-	EnqueueConnectInviteResultEmail(ctx context.Context, m models.ConnectInviteResultEmail) error
+	EnqueueConnectInviteResultEmailTx(ctx context.Context, tx *sql.Tx, m models.ConnectInviteResultEmail) error
 }
 
 // fixableCodes lists failureReasons' codes.
@@ -61,50 +60,54 @@ func fixableCodes() []string {
 // shouldTellFailure reports whether a failure with code is one the creator
 // hears about: one the account's owner can fix, and the link's first such
 // failure today. Call it before the failure is logged.
-func (s *Service) shouldTellFailure(ctx context.Context, inv *models.ConnectInvite, code string) (bool, error) {
+func (s *Service) shouldTellFailure(ctx context.Context, db bun.IDB, inv *models.ConnectInvite, code string) (bool, error) {
 	if _, ok := failureReasons[code]; !ok {
 		return false, nil
 	}
 	y, m, d := s.now().UTC().Date()
-	told, err := s.Invites.HasFailureSince(ctx, inv.TenantID, inv.ID, fixableCodes(), time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
+	told, err := s.Invites.HasFailureSinceTx(ctx, db, inv.TenantID, inv.ID, fixableCodes(), time.Date(y, m, d, 0, 0, 0, 0, time.UTC))
 	return !told, err
 }
 
-// tellConnected notifies and emails the creator that the link connected an
-// account, and records the link on the account if the sync has it.
-// Best-effort: the link already closed.
-func (s *Service) tellConnected(ctx context.Context, inv *models.ConnectInvite) {
-	if _, err := s.Invites.LinkAccounts(ctx, inv.TenantID); err != nil {
-		slog.WarnContext(ctx, "connect invite account not linked", logging.AttrComponent, "connectinvite", logging.AttrError, err)
-	}
+// tellConnectedTx writes, in tx, the creator's notification and email that
+// the link connected an account. It returns the notification to publish once
+// tx commits.
+func (s *Service) tellConnectedTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite) (*models.Notification, error) {
 	account := s.connectedName(ctx, inv)
 	body := fmt.Sprintf("%s connected %s through your link.", whoOf(inv), onPlatform(account, inv.Platform))
-	s.notify(ctx, inv, notify.Spec{
+	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
 		Level: models.NotificationLevelSuccess, Type: NotifyConnected, Title: "Account connected", Body: body,
 		DedupeKey: "ci:" + inv.ID + ":connected",
-	})
-	s.email(ctx, inv, models.ConnectInviteResultEmail{
+	}))
+	if err != nil {
+		return nil, err
+	}
+	return n, s.resultEmailTx(ctx, tx, inv, models.ConnectInviteResultEmail{
 		TemplateKey: templates.KeyConnectInviteConnected,
 		Key:         "connect_invite_connected:" + inv.ID,
 		AccountName: account,
 	})
 }
 
-// tellFailed notifies and emails the creator that a sign-in through the link
-// failed with code, a failure the account's owner can fix.
-func (s *Service) tellFailed(ctx context.Context, inv *models.ConnectInvite, code string) {
+// tellFailedTx writes, in tx, the creator's notification and email that a
+// sign-in through the link failed with code, a failure the account's owner
+// can fix. It returns the notification to publish once tx commits.
+func (s *Service) tellFailedTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, code string) (*models.Notification, error) {
 	reason := failureReasons[code]
 	day := s.now().UTC().Format(time.DateOnly)
 	body := fmt.Sprintf("%s couldn't connect %s: %s.", whoOf(inv), PlatformLabel(inv.Platform), reason)
-	s.notify(ctx, inv, notify.Spec{
+	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
 		Level: models.NotificationLevelWarning, Type: NotifyFailed, Title: "Connect link didn't work", Body: body,
 		DedupeKey: "ci:" + inv.ID + ":failed:" + day, Data: map[string]any{"code": code},
-	})
+	}))
+	if err != nil {
+		return nil, err
+	}
 	accountName, err := s.reconnectName(ctx, inv)
 	if err != nil {
-		slog.WarnContext(ctx, "connect invite account name not read", logging.AttrComponent, "connectinvite", logging.AttrError, err)
+		return nil, err
 	}
-	s.email(ctx, inv, models.ConnectInviteResultEmail{
+	return n, s.resultEmailTx(ctx, tx, inv, models.ConnectInviteResultEmail{
 		TemplateKey: templates.KeyConnectInviteFailed,
 		Key:         "connect_invite_failed:" + inv.ID + ":" + day,
 		AccountName: accountName,
@@ -204,15 +207,6 @@ func (s *Service) LinkAccounts(ctx context.Context) error {
 	return err
 }
 
-// notify drops a notification about inv for its creator. ctx must carry
-// inv's tenant.
-func (s *Service) notify(ctx context.Context, inv *models.ConnectInvite, spec notify.Spec) {
-	spec = s.spec(inv, spec)
-	if err := s.Notify.Emit(ctx, inv.CreatedBy, spec); err != nil {
-		slog.WarnContext(ctx, "connect invite notification failed", logging.AttrComponent, "connectinvite", "type", spec.Type, logging.AttrError, err)
-	}
-}
-
 // spec fills in what every notification about inv carries.
 func (s *Service) spec(inv *models.ConnectInvite, spec notify.Spec) notify.Spec {
 	spec.EntityType = "connect_invite"
@@ -225,19 +219,17 @@ func (s *Service) spec(inv *models.ConnectInvite, spec notify.Spec) notify.Spec 
 	return spec
 }
 
-// email queues a result email about inv to its creator.
-func (s *Service) email(ctx context.Context, inv *models.ConnectInvite, m models.ConnectInviteResultEmail) {
+// resultEmailTx queues, in tx, a result email about inv to its creator.
+func (s *Service) resultEmailTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, m models.ConnectInviteResultEmail) error {
 	if s.Results == nil {
-		return
+		return nil
 	}
 	m.TenantID, m.CreatorID = inv.TenantID, inv.CreatedBy
 	m.Platform = PlatformLabel(inv.Platform)
 	m.RecipientName = inv.RecipientName
 	m.ExpiresAt = inv.ExpiresAt.UTC().Format("2 January 2006")
 	m.DetailsURL = strings.TrimRight(s.AppBaseURL, "/") + "/workspace-settings?link=" + inv.ID
-	if err := s.Results.EnqueueConnectInviteResultEmail(ctx, m); err != nil {
-		slog.WarnContext(ctx, "connect invite result email not queued", logging.AttrComponent, "connectinvite", "template", m.TemplateKey, logging.AttrError, err)
-	}
+	return s.Results.EnqueueConnectInviteResultEmailTx(ctx, tx.Tx, m)
 }
 
 // connectedName names the account a link connected: how it looked when it

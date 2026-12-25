@@ -60,13 +60,13 @@ type ConnectInviteRepository interface {
 	MarkOpened(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
 	// MarkFailed records a failed sign-in on a link that isn't closed. It
 	// reports whether it did.
-	MarkFailed(ctx context.Context, tenantID, id, code string, now time.Time) (bool, error)
+	MarkFailedTx(ctx context.Context, db bun.IDB, tenantID, id, code string, now time.Time) (bool, error)
 	// MarkConnectedTx closes the link with the account it connected, unless
 	// it already connected one. It reports whether this call closed it.
 	MarkConnectedTx(ctx context.Context, db bun.IDB, tenantID, id, accountID string, display *models.ConnectInviteAccount, now time.Time) (bool, error)
 	// HasFailureSince reports whether the link logged a failure with one of
 	// codes at or after since.
-	HasFailureSince(ctx context.Context, tenantID, inviteID string, codes []string, since time.Time) (bool, error)
+	HasFailureSinceTx(ctx context.Context, db bun.IDB, tenantID, inviteID string, codes []string, since time.Time) (bool, error)
 	// LinkAccounts records on the tenant's accounts the connect link that
 	// connected each, the latest one when several did. It returns how many
 	// accounts changed.
@@ -268,8 +268,8 @@ func (r *connectInviteRepository) MarkOpened(ctx context.Context, tenantID, id s
 	return affectedOne(res, err)
 }
 
-func (r *connectInviteRepository) MarkFailed(ctx context.Context, tenantID, id, code string, now time.Time) (bool, error) {
-	res, err := notClosed(r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+func (r *connectInviteRepository) MarkFailedTx(ctx context.Context, db bun.IDB, tenantID, id, code string, now time.Time) (bool, error) {
+	res, err := notClosed(db.NewUpdate().Model((*models.ConnectInvite)(nil)).
 		Set("status = ?", models.ConnectInviteFailed).
 		Set("last_error_code = ?", code).
 		Set("updated_at = ?", now).
@@ -307,8 +307,8 @@ func (r *connectInviteRepository) MarkConnectedTx(ctx context.Context, db bun.ID
 	return affectedOne(res, err)
 }
 
-func (r *connectInviteRepository) HasFailureSince(ctx context.Context, tenantID, inviteID string, codes []string, since time.Time) (bool, error) {
-	return RowsExist(ctx, r.db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).
+func (r *connectInviteRepository) HasFailureSinceTx(ctx context.Context, db bun.IDB, tenantID, inviteID string, codes []string, since time.Time) (bool, error) {
+	return RowsExist(ctx, db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).
 		Where("cie.invite_id = ?", inviteID).
 		Where("cie.tenant_id = ?", tenantID).
 		Where("cie.type = ?", models.ConnectInviteEventFailed).

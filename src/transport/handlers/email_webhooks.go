@@ -51,6 +51,14 @@ type ResendWebhookHandler struct {
 	inviteBounces ConnectInviteBounces
 }
 
+// unknownBounceRetryFor is how long after a bounce the webhook keeps asking
+// Resend to deliver it again while its send isn't logged yet.
+const unknownBounceRetryFor = time.Hour
+
+// errSendNotLogged asks Resend to deliver a bounce again: its send isn't
+// logged yet.
+var errSendNotLogged = errors.New("bounced email's send is not logged yet")
+
 // ConnectInviteBounces records that the email sending a connect link to its
 // recipient bounced. *connectinvite.Service implements it.
 type ConnectInviteBounces interface {
@@ -157,7 +165,7 @@ func (h *ResendWebhookHandler) Handle(c *fiber.Ctx) error {
 		sideErr = errors.Join(
 			h.suppressAll(ctx, evt.Data.To, models.EmailSuppressionReasonBounce),
 			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventBounced, occurredAt),
-			h.connectInviteBounced(ctx, evt.Data.EmailID),
+			h.connectInviteBounced(ctx, evt.Data.EmailID, occurredAt),
 		)
 	case "email.complained":
 		sideErr = errors.Join(
@@ -259,13 +267,25 @@ func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageI
 
 // connectInviteBounced reports a bounced connect-link email to its link,
 // when it was one: its idempotency key is connect_invite:<id>:<send>.
-func (h *ResendWebhookHandler) connectInviteBounced(ctx context.Context, providerMessageID string) error {
+//
+// The send's log is written after the provider accepts the email, by whoever
+// sent it, so a bounce can arrive first. A recent bounce of an unknown
+// message is answered with an error, and Resend delivers it again once the
+// log exists; an older one is acknowledged, so a pruned or foreign message
+// can't keep it retrying.
+func (h *ResendWebhookHandler) connectInviteBounced(ctx context.Context, providerMessageID string, occurredAt time.Time) error {
 	if h.inviteBounces == nil || providerMessageID == "" || h.logs == nil {
 		return nil
 	}
 	log, err := h.logs.GetByProviderMessageID(ctx, providerMessageID)
-	if err != nil || log == nil {
+	if err != nil {
 		return err
+	}
+	if log == nil {
+		if time.Since(occurredAt) < unknownBounceRetryFor {
+			return errSendNotLogged
+		}
+		return nil
 	}
 	rest, ok := strings.CutPrefix(log.IdempotencyKey, "connect_invite:")
 	if !ok || log.TenantID == "" {
