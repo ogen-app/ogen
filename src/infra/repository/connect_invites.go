@@ -84,6 +84,14 @@ type ConnectInviteRepository interface {
 	HasBounceTx(ctx context.Context, db bun.IDB, inviteID string, send int) (bool, error)
 	// SetEmailBouncedTx records that the link's latest email bounced.
 	SetEmailBouncedTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) error
+	// ClaimNoticeTx clears an event's pending notice, so whoever tells the
+	// creator does it once. It reports whether this call claimed it; a
+	// concurrent claim waits for this one's transaction and then finds
+	// nothing to claim.
+	ClaimNoticeTx(ctx context.Context, db bun.IDB, eventID string) (bool, error)
+	// ListPendingNotices returns, across tenants, up to limit events whose
+	// creator still has to be told, oldest first.
+	ListPendingNotices(ctx context.Context, limit int) ([]models.ConnectInviteEvent, error)
 	// AddEventTx appends an entry to a link's timeline.
 	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
 	// ListEvents returns a link's timeline, oldest first.
@@ -381,6 +389,27 @@ func (r *connectInviteRepository) SetEmailBouncedTx(ctx context.Context, db bun.
 		Where("tenant_id = ?", tenantID).
 		Exec(ctx)
 	return err
+}
+
+func (r *connectInviteRepository) ClaimNoticeTx(ctx context.Context, db bun.IDB, eventID string) (bool, error) {
+	res, err := db.NewUpdate().Model((*models.ConnectInviteEvent)(nil)).
+		Set("notice_pending = FALSE").
+		Where("id = ?", eventID).
+		Where("notice_pending").
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) ListPendingNotices(ctx context.Context, limit int) ([]models.ConnectInviteEvent, error) {
+	var out []models.ConnectInviteEvent
+	if err := r.db.NewSelect().Model(&out).
+		Where("cie.notice_pending").
+		OrderExpr("cie.created_at ASC, cie.id ASC").
+		Limit(limit).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *connectInviteRepository) AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error {

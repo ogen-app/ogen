@@ -95,3 +95,32 @@ func TestConnectInviteExpiredToNotify(t *testing.T) {
 		t.Fatalf("after mark: %v", invs)
 	}
 }
+
+func TestConnectInviteNoticeClaim(t *testing.T) {
+	db := openMigratedDB(t)
+	now := time.Now().UTC()
+	seedConnectInvite(t, db, "ci-1", models.ConnectInviteConnected, now.Add(time.Hour), "acc1", &now)
+	repo := repository.NewConnectInviteRepository(db)
+	for _, ev := range []models.ConnectInviteEvent{
+		{ID: "ev-told", InviteID: "ci-1", TenantID: models.DefaultTenantID, Type: models.ConnectInviteEventCreated, CreatedAt: now.Add(-time.Minute)},
+		{ID: "ev-owed", InviteID: "ci-1", TenantID: models.DefaultTenantID, Type: models.ConnectInviteEventConnected, CreatedAt: now, NoticePending: true},
+	} {
+		if err := repo.AddEventTx(t.Context(), db, &ev); err != nil {
+			t.Fatalf("add %s: %v", ev.ID, err)
+		}
+	}
+
+	owed, err := repo.ListPendingNotices(t.Context(), 10)
+	if err != nil || len(owed) != 1 || owed[0].ID != "ev-owed" {
+		t.Fatalf("pending = %v (err %v), want [ev-owed]", owed, err)
+	}
+	if ok, err := repo.ClaimNoticeTx(t.Context(), db, "ev-owed"); err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := repo.ClaimNoticeTx(t.Context(), db, "ev-owed"); ok {
+		t.Fatalf("claimed twice")
+	}
+	if owed, _ := repo.ListPendingNotices(t.Context(), 10); len(owed) != 0 {
+		t.Fatalf("still pending after claim: %v", owed)
+	}
+}

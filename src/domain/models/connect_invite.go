@@ -133,6 +133,9 @@ type ConnectInviteEvent struct {
 	Code      string          `bun:"code,notnull"                                 json:"code,omitempty"`
 	Data      json.RawMessage `bun:"data,type:jsonb,nullzero"                     json:"data,omitempty" swaggertype:"object"`
 	CreatedAt time.Time       `bun:"created_at,notnull,default:current_timestamp" json:"createdAt"`
+	// NoticePending marks an outcome the link's creator still has to be told
+	// about; telling them clears it.
+	NoticePending bool `bun:"notice_pending,notnull" json:"-"`
 }
 
 // ConnectInviteResultEmail tells a link's creator how it went: TemplateKey

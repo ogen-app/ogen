@@ -624,12 +624,18 @@ func (h *ZernioHandler) inviteSelectStep(c *fiber.Ctx, ctx context.Context, sess
 	return pages.picker(sess.ID)
 }
 
-// inviteConnectOnly connects the one page a sign-in reaches.
+// inviteConnectOnly connects the one page a sign-in reaches. The session
+// ends with every outcome the link's page explains; an unexpected error keeps
+// it, so reloading the callback tries again.
 func (h *ZernioHandler) inviteConnectOnly(ctx context.Context, sess *models.ZernioConnectSession, pages invitePages, sel zernio.ConnectSelection, target zernio.ConnectTarget, connectToken string) error {
 	inv := pages.inv
-	defer func() { _ = h.connectSessions.Delete(ctx, sess.ID) }()
+	end := func() { _ = h.connectSessions.Delete(ctx, sess.ID) }
 	if _, err := h.inviteQuota(ctx, inv); err != nil {
-		return pages.fail(ctx, "limit_reached")
+		if fe, ok := errors.AsType[*fiber.Error](err); ok && fe.Code == fiber.StatusPaymentRequired {
+			end()
+			return pages.fail(ctx, "limit_reached")
+		}
+		return err
 	}
 	err := h.invites.svc.ConnectOnce(ctx, inv, func() (string, *models.ConnectInviteAccount, error) {
 		accountID, err := h.integ.Client.SelectConnectTarget(ctx, sess.Platform, sess.ProfileID, sel.TempToken, connectToken, target, sel.UserProfile)
@@ -639,14 +645,17 @@ func (h *ZernioHandler) inviteConnectOnly(ctx context.Context, sess *models.Zern
 		// Unavailable, or another step holds the link and will settle it: the
 		// link's page shows where it stands.
 		if errors.Is(err, connectinvite.ErrUnavailable) || errors.Is(err, connectinvite.ErrBusy) {
+			end()
 			return pages.landing(nil)
 		}
 		jobs.ZernioConnectSelectFailed.Add(1)
 		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
+			end()
 			return pages.fail(ctx, connectErrorCodeForStatus(apiErr.Status))
 		}
 		return err
 	}
+	end()
 	h.recordConnectDefault(ctx, sess.Platform, inv.SocialAccountID, target)
 	h.finalizeConnect(ctx)
 	jobs.ZernioConnectAutoFinalized.Add(1)

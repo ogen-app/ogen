@@ -78,8 +78,10 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 	}
 }
 
-// SweepConnectInvitesKind is the sweep that tells a connect link's creator
-// once that it expired unused. river-service schedules it hourly.
+// SweepConnectInvitesKind is the sweep that delivers the notices a connect
+// link's creator is still owed (connected, or a sign-in they can help fix)
+// and tells them once that a link expired unused. river-service schedules it
+// hourly.
 const SweepConnectInvitesKind = "sweep_connect_invites"
 
 // ConnectInviteSweeper runs the connect-link sweep; *connectinvite.Service
