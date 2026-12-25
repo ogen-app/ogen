@@ -15599,6 +15599,333 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/public/connect-invites/{token}": {
+            "get": {
+                "description": "Public. Who sent the link, from which workspace, for which platform, and the account a reconnect link renews. Opening it here doesn't count as opening the link; the page posts /opened once it has rendered, since chat apps fetch links to draw previews. Every link that can't be used, whether unknown, expired, revoked, connected or of a suspended workspace, answers the same 410.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "What a connect link asks for",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.publicConnectInviteResponse"
+                        }
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/public/connect-invites/{token}/opened": {
+            "post": {
+                "description": "Public. The link's page calls this once it has rendered; the first call moves a pending link to opened.",
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "Mark a connect link opened",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/public/connect-invites/{token}/pending/{sessionId}": {
+            "get": {
+                "description": "Public. For a platform where one sign-in reaches several pages or organizations: the choices, each marked alreadyConnected when the workspace has it. The connect session must belong to the link.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "The pages a connect link's sign-in can connect",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Connect session id",
+                        "name": "sessionId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.publicPendingResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "connection_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/public/connect-invites/{token}/pending/{sessionId}/select": {
+            "post": {
+                "description": "Public. Attaches the chosen page or organization and closes the link. A link connects one account: when two picks race, one wins and the other answers 410.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "Connect the page the recipient picked",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Connect session id",
+                        "name": "sessionId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Chosen target id",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.selectConnectionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.publicSelectResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "invalid_target",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "limit_reached",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "connection_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "already_connected",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "502": {
+                        "description": "integration_degraded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/public/connect-invites/{token}/start": {
+            "post": {
+                "description": "Public. Makes a fresh sign-in link for the platform and returns it; the browser goes there next. A new connect checks the workspace's connected-accounts limit first. A link can be started again after a failed sign-in, until it connects, expires or is revoked.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "connect-invites"
+                ],
+                "summary": "Start signing in through a connect link",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Link token",
+                        "name": "token",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.startConnectInviteResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "limit_reached",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "410": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "degraded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/public/pricing": {
             "get": {
                 "description": "Unauthenticated source for the marketing Pricing page (CON-243). Returns every currently offered tier — each tier's latest active + purchasable version — with its price rows and its entitlement values enriched with catalog metadata. Net prices; retired/draft/internal tiers never appear. Cacheable (versions are immutable).",
@@ -22958,6 +23285,107 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.publicConnectInviteResponse": {
+            "type": "object",
+            "properties": {
+                "expiresAt": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string",
+                    "enum": [
+                        "connect",
+                        "reconnect"
+                    ]
+                },
+                "note": {
+                    "type": "string"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "recipientFirstName": {
+                    "type": "string"
+                },
+                "reconnectAccount": {
+                    "$ref": "#/definitions/handlers.publicReconnectAccount"
+                },
+                "senderName": {
+                    "type": "string"
+                },
+                "workspaceName": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.publicConnectTarget": {
+            "type": "object",
+            "properties": {
+                "alreadyConnected": {
+                    "description": "AlreadyConnected marks a page the workspace has connected already.",
+                    "type": "boolean"
+                },
+                "avatarUrl": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "privacy": {
+                    "type": "string"
+                },
+                "username": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.publicPendingResponse": {
+            "type": "object",
+            "properties": {
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.publicConnectTarget"
+                    }
+                },
+                "platform": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.publicReconnectAccount": {
+            "type": "object",
+            "properties": {
+                "avatarUrl": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "waitingPosts": {
+                    "description": "WaitingPosts counts the account's scheduled posts the reconnect keeps\ngoing.",
+                    "type": "integer"
+                }
+            }
+        },
+        "handlers.publicSelectResponse": {
+            "type": "object",
+            "properties": {
+                "redirectTo": {
+                    "description": "RedirectTo is the link's done page.",
+                    "type": "string"
+                }
+            }
+        },
         "handlers.publisherView": {
             "type": "object",
             "properties": {
@@ -23221,6 +23649,14 @@ const docTemplate = `{
                 "version_number": {
                     "description": "VersionNumber is the version holding the thread.",
                     "type": "integer"
+                }
+            }
+        },
+        "handlers.startConnectInviteResponse": {
+            "type": "object",
+            "properties": {
+                "connectUrl": {
+                    "type": "string"
                 }
             }
         },

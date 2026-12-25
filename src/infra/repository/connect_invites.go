@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -47,6 +48,15 @@ type ConnectInviteRepository interface {
 	// Dismiss hides a revoked or expired link from the default list. It
 	// reports whether it did.
 	Dismiss(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
+	// MarkOpened records the first time the link's page was opened, moving a
+	// pending link to opened. It reports whether this call recorded it.
+	MarkOpened(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
+	// MarkFailed records a failed sign-in on a link that isn't closed. It
+	// reports whether it did.
+	MarkFailed(ctx context.Context, tenantID, id, code string, now time.Time) (bool, error)
+	// MarkConnectedTx closes the link with the account it connected, unless
+	// it already connected one. It reports whether this call closed it.
+	MarkConnectedTx(ctx context.Context, db bun.IDB, tenantID, id, accountID string, display *models.ConnectInviteAccount, now time.Time) (bool, error)
 	// AddEventTx appends an entry to a link's timeline.
 	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
 	// ListEvents returns a link's timeline, oldest first.
@@ -197,6 +207,57 @@ func (r *connectInviteRepository) Dismiss(ctx context.Context, tenantID, id stri
 				WhereOr("status <> ? AND expires_at <= ?", models.ConnectInviteConnected, now)
 		}).
 		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) MarkOpened(ctx context.Context, tenantID, id string, now time.Time) (bool, error) {
+	res, err := notClosed(r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("opened_at = ?", now).
+		Set("status = CASE WHEN status = ? THEN ? ELSE status END", models.ConnectInvitePending, models.ConnectInviteOpened).
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID).
+		Where("opened_at IS NULL")).
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) MarkFailed(ctx context.Context, tenantID, id, code string, now time.Time) (bool, error) {
+	res, err := notClosed(r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("status = ?", models.ConnectInviteFailed).
+		Set("last_error_code = ?", code).
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID)).
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+// MarkConnectedTx closes a revoked link too: on a platform with no selection
+// step the account exists upstream by the time the callback runs, so the
+// link records what really happened.
+func (r *connectInviteRepository) MarkConnectedTx(ctx context.Context, db bun.IDB, tenantID, id, accountID string, display *models.ConnectInviteAccount, now time.Time) (bool, error) {
+	var account any
+	if accountID != "" {
+		account = accountID
+	}
+	q := db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("status = ?", models.ConnectInviteConnected).
+		Set("used_at = ?", now).
+		Set("social_account_id = ?", account).
+		Set("last_error_code = ''").
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID).
+		Where("status <> ?", models.ConnectInviteConnected)
+	if display != nil {
+		raw, err := json.Marshal(display)
+		if err != nil {
+			return false, err
+		}
+		q = q.Set("account_display = ?::jsonb", string(raw))
+	}
+	res, err := q.Exec(ctx)
 	return affectedOne(res, err)
 }
 

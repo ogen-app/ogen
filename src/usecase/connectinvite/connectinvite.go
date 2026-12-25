@@ -80,6 +80,11 @@ type Service struct {
 	Invites  repository.ConnectInviteRepository
 	Accounts repository.SocialAccountRepository
 	Tenants  repository.TenantRepository
+	// Users names a link's sender on its public page; nil leaves it blank.
+	Users repository.UserRepository
+	// Sessions holds the connects a link started, closed when it's revoked;
+	// nil leaves them to expire.
+	Sessions repository.ZernioConnectSessionRepository
 	Sealer   Sealer
 	// AppBaseURL is the SPA origin the public link points at.
 	AppBaseURL string
@@ -378,6 +383,12 @@ func (s *Service) Revoke(ctx context.Context, caller *models.User, id string) (*
 	})
 	if err != nil {
 		return nil, err
+	}
+	// A sign-in already under way can't finish a revoked link.
+	if s.Sessions != nil {
+		if _, err := s.Sessions.DeleteByInvite(ctx, inv.ID); err != nil {
+			slog.WarnContext(ctx, "connect invite sessions not closed", logging.AttrComponent, "connectinvite", logging.AttrError, err)
+		}
 	}
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, caller, "connect_invite.revoked", inv)
