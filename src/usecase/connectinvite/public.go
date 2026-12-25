@@ -175,13 +175,11 @@ func (s *Service) SignInStarted(ctx context.Context, inv *models.ConnectInvite) 
 // Fail records a sign-in that ended in code. The link stays usable.
 // The creator hears about a failure the account's owner can fix, at most
 // once a day per link.
-// The failure, its timeline entry and what the creator is told commit
-// together, so none of them is recorded without the others.
+// The failure commits on its own, with a pending notice when the creator is
+// to hear about it; telling them follows (see deliverNotice), so a notice
+// that can't be written never costs the failure its record.
 func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code string) error {
-	var (
-		failed bool
-		n      *models.Notification
-	)
+	var ev *models.ConnectInviteEvent
 	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		ok, err := s.Invites.MarkFailedTx(ctx, tx, inv.TenantID, inv.ID, code, s.now())
 		if err != nil || !ok {
@@ -191,22 +189,26 @@ func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code stri
 		if err != nil {
 			return err
 		}
-		if err := s.addEventTx(ctx, tx, inv, models.ConnectInviteEventFailed, code, nil); err != nil {
+		e, err := s.newEvent(inv, models.ConnectInviteEventFailed, code, nil)
+		if err != nil {
 			return err
 		}
-		failed = true
-		if tell {
-			n, err = s.tellFailedTx(ctx, tx, inv, code)
+		e.NoticePending = tell
+		if err := s.Invites.AddEventTx(ctx, tx, e); err != nil {
+			return err
 		}
-		return err
+		ev = e
+		return nil
 	})
-	if err != nil || !failed {
+	if err != nil || ev == nil {
 		return err
 	}
 	inv.Status, inv.LastErrorCode = models.ConnectInviteFailed, code
-	s.Notify.Publish(ctx, n)
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.failed", inv)
+	if ev.NoticePending {
+		s.deliverNoticeNow(ctx, ev)
+	}
 	return nil
 }
 
@@ -214,14 +216,13 @@ func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code stri
 // sign-in. It closes a revoked or expired link too, because the account
 // exists anyway.
 func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) error {
-	var n *models.Notification
-	closed := false
+	var ev *models.ConnectInviteEvent
 	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) (err error) {
-		closed, n, err = s.closeTx(ctx, tx, inv, accountID, display)
+		ev, err = s.closeTx(ctx, tx, inv, accountID, display)
 		return err
 	})
-	if err == nil && closed {
-		s.announceConnected(ctx, inv, n)
+	if err == nil && ev != nil {
+		s.announceConnected(ctx, inv, ev)
 	}
 	return err
 }
@@ -232,45 +233,49 @@ func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, acco
 // answers ErrUnavailable without running pick, and a link connects at most
 // one account.
 func (s *Service) ConnectOnce(ctx context.Context, inv *models.ConnectInvite, pick func() (string, *models.ConnectInviteAccount, error)) error {
-	var n *models.Notification
-	closed := false
+	var ev *models.ConnectInviteEvent
 	err := s.exclusive(ctx, inv, func(ctx context.Context, tx bun.Tx) error {
 		accountID, display, err := pick()
 		if err != nil {
 			return err
 		}
-		closed, n, err = s.closeTx(ctx, tx, inv, accountID, display)
+		ev, err = s.closeTx(ctx, tx, inv, accountID, display)
 		return err
 	})
-	if err == nil && closed {
-		s.announceConnected(ctx, inv, n)
+	if err == nil && ev != nil {
+		s.announceConnected(ctx, inv, ev)
 	}
 	return err
 }
 
-// closeTx marks the link connected and, in the same transaction, tells its
-// creator. It reports whether this call closed it, with the notification to
-// publish once the transaction commits.
-func (s *Service) closeTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) (bool, *models.Notification, error) {
+// closeTx marks the link connected and logs it, with a pending notice for
+// its creator. Nothing else rides the transaction: the account exists once
+// the platform has it, and its record mustn't depend on telling anyone. It
+// returns the event when this call closed the link, else nil.
+func (s *Service) closeTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) (*models.ConnectInviteEvent, error) {
 	ok, err := s.Invites.MarkConnectedTx(ctx, tx, inv.TenantID, inv.ID, accountID, display, s.now())
 	if err != nil || !ok {
-		return false, nil, err
+		return nil, err
 	}
-	if err := s.addEventTx(ctx, tx, inv, models.ConnectInviteEventConnected, "", map[string]any{"accountId": accountID}); err != nil {
-		return false, nil, err
+	ev, err := s.newEvent(inv, models.ConnectInviteEventConnected, "", map[string]any{"accountId": accountID})
+	if err != nil {
+		return nil, err
+	}
+	ev.NoticePending = true
+	if err := s.Invites.AddEventTx(ctx, tx, ev); err != nil {
+		return nil, err
 	}
 	inv.Status, inv.SocialAccountID, inv.AccountDisplay = models.ConnectInviteConnected, accountID, display
-	n, err := s.tellConnectedTx(ctx, tx, inv)
-	return err == nil, n, err
+	return ev, nil
 }
 
-// announceConnected publishes a committed connect: the creator's
-// notification, the owner's open screens, and the link on the account if the
-// sync has it (the sync records it otherwise).
-func (s *Service) announceConnected(ctx context.Context, inv *models.ConnectInvite, n *models.Notification) {
-	s.Notify.Publish(ctx, n)
+// announceConnected follows a committed connect: the owner's open screens,
+// the creator's notice, and the link on the account if the sync has it (the
+// sync records it otherwise).
+func (s *Service) announceConnected(ctx context.Context, inv *models.ConnectInvite, ev *models.ConnectInviteEvent) {
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.connected", inv)
+	s.deliverNoticeNow(ctx, ev)
 	if _, err := s.Invites.LinkAccounts(ctx, inv.TenantID); err != nil {
 		slog.WarnContext(ctx, "connect invite account not linked", logging.AttrComponent, "connectinvite", logging.AttrError, err)
 	}

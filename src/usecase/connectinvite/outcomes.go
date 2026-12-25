@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 )
@@ -69,6 +71,48 @@ func (s *Service) shouldTellFailure(ctx context.Context, db bun.IDB, inv *models
 	return !told, err
 }
 
+// deliverNoticeNow tells the creator about ev right after its outcome
+// committed. A failure leaves the notice pending for the sweep.
+func (s *Service) deliverNoticeNow(ctx context.Context, ev *models.ConnectInviteEvent) {
+	if err := s.deliverNotice(ctx, ev); err != nil {
+		slog.WarnContext(ctx, "connect invite notice left for the sweep", logging.AttrComponent, "connectinvite", "event", ev.ID, logging.AttrError, err)
+	}
+}
+
+// deliverNotice tells the creator about ev, an outcome with a pending
+// notice. Claiming the notice, the notification and the email commit
+// together: a failure leaves it pending, and a notice already delivered is
+// skipped. The notice is worded from ev, so a retry, even on a later day, says
+// the same thing under the same dedupe and idempotency keys. ctx must carry
+// ev's tenant.
+func (s *Service) deliverNotice(ctx context.Context, ev *models.ConnectInviteEvent) error {
+	inv, err := s.load(ctx, ev.TenantID, ev.InviteID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var n *models.Notification
+	err = s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		ok, err := s.Invites.ClaimNoticeTx(ctx, tx, ev.ID)
+		if err != nil || !ok {
+			return err
+		}
+		switch ev.Type {
+		case models.ConnectInviteEventConnected:
+			n, err = s.tellConnectedTx(ctx, tx, inv)
+		case models.ConnectInviteEventFailed:
+			n, err = s.tellFailedTx(ctx, tx, inv, ev.Code, ev.CreatedAt.UTC().Format(time.DateOnly))
+		}
+		return err
+	})
+	if err == nil {
+		s.Notify.Publish(ctx, n)
+	}
+	return err
+}
+
 // tellConnectedTx writes, in tx, the creator's notification and email that
 // the link connected an account. It returns the notification to publish once
 // tx commits.
@@ -90,11 +134,10 @@ func (s *Service) tellConnectedTx(ctx context.Context, tx bun.Tx, inv *models.Co
 }
 
 // tellFailedTx writes, in tx, the creator's notification and email that a
-// sign-in through the link failed with code, a failure the account's owner
-// can fix. It returns the notification to publish once tx commits.
-func (s *Service) tellFailedTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, code string) (*models.Notification, error) {
+// sign-in through the link failed with code on day, a failure the account's
+// owner can fix. It returns the notification to publish once tx commits.
+func (s *Service) tellFailedTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, code, day string) (*models.Notification, error) {
 	reason := failureReasons[code]
-	day := s.now().UTC().Format(time.DateOnly)
 	body := fmt.Sprintf("%s couldn't connect %s: %s.", whoOf(inv), PlatformLabel(inv.Platform), reason)
 	n, err := s.Notify.EmitTx(ctx, tx, inv.CreatedBy, s.spec(inv, notify.Spec{
 		Level: models.NotificationLevelWarning, Type: NotifyFailed, Title: "Connect link didn't work", Body: body,
@@ -115,10 +158,18 @@ func (s *Service) tellFailedTx(ctx context.Context, tx bun.Tx, inv *models.Conne
 	})
 }
 
-// Sweep tells each link's creator once that it expired without connecting.
-// It runs across tenants.
+// Sweep delivers the notices a link's creator is still owed (one that
+// failed right after its outcome is retried here), then tells each link's
+// creator once that it expired without connecting. It runs across tenants.
 func (s *Service) Sweep(ctx context.Context) error {
 	ctx = tenantctx.WithSystem(ctx)
+	// Both parts run whatever the other's outcome: a notice that keeps
+	// failing mustn't hold up expiry notices.
+	return errors.Join(s.deliverPendingNotices(ctx), s.tellAllExpired(ctx))
+}
+
+// tellAllExpired tells the creator of every link that expired unused, once.
+func (s *Service) tellAllExpired(ctx context.Context) error {
 	now := s.now()
 	for {
 		invs, err := s.Invites.ListExpiredToNotify(ctx, now, sweepBatch)
@@ -134,6 +185,22 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+// deliverPendingNotices delivers one batch of pending notices. A notice that
+// fails again stays pending for the next sweep without holding up the rest.
+func (s *Service) deliverPendingNotices(ctx context.Context) error {
+	evs, err := s.Invites.ListPendingNotices(ctx, sweepBatch)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for i := range evs {
+		if err := s.deliverNotice(tenantctx.With(ctx, evs[i].TenantID), &evs[i]); err != nil {
+			errs = append(errs, fmt.Errorf("notice %s: %w", evs[i].ID, err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // EmailBounced records that the send-th email sending a link to its

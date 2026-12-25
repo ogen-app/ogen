@@ -477,17 +477,26 @@ func (s *Service) emailTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInv
 
 // addEventTx appends an entry to inv's timeline.
 func (s *Service) addEventTx(ctx context.Context, db bun.IDB, inv *models.ConnectInvite, typ, code string, data map[string]any) error {
-	id, err := models.NewID()
+	ev, err := s.newEvent(inv, typ, code, data)
 	if err != nil {
 		return err
+	}
+	return s.Invites.AddEventTx(ctx, db, ev)
+}
+
+// newEvent builds an entry of inv's timeline.
+func (s *Service) newEvent(inv *models.ConnectInvite, typ, code string, data map[string]any) (*models.ConnectInviteEvent, error) {
+	id, err := models.NewID()
+	if err != nil {
+		return nil, err
 	}
 	ev := &models.ConnectInviteEvent{ID: id, InviteID: inv.ID, TenantID: inv.TenantID, Type: typ, Code: code, CreatedAt: s.now()}
 	if data != nil {
 		if ev.Data, err = json.Marshal(data); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return s.Invites.AddEventTx(ctx, db, ev)
+	return ev, nil
 }
 
 // publish tells the workspace's open screens that a link changed.

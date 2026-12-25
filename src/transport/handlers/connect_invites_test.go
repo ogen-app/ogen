@@ -679,26 +679,49 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
 		})
 
-		It("records a connect only with the creator's notice, so a failed write can be retried", func() {
-			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter"})
+		It("records an outcome even when telling the creator fails, and the sweep tells them once", func() {
+			pending := func(id string) int {
+				GinkgoHelper()
+				n, err := db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).Where("invite_id = ?", id).Where("notice_pending").Count(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				return n
+			}
+			day := time.Now().UTC().Format(time.DateOnly)
+
+			// A connect, with the result email failing to queue.
+			connected, link := create(ownerCookie, fiber.Map{"platform": "twitter"})
 			start(tokenOf(link))
-			cn := lastSession()
-			q := url.Values{"ogen_cn": {cn}, "accountId": {"acc_x2"}}
-
 			emails.failResults = true
-			resp, err := app.Test(httptest.NewRequest("GET", "/api/integrations/zernio/connect/callback?"+q.Encode(), nil))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.StatusCode).To(Equal(fiber.StatusInternalServerError))
-			Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteOpened)) // started, not connected
-			Expect(notificationTypes(inv.ID)).To(BeEmpty())
-
-			// The session is still there: reloading the callback finishes it.
-			emails.failResults = false
-			resp = callback(q)
+			resp := callback(url.Values{"ogen_cn": {lastSession()}, "accountId": {"acc_x2"}})
 			Expect(resp.Header.Get("Location")).To(Equal(link + "/done"))
-			Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteConnected))
-			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
-			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
+			Expect(get(connected.ID).Status).To(Equal(models.ConnectInviteConnected))
+			Expect(notificationTypes(connected.ID)).To(BeEmpty())
+			Expect(pending(connected.ID)).To(Equal(1))
+
+			// A failure the recipient can fix, the same way.
+			failed, failedLink := create(ownerCookie, fiber.Map{"platform": "facebook"})
+			start(tokenOf(failedLink))
+			resp = callback(url.Values{"ogen_cn": {lastSession()}, "error": {"access_denied"}, "is_user_fixable": {"true"}})
+			Expect(resp.Header.Get("Location")).To(Equal(failedLink + "?error=cancelled"))
+			start(tokenOf(failedLink))
+			resp = callback(url.Values{"ogen_cn": {lastSession()}, "error": {"reconnect_account_mismatch"}})
+			Expect(resp.Header.Get("Location")).To(Equal(failedLink + "?error=wrong_account"))
+			Expect(get(failed.ID).Status).To(Equal(models.ConnectInviteFailed))
+			Expect(notificationTypes(failed.ID)).To(BeEmpty())
+			Expect(pending(failed.ID)).To(Equal(1))
+			Expect(emails.resultKeys()).To(BeEmpty())
+
+			// Once the outbox works again, the sweep tells the creator once.
+			emails.failResults = false
+			Expect(svc.Sweep(ctx)).To(Succeed())
+			Expect(svc.Sweep(ctx)).To(Succeed())
+			Expect(notificationTypes(connected.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
+			Expect(notificationTypes(failed.ID)).To(Equal([]string{connectinvite.NotifyFailed}))
+			Expect(emails.resultKeys()).To(ConsistOf(
+				"connect_invite_connected:"+connected.ID,
+				"connect_invite_failed:"+failed.ID+":"+day,
+			))
+			Expect(pending(connected.ID) + pending(failed.ID)).To(BeZero())
 		})
 
 		It("reconnects the named account and reports a sign-in as someone else", func() {
