@@ -682,7 +682,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		It("records an outcome even when telling the creator fails, and the sweep tells them once", func() {
 			pending := func(id string) int {
 				GinkgoHelper()
-				n, err := db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).Where("invite_id = ?", id).Where("notice_pending").Count(ctx)
+				n, err := repository.CountRows(ctx, db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).Where("invite_id = ?", id).Where("notice_pending"))
 				Expect(err).NotTo(HaveOccurred())
 				return n
 			}
