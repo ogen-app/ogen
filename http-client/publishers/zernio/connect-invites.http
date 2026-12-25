@@ -67,3 +67,31 @@ POST {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}/rev
 
 ### Dismiss a revoked or expired link from the list (409 link_not_closed otherwise)
 DELETE {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}
+
+# ── Public: the account's owner, no login ───────────────────────────────────
+# The token is the part after /connect/ in the link's url. Every link that
+# can't be used answers 410 link_unavailable.
+@token = paste-the-token-here
+
+### What the link asks for (doesn't mark it opened)
+GET {{baseUrl}}/api/public/connect-invites/{{token}}
+Accept: application/json
+
+### The page rendered: mark the link opened (first call only)
+POST {{baseUrl}}/api/public/connect-invites/{{token}}/opened
+
+### Start signing in: open connectUrl in a browser next
+# 402 limit_reached when a new connect wouldn't fit the workspace's plan.
+POST {{baseUrl}}/api/public/connect-invites/{{token}}/start
+
+### The pages the sign-in reached (sessionId is ?c= on the /choose redirect)
+GET {{baseUrl}}/api/public/connect-invites/{{token}}/pending/{{sessionId}}
+Accept: application/json
+
+### Connect the picked page
+POST {{baseUrl}}/api/public/connect-invites/{{token}}/pending/{{sessionId}}/select
+Content-Type: application/json
+
+{
+  "targetId": "page-id-from-options"
+}

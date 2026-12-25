@@ -28,6 +28,9 @@ type connectInvites struct {
 	users         repository.UserRepository
 	tenantLimiter *keyedRateLimiter
 	ipLimiter     *keyedRateLimiter
+	// readLimiter and startLimiter throttle the public link endpoints per IP.
+	readLimiter  *keyedRateLimiter
+	startLimiter *keyedRateLimiter
 }
 
 // WithConnectInvites turns on the connect-link endpoints: owners send a link,
@@ -38,6 +41,8 @@ func (h *ZernioHandler) WithConnectInvites(svc *connectinvite.Service, users rep
 		users:         users,
 		tenantLimiter: newKeyedRateLimiter(connectInvitePerTenant, connectInviteWindow),
 		ipLimiter:     newKeyedRateLimiter(connectInvitePerIP, connectInviteWindow),
+		readLimiter:   newKeyedRateLimiter(connectInvitePublicReads, connectInvitePublicSpan),
+		startLimiter:  newKeyedRateLimiter(connectInvitePublicStart, connectInvitePublicSpan),
 	}
 	return h
 }

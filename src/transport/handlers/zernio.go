@@ -133,6 +133,9 @@ func (h *ZernioHandler) Register(app *fiber.App) {
 	// not survive the cross-site redirect. It authenticates via the unguessable
 	// connect-session id (ogen_cn) instead.
 	app.Get("/api/integrations/zernio/connect/callback", h.ConnectCallback)
+	// A connect link's recipient has no Ogen login; the link's token is the
+	// capability.
+	h.registerPublicConnectInvites(app)
 
 	g := app.Group("/api/integrations/zernio", h.auth)
 	g.Get("/platforms", h.ListPlatforms)
@@ -344,7 +347,7 @@ func (h *ZernioHandler) CreateConnectLink(c *fiber.Ctx) error {
 		SessionTTL:     connectSessionTTL,
 		FastPollWindow: fastPollWindow,
 	}
-	link, err := svc.Create(reqCtx(c), req.Platform, req.ReturnTo)
+	link, err := svc.Create(reqCtx(c), connectlink.Request{Platform: req.Platform, ReturnTo: req.ReturnTo})
 	if err != nil {
 		return connectLinkError(err)
 	}

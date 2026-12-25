@@ -80,6 +80,12 @@ func (h *ZernioHandler) ConnectCallback(c *fiber.Ctx) error {
 	// without our session, so the opaque id is the capability that re-scopes us.
 	ctx := tenantctx.With(reqCtx(c), sess.TenantID)
 
+	// A connect link's recipient has no Ogen login, so a sign-in started
+	// from a link answers on the link's public pages.
+	if sess.InviteID != "" {
+		return h.inviteCallback(c, ctx, sess)
+	}
+
 	// Defense in depth: the profile Zernio echoes back must match the session's.
 	if pid := c.Query("profileId"); pid != "" && pid != sess.ProfileID {
 		slog.WarnContext(ctx, "connect callback profile mismatch",
@@ -316,7 +322,9 @@ func (h *ZernioHandler) loadPendingForTenant(c *fiber.Ctx) (*models.ZernioConnec
 		return nil, notFound(err, "connection_not_found")
 	}
 	tenantID, ok := tenantctx.From(reqCtx(c))
-	if !ok || sess.TenantID != tenantID || sess.Status != models.ZernioConnectStatusAwaitingSelection {
+	// A sign-in started from a connect link finishes on the link's picker,
+	// which closes the link.
+	if !ok || sess.TenantID != tenantID || sess.Status != models.ZernioConnectStatusAwaitingSelection || sess.InviteID != "" {
 		return nil, fiber.NewError(fiber.StatusNotFound, "connection_not_found")
 	}
 	return sess, nil
