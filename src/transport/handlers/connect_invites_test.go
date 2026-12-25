@@ -833,7 +833,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			mu.Lock()
 			Expect(connectSeen).To(HaveLen(1))
 			mu.Unlock()
-			n, err := db.NewSelect().Model((*models.ZernioConnectSession)(nil)).Where("invite_id = ?", inv.ID).Count(ctx)
+			n, err := repository.CountRows(ctx, db.NewSelect().Model((*models.ZernioConnectSession)(nil)).Where("invite_id = ?", inv.ID))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(n).To(Equal(1))
 
