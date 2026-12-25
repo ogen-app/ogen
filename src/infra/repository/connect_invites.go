@@ -27,14 +27,20 @@ type ConnectInviteRepository interface {
 	// List returns the tenant's links, newest first. Without all it leaves out
 	// dismissed links and links closed for more than 30 days.
 	List(ctx context.Context, tenantID string, all bool, now time.Time) ([]models.ConnectInvite, error)
+	// LockRecipientTx holds, until tx ends, the lock every write that can make
+	// a link to email for platform usable takes first, so the check for an
+	// existing usable link and the write that follows it can't interleave.
+	LockRecipientTx(ctx context.Context, tx bun.Tx, tenantID, platform, email string) error
+	// LockTx reads the link for update.
+	LockTx(ctx context.Context, tx bun.Tx, tenantID, id string) (*models.ConnectInvite, error)
 	// FindUsableTx returns the tenant's still-usable link for platform sent to
-	// email, or sql.ErrNoRows.
-	FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email string, now time.Time) (*models.ConnectInvite, error)
+	// email other than excludeID, or sql.ErrNoRows.
+	FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email, excludeID string, now time.Time) (*models.ConnectInvite, error)
 	// RevokeTx revokes a link that isn't closed. It reports whether it did.
 	RevokeTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) (bool, error)
-	// Extend moves a link's expiry to expiresAt unless the link is closed. It
-	// reports whether it did.
-	Extend(ctx context.Context, tenantID, id string, expiresAt time.Time) (bool, error)
+	// ExtendTx moves a link's expiry to expiresAt unless the link is closed,
+	// and lists it again if it was dismissed. It reports whether it did.
+	ExtendTx(ctx context.Context, db bun.IDB, tenantID, id string, expiresAt time.Time) (bool, error)
 	// MarkEmailedTx counts one more email of the link to its recipient and
 	// returns the new count.
 	MarkEmailedTx(ctx context.Context, db bun.IDB, tenantID, id string) (int, error)
@@ -105,10 +111,29 @@ func (r *connectInviteRepository) List(ctx context.Context, tenantID string, all
 	return out, nil
 }
 
-func (r *connectInviteRepository) FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email string, now time.Time) (*models.ConnectInvite, error) {
+func (r *connectInviteRepository) LockRecipientTx(ctx context.Context, tx bun.Tx, tenantID, platform, email string) error {
+	_, err := tx.NewRaw("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+		"connect_invite:"+tenantID+":"+platform+":"+email).Exec(ctx)
+	return err
+}
+
+func (r *connectInviteRepository) LockTx(ctx context.Context, tx bun.Tx, tenantID, id string) (*models.ConnectInvite, error) {
+	inv := new(models.ConnectInvite)
+	if err := tx.NewSelect().Model(inv).
+		Where("ci.id = ?", id).
+		Where("ci.tenant_id = ?", tenantID).
+		For("UPDATE").
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+func (r *connectInviteRepository) FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email, excludeID string, now time.Time) (*models.ConnectInvite, error) {
 	inv := new(models.ConnectInvite)
 	if err := db.NewSelect().Model(inv).
 		Where("ci.tenant_id = ?", tenantID).
+		Where("ci.id <> ?", excludeID).
 		Where("ci.platform = ?", platform).
 		Where("ci.recipient_email = ?", email).
 		Where("ci.status NOT IN (?)", bun.List([]string{models.ConnectInviteConnected, models.ConnectInviteRevoked})).
@@ -132,12 +157,14 @@ func (r *connectInviteRepository) RevokeTx(ctx context.Context, db bun.IDB, tena
 	return affectedOne(res, err)
 }
 
-func (r *connectInviteRepository) Extend(ctx context.Context, tenantID, id string, expiresAt time.Time) (bool, error) {
-	res, err := notClosed(r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+func (r *connectInviteRepository) ExtendTx(ctx context.Context, db bun.IDB, tenantID, id string, expiresAt time.Time) (bool, error) {
+	res, err := notClosed(db.NewUpdate().Model((*models.ConnectInvite)(nil)).
 		Set("expires_at = ?", expiresAt).
 		// A link extended after it ran out may expire again, and owes its
-		// expiry notification again.
+		// expiry notification again; one dismissed while expired works again,
+		// so it is listed again.
 		Set("expired_notified_at = NULL").
+		Set("dismissed_at = NULL").
 		Set("updated_at = ?", time.Now().UTC()).
 		Where("id = ?", id).
 		Where("tenant_id = ?", tenantID)).

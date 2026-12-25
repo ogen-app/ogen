@@ -316,7 +316,7 @@ func (h *ZernioHandler) ResendConnectInvite(c *fiber.Ctx) error {
 
 // ExtendConnectInvite godoc
 // @Summary      Extend a connect link
-// @Description  Owner-only. Moves the link's expiry the given days later, counted from now or from its expiry when that is later, and never past 30 days from now. An expired link becomes usable again.
+// @Description  Owner-only. Moves the link's expiry the given days later, counted from now or from its expiry when that is later, and never past 30 days from now. An expired link becomes usable again and is listed again if it was dismissed, unless its recipient has been sent another usable link for the platform since (409 pending_invite_exists with inviteId).
 // @Tags         zernio
 // @Accept       json
 // @Produce      json
@@ -327,7 +327,7 @@ func (h *ZernioHandler) ResendConnectInvite(c *fiber.Ctx) error {
 // @Failure      400   {object}  map[string]string  "invalid days"
 // @Failure      403   {object}  map[string]string  "owner role required"
 // @Failure      404   {object}  map[string]string  "connect_invite_not_found"
-// @Failure      409   {object}  map[string]string  "link_closed"
+// @Failure      409   {object}  map[string]string  "link_closed or pending_invite_exists"
 // @Router       /api/integrations/zernio/connect-invites/{id}/extend [post]
 func (h *ZernioHandler) ExtendConnectInvite(c *fiber.Ctx) error {
 	caller, err := requireOwner(c, h.invites.users)
