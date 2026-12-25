@@ -47,6 +47,11 @@ const (
 	// KeyConnectInvite sends a connect link to whoever owns a social
 	// account, on behalf of the workspace owner who created it.
 	KeyConnectInvite = "connect_invite"
+	// KeyConnectInviteConnected / KeyConnectInviteFailed tell a link's creator
+	// it connected an account, or that a sign-in through it failed for a
+	// reason the account's owner can fix.
+	KeyConnectInviteConnected = "connect_invite_connected"
+	KeyConnectInviteFailed    = "connect_invite_failed"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -132,6 +137,18 @@ type Data struct {
 	// the tenant_invite template drops its block when empty. InviteURL and
 	// ExpiresAt carry the signup link and its expiry date.
 	Message string
+	// RecipientName / Reason / DetailsURL feed the connect-link result
+	// emails to the link's creator: who the link was for, why a sign-in
+	// failed, and the link in Settings. Platform, AccountName and ExpiresAt
+	// carry the rest.
+	RecipientName string
+	Reason        string
+	DetailsURL    string
+	// AskOwnerURL / ConnectedByName feed connection_expiring's second button:
+	// the Settings link that sends the account's owner a reconnect link, and
+	// who connected the account through a link (empty when unknown).
+	AskOwnerURL     string
+	ConnectedByName string
 }
 
 //go:embed defaults/*.tmpl
@@ -183,6 +200,12 @@ const (
 	varLinkExpiresAt   = "The date the link stops working, e.g. 8 November 2026."
 	varLinkNote        = "The sender's optional note (empty when none)."
 	varReconnectName   = "The account to reconnect; empty for a link that connects a new account."
+	varLinkRecipient   = "Who the link was for, as the sender named them (empty when unnamed)."
+	varLinkAccount     = "The account the link connected (connected) or would renew (failed; empty for a new connect)."
+	varLinkReason      = "Why the sign-in failed, as a sentence, e.g. \"they signed in as a different account\"."
+	varLinkDetailsURL  = "The link in Workspace Settings."
+	varAskOwnerURL     = "Settings link that sends the account's owner a link to reconnect it."
+	varConnectedBy     = "Who connected the account through a connect link; empty when unknown."
 )
 
 // transactionalVars / marketingVars build the per-template variable doc sets.
@@ -250,6 +273,23 @@ func connectInviteVars() models.StringMap {
 
 const connectInviteSubject = `[[ if .AccountName ]][[ .InviterName ]] asks you to reconnect [[ .AccountName ]] on [[ .Platform ]][[ else ]][[ .InviterName ]] asks you to connect [[ .Platform ]] to [[ .WorkspaceName ]][[ end ]]`
 
+// connectInviteResultVars documents the connect_invite_connected and
+// connect_invite_failed placeholders. The recipient is the link's creator.
+func connectInviteResultVars() models.StringMap {
+	m := transactionalVars()
+	m["Platform"] = varPlatform
+	m["RecipientName"] = varLinkRecipient
+	m["AccountName"] = varLinkAccount
+	m["Reason"] = varLinkReason
+	m["ExpiresAt"] = varLinkExpiresAt
+	m["DetailsURL"] = varLinkDetailsURL
+	return m
+}
+
+const connectInviteConnectedSubject = `[[ if .RecipientName ]][[ .RecipientName ]] connected[[ else ]]Connected:[[ end ]] [[ if .AccountName ]][[ .AccountName ]] on [[ end ]][[ .Platform ]]`
+
+const connectInviteFailedSubject = `[[ if .RecipientName ]][[ .RecipientName ]] couldn't connect [[ .Platform ]][[ else ]]Your [[ .Platform ]] connect link didn't work[[ end ]]`
+
 // connectionExpiringVars documents the connection_expiring template's
 // placeholders: the standard transactional set plus the account /
 // platform / stage / expiry details and the reconnect deep link.
@@ -261,6 +301,8 @@ func connectionExpiringVars() models.StringMap {
 	m["ExpiresAt"] = varExpiresAt
 	m["ExpiresIn"] = varExpiresIn
 	m["ReconnectURL"] = varReconnectURL
+	m["AskOwnerURL"] = varAskOwnerURL
+	m["ConnectedByName"] = varConnectedBy
 	return m
 }
 
@@ -362,6 +404,8 @@ var defaultSpecs = []defaultSpec{
 	{KeyFeedbackStatus, models.EmailKindTransactional, feedbackStatusSubject, feedbackVars()},
 	{KeyFeedbackReply, models.EmailKindTransactional, feedbackReplySubject, feedbackVars()},
 	{KeyConnectInvite, models.EmailKindTransactional, connectInviteSubject, connectInviteVars()},
+	{KeyConnectInviteConnected, models.EmailKindTransactional, connectInviteConnectedSubject, connectInviteResultVars()},
+	{KeyConnectInviteFailed, models.EmailKindTransactional, connectInviteFailedSubject, connectInviteResultVars()},
 }
 
 // Defaults returns the built-in default templates, reading each body from the
