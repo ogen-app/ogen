@@ -171,7 +171,6 @@ func registerIntegrationRoutes(app *fiber.App, d *deps) {
 			Accounts:   r.socialAccountRepo,
 			Tenants:    r.tenantRepo,
 			Users:      r.userRepo,
-			Sessions:   r.zernioConnectSessionRepo,
 			Sealer:     d.cipher,
 			AppBaseURL: d.cfg.AppBaseURL,
 			Emails:     d.enqueuer,

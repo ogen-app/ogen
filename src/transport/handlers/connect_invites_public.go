@@ -191,27 +191,86 @@ func (h *ZernioHandler) StartConnectInvite(c *fiber.Ctx) error {
 		return tooManyRequests(c, retryAfter, "rate_limited")
 	}
 
+	// A link has one sign-in at a time: on a platform with no selection step
+	// every finished sign-in creates an account, so a second start hands
+	// back the sign-in already under way instead of opening another.
+	var connectURL string
+	minted := false
+	err = h.invites.svc.Exclusive(ctx, inv, func(ctx context.Context) error {
+		if u := h.liveSignIn(ctx, inv); u != "" {
+			connectURL = u
+			return nil
+		}
+		u, err := h.mintSignIn(ctx, inv)
+		connectURL, minted = u, err == nil
+		return err
+	})
+	if err != nil {
+		return startError(ctx, inv, err)
+	}
+	if minted {
+		slog.InfoContext(ctx, "connect invite sign-in started", logging.AttrComponent, "zernio",
+			"platform", inv.Platform, "invite", inv.ID, "url", redactConnectURL(connectURL))
+		hold.dispatch(ctx)
+		if err := h.invites.svc.SignInStarted(ctx, inv); err != nil {
+			return err
+		}
+	}
+	return c.JSON(startConnectInviteResponse{ConnectURL: connectURL})
+}
+
+// liveSignIn is the sign-in link of the link's session still waiting for
+// the platform, or "".
+func (h *ZernioHandler) liveSignIn(ctx context.Context, inv *models.ConnectInvite) string {
+	sess, err := h.connectSessions.LiveSignInForInvite(ctx, inv.ID, time.Now().UTC())
+	if err != nil || len(sess.SealedSecrets) == 0 {
+		return ""
+	}
+	secrets, err := h.openSecrets(sess.SealedSecrets)
+	if err != nil {
+		return ""
+	}
+	return secrets.AuthURL
+}
+
+// mintSignIn opens a connect session for the link and returns its sign-in
+// link, kept sealed on the session.
+func (h *ZernioHandler) mintSignIn(ctx context.Context, inv *models.ConnectInvite) (string, error) {
 	link, err := h.connectLinks().Create(ctx, connectlink.Request{
 		Platform: inv.Platform, InviteID: inv.ID, ReconnectAccountID: inv.ReconnectAccountID,
 	})
 	if err != nil {
-		if errors.Is(err, connectlink.ErrDegraded) {
-			return fiber.NewError(fiber.StatusServiceUnavailable, "degraded")
-		}
-		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
-			slog.WarnContext(ctx, "connect invite link failed", logging.AttrComponent, "zernio",
-				"platform", inv.Platform, "status", apiErr.Status, "reason", apiErr.Message)
-			return fiber.NewError(fiber.StatusServiceUnavailable, "degraded")
-		}
-		return err
+		return "", err
 	}
-	slog.InfoContext(ctx, "connect invite sign-in started", logging.AttrComponent, "zernio",
-		"platform", inv.Platform, "invite", inv.ID, "url", redactConnectURL(link.URL))
-	hold.dispatch(ctx)
-	if err := h.invites.svc.SignInStarted(ctx, inv); err != nil {
-		return err
+	sealed, err := h.sealSecrets(connectSecrets{AuthURL: link.URL})
+	if err != nil {
+		return "", err
 	}
-	return c.JSON(startConnectInviteResponse{ConnectURL: link.URL})
+	sess, err := h.connectSessions.GetLive(ctx, link.SessionID, time.Now().UTC())
+	if err != nil {
+		return "", err
+	}
+	sess.SealedSecrets = sealed
+	if err := h.connectSessions.Update(ctx, sess); err != nil {
+		return "", err
+	}
+	return link.URL, nil
+}
+
+// startError maps a failed start onto its response.
+func startError(ctx context.Context, inv *models.ConnectInvite, err error) error {
+	if errors.Is(err, connectinvite.ErrUnavailable) {
+		return fiber.NewError(fiber.StatusGone, linkUnavailable)
+	}
+	if errors.Is(err, connectlink.ErrDegraded) {
+		return fiber.NewError(fiber.StatusServiceUnavailable, "degraded")
+	}
+	if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
+		slog.WarnContext(ctx, "connect invite link failed", logging.AttrComponent, "zernio",
+			"platform", inv.Platform, "status", apiErr.Status, "reason", apiErr.Message)
+		return fiber.NewError(fiber.StatusServiceUnavailable, "degraded")
+	}
+	return err
 }
 
 // GetConnectInvitePending godoc
