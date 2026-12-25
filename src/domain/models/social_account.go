@@ -72,6 +72,11 @@ type SocialAccount struct {
 	// successful publish or a re-connect clears it; the health sweep leaves it.
 	PublishIssue   string     `bun:"publish_issue,nullzero"    json:"publish_issue,omitempty"`
 	PublishIssueAt *time.Time `bun:"publish_issue_at,nullzero" json:"publish_issue_at,omitempty"`
+
+	// ConnectedViaInviteID is the connect link the account was connected
+	// through, empty when someone in the workspace connected it. Kept out of
+	// the reconciler's upsert set.
+	ConnectedViaInviteID string `bun:"connected_via_invite_id,nullzero" json:"-"`
 }
 
 // Telegram chat types, as Zernio reports them.

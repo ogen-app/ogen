@@ -1,0 +1,191 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/uptrace/bun"
+
+	"github.com/ogen-app/ogen/src/domain/models"
+)
+
+// connectInviteClosedAfter is how long a closed link (connected, revoked or
+// expired) stays in the owner's default list.
+const connectInviteClosedAfter = 30 * 24 * time.Hour
+
+// ConnectInviteRepository persists connect links and their timelines. It is
+// not tenant-scoped at the query layer: the public pages find a link by its
+// token hash before a tenant is known. Every owner method takes the tenant and
+// filters on it.
+type ConnectInviteRepository interface {
+	// CreateTx inserts a link. TenantID must be set on the model.
+	CreateTx(ctx context.Context, db bun.IDB, inv *models.ConnectInvite) error
+	// GetByHash returns the link whose token hashes to hash, or sql.ErrNoRows.
+	GetByHash(ctx context.Context, hash string) (*models.ConnectInvite, error)
+	// Get returns the tenant's link by id, or sql.ErrNoRows.
+	Get(ctx context.Context, tenantID, id string) (*models.ConnectInvite, error)
+	// List returns the tenant's links, newest first. Without all it leaves out
+	// dismissed links and links closed for more than 30 days.
+	List(ctx context.Context, tenantID string, all bool, now time.Time) ([]models.ConnectInvite, error)
+	// FindUsableTx returns the tenant's still-usable link for platform sent to
+	// email, or sql.ErrNoRows.
+	FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email string, now time.Time) (*models.ConnectInvite, error)
+	// RevokeTx revokes a link that isn't closed. It reports whether it did.
+	RevokeTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) (bool, error)
+	// Extend moves a link's expiry to expiresAt unless the link is closed. It
+	// reports whether it did.
+	Extend(ctx context.Context, tenantID, id string, expiresAt time.Time) (bool, error)
+	// MarkEmailedTx counts one more email of the link to its recipient and
+	// returns the new count.
+	MarkEmailedTx(ctx context.Context, db bun.IDB, tenantID, id string) (int, error)
+	// Dismiss hides a revoked or expired link from the default list. It
+	// reports whether it did.
+	Dismiss(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
+	// AddEventTx appends an entry to a link's timeline.
+	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
+	// ListEvents returns a link's timeline, oldest first.
+	ListEvents(ctx context.Context, tenantID, inviteID string) ([]models.ConnectInviteEvent, error)
+}
+
+type connectInviteRepository struct {
+	db *bun.DB
+}
+
+func NewConnectInviteRepository(db *bun.DB) ConnectInviteRepository {
+	return &connectInviteRepository{db: db}
+}
+
+// notClosed keeps a write to links that can still change.
+func notClosed(q *bun.UpdateQuery) *bun.UpdateQuery {
+	return q.Where("status NOT IN (?)", bun.List([]string{models.ConnectInviteConnected, models.ConnectInviteRevoked}))
+}
+
+func (r *connectInviteRepository) CreateTx(ctx context.Context, db bun.IDB, inv *models.ConnectInvite) error {
+	_, err := db.NewInsert().Model(inv).Exec(ctx)
+	return err
+}
+
+func (r *connectInviteRepository) GetByHash(ctx context.Context, hash string) (*models.ConnectInvite, error) {
+	inv := new(models.ConnectInvite)
+	if err := r.db.NewSelect().Model(inv).Where("ci.token_hash = ?", hash).Scan(ctx); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+func (r *connectInviteRepository) Get(ctx context.Context, tenantID, id string) (*models.ConnectInvite, error) {
+	inv := new(models.ConnectInvite)
+	if err := r.db.NewSelect().Model(inv).
+		Where("ci.id = ?", id).
+		Where("ci.tenant_id = ?", tenantID).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+func (r *connectInviteRepository) List(ctx context.Context, tenantID string, all bool, now time.Time) ([]models.ConnectInvite, error) {
+	var out []models.ConnectInvite
+	q := r.db.NewSelect().Model(&out).
+		Where("ci.tenant_id = ?", tenantID).
+		OrderExpr("ci.created_at DESC, ci.id DESC")
+	if !all {
+		cutoff := now.Add(-connectInviteClosedAfter)
+		q = q.Where("ci.dismissed_at IS NULL").
+			// A closed link stays listed for 30 days after it closed: from when
+			// it connected, was revoked, or expired.
+			Where("NOT (CASE ci.status"+
+				" WHEN 'connected' THEN coalesce(ci.used_at, ci.updated_at) < ?"+
+				" WHEN 'revoked' THEN coalesce(ci.revoked_at, ci.updated_at) < ?"+
+				" ELSE ci.expires_at < ? END)", cutoff, cutoff, cutoff)
+	}
+	if err := q.Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *connectInviteRepository) FindUsableTx(ctx context.Context, db bun.IDB, tenantID, platform, email string, now time.Time) (*models.ConnectInvite, error) {
+	inv := new(models.ConnectInvite)
+	if err := db.NewSelect().Model(inv).
+		Where("ci.tenant_id = ?", tenantID).
+		Where("ci.platform = ?", platform).
+		Where("ci.recipient_email = ?", email).
+		Where("ci.status NOT IN (?)", bun.List([]string{models.ConnectInviteConnected, models.ConnectInviteRevoked})).
+		Where("ci.expires_at > ?", now).
+		OrderExpr("ci.created_at DESC").
+		Limit(1).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return inv, nil
+}
+
+func (r *connectInviteRepository) RevokeTx(ctx context.Context, db bun.IDB, tenantID, id string, now time.Time) (bool, error) {
+	res, err := notClosed(db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("status = ?", models.ConnectInviteRevoked).
+		Set("revoked_at = ?", now).
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID)).
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) Extend(ctx context.Context, tenantID, id string, expiresAt time.Time) (bool, error) {
+	res, err := notClosed(r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("expires_at = ?", expiresAt).
+		// A link extended after it ran out may expire again, and owes its
+		// expiry notification again.
+		Set("expired_notified_at = NULL").
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID)).
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) MarkEmailedTx(ctx context.Context, db bun.IDB, tenantID, id string) (int, error) {
+	var count int
+	_, err := db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("email_sent_count = email_sent_count + 1").
+		Set("email_status = ?", models.ConnectInviteEmailSent).
+		Set("updated_at = ?", time.Now().UTC()).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID).
+		Returning("email_sent_count").
+		Exec(ctx, &count)
+	return count, err
+}
+
+func (r *connectInviteRepository) Dismiss(ctx context.Context, tenantID, id string, now time.Time) (bool, error) {
+	res, err := r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("dismissed_at = ?", now).
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID).
+		Where("dismissed_at IS NULL").
+		WhereGroup(" AND ", func(q *bun.UpdateQuery) *bun.UpdateQuery {
+			return q.Where("status = ?", models.ConnectInviteRevoked).
+				WhereOr("status <> ? AND expires_at <= ?", models.ConnectInviteConnected, now)
+		}).
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error {
+	_, err := db.NewInsert().Model(ev).Exec(ctx)
+	return err
+}
+
+func (r *connectInviteRepository) ListEvents(ctx context.Context, tenantID, inviteID string) ([]models.ConnectInviteEvent, error) {
+	var out []models.ConnectInviteEvent
+	if err := r.db.NewSelect().Model(&out).
+		Where("cie.invite_id = ?", inviteID).
+		Where("cie.tenant_id = ?", tenantID).
+		OrderExpr("cie.created_at ASC, cie.id ASC").
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

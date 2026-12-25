@@ -49,6 +49,7 @@ type ZernioConnectSession struct {
 	Platform      string          `bun:"platform,notnull"                             json:"platform"`
 	Status        string          `bun:"status,notnull"                               json:"status"`
 	ReturnTo      string          `bun:"return_to,notnull,default:''"                 json:"-"` // where the callback sends the browser back to
+	InviteID      string          `bun:"invite_id,nullzero"                           json:"-"` // the connect link that started it; empty for an in-app connect
 	SealedSecrets []byte          `bun:"sealed_secrets,nullzero"                      json:"-"`
 	Options       json.RawMessage `bun:"options,type:jsonb,nullzero"                  json:"-"`
 	CreatedAt     time.Time       `bun:"created_at,notnull,default:current_timestamp" json:"created_at"`
