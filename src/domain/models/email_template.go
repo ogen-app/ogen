@@ -1,6 +1,8 @@
 package models
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -42,4 +44,13 @@ type EmailTemplate struct {
 	Variables StringMap `bun:"variables,nullzero,notnull,type:jsonb,default:'{}'" json:"variables"`
 	Version   int       `bun:"version,notnull,default:1"                          json:"version"`
 	UpdatedAt time.Time `bun:"updated_at,nullzero,notnull,default:current_timestamp" json:"updated_at"`
+}
+
+// EmailTemplateCopyHash identifies a template's copy: the hex sha256 of its
+// subject, html and text joined by the unit separator (0x1f), which Postgres
+// text can hold where it can't hold NUL. The email_templates repository
+// computes the same hash in SQL.
+func EmailTemplateCopyHash(subject, html, text string) string {
+	sum := sha256.Sum256([]byte(subject + "\x1f" + html + "\x1f" + text))
+	return hex.EncodeToString(sum[:])
 }

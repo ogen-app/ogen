@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 
@@ -137,16 +136,7 @@ var _ = Describe("PostAttachmentsHandler video presign/finalize", Ordered, func(
 	BeforeEach(func() {
 		mediaBytes = 0
 		app = fiber.New(fiber.Config{
-			ErrorHandler: func(c *fiber.Ctx, err error) error {
-				if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); ok {
-					return c.Status(fiber.StatusPaymentRequired).JSON(fiber.Map{"error": "entitlement_exceeded", "feature": qe.Key})
-				}
-				code := fiber.StatusInternalServerError
-				if fe, ok := errors.AsType[*fiber.Error](err); ok {
-					code = fe.Code
-				}
-				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-			},
+			ErrorHandler: quotaErrorHandler,
 		})
 		userRepo := repository.NewUserRepository(db)
 		sessionRepo := repository.NewSessionRepository(db)

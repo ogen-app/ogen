@@ -83,7 +83,10 @@ func (f *fakeTemplateRepo) InsertIfAbsent(context.Context, *models.EmailTemplate
 	return false, nil
 }
 func (f *fakeTemplateRepo) SyncVariables(context.Context, string, models.StringMap) error { return nil }
-func (f *fakeTemplateRepo) List(context.Context) ([]models.EmailTemplate, error)          { return nil, nil }
+func (f *fakeTemplateRepo) ReplaceDefault(context.Context, *models.EmailTemplate, []string) (bool, error) {
+	return false, nil
+}
+func (f *fakeTemplateRepo) List(context.Context) ([]models.EmailTemplate, error) { return nil, nil }
 
 // fakeSuppRepo mirrors the real SQL gate: marketing is blocked by any entry;
 // transactional is blocked only by an `all`-scope entry.
