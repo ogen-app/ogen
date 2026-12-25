@@ -47,10 +47,22 @@ type Link struct {
 	ExpiresAt time.Time
 }
 
-// Create issues a connect link for platform whose callback returns the browser
-// to returnTo (a models.ZernioConnectReturn* value). Errors are ErrDegraded,
+// Request is a connect link to issue.
+type Request struct {
+	Platform string
+	// ReturnTo is where the callback returns the browser to, a
+	// models.ZernioConnectReturn* value.
+	ReturnTo string
+	// InviteID is the connect link a person without an Ogen login started
+	// this from; the callback then answers on the link's public pages.
+	InviteID string
+	// ReconnectAccountID renews that account instead of adding one.
+	ReconnectAccountID string
+}
+
+// Create issues a connect link for the tenant in ctx. Errors are ErrDegraded,
 // ErrNoTenant, a *zernio.APIError from the link request, or a store failure.
-func (s *Service) Create(ctx context.Context, platform, returnTo string) (*Link, error) {
+func (s *Service) Create(ctx context.Context, r Request) (*Link, error) {
 	profileID, err := s.ensureProfile(ctx)
 	if err != nil {
 		return nil, err
@@ -62,11 +74,13 @@ func (s *Service) Create(ctx context.Context, platform, returnTo string) (*Link,
 		return nil, ErrDegraded
 	}
 
-	sessionID, now, err := s.openSession(ctx, profileID, platform, returnTo)
+	sessionID, now, err := s.openSession(ctx, profileID, r)
 	if err != nil {
 		return nil, err
 	}
-	url, err := s.Integration.Client.CreateConnectLink(ctx, profileID, platform, s.CallbackURL(sessionID))
+	url, err := s.Integration.Client.CreateConnectLinkFor(ctx, zernio.ConnectLinkRequest{
+		ProfileID: profileID, Platform: r.Platform, RedirectURL: s.CallbackURL(sessionID), ReconnectAccountID: r.ReconnectAccountID,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +142,7 @@ func (s *Service) ensureProfile(ctx context.Context) (string, error) {
 // cross-site redirect through Zernio); it also holds the pending selection
 // when a platform has 2+ targets. It returns the session id and its creation
 // time.
-func (s *Service) openSession(ctx context.Context, profileID, platform, returnTo string) (string, time.Time, error) {
+func (s *Service) openSession(ctx context.Context, profileID string, r Request) (string, time.Time, error) {
 	tenantID, ok := tenantctx.From(ctx)
 	if !ok {
 		return "", time.Time{}, ErrNoTenant
@@ -142,8 +156,9 @@ func (s *Service) openSession(ctx context.Context, profileID, platform, returnTo
 		ID:        sessionID,
 		TenantID:  tenantID,
 		ProfileID: profileID,
-		Platform:  platform,
-		ReturnTo:  returnTo,
+		Platform:  r.Platform,
+		ReturnTo:  r.ReturnTo,
+		InviteID:  r.InviteID,
 		Status:    models.ZernioConnectStatusPendingAuth,
 		CreatedAt: now,
 		UpdatedAt: now,

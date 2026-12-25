@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -263,6 +264,37 @@ func TestCreateConnectLinkOmitsRedirectURLWhenUnset(t *testing.T) {
 		if k == "redirect_url" {
 			t.Fatalf("redirect_url was sent without being configured (keys=%v)", redirectKeys)
 		}
+	}
+}
+
+func TestCreateConnectLinkForReconnectsAnAccount(t *testing.T) {
+	stub := newStubServer()
+	defer stub.Close()
+	var query url.Values
+	stub.handle("GET", "/connect/facebook", func(w http.ResponseWriter, r *http.Request) {
+		query = r.URL.Query()
+		jsonResponse(http.StatusOK, map[string]string{"authUrl": "https://zernio.com/oauth/facebook?token=t"})(w, r)
+	})
+
+	c := NewClient(StaticKey("test-key"), stub.URL, ClientOpts{Timeout: time.Second})
+	if _, err := c.CreateConnectLinkFor(t.Context(), ConnectLinkRequest{
+		ProfileID: "p_test", Platform: "facebook", RedirectURL: "https://app.example.com/cb", ReconnectAccountID: "acc_1",
+	}); err != nil {
+		t.Fatalf("CreateConnectLinkFor: %v", err)
+	}
+	if got := query.Get("reconnectAccountId"); got != "acc_1" {
+		t.Errorf("reconnectAccountId: got %q want acc_1", got)
+	}
+	if query.Get("headless") != "true" || query.Get("redirect_url") != "https://app.example.com/cb" {
+		t.Errorf("headless/redirect_url not kept: %v", query)
+	}
+
+	// A plain connect sends no reconnectAccountId.
+	if _, err := c.CreateConnectLink(t.Context(), "p_test", "facebook", ""); err != nil {
+		t.Fatalf("CreateConnectLink: %v", err)
+	}
+	if query.Has("reconnectAccountId") {
+		t.Errorf("reconnectAccountId sent for a new connect: %v", query)
 	}
 }
 

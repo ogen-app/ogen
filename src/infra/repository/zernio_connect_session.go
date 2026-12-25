@@ -25,6 +25,9 @@ type ZernioConnectSessionRepository interface {
 	Update(ctx context.Context, s *models.ZernioConnectSession) error
 	// Delete removes a session by id (idempotent — unknown id is a no-op).
 	Delete(ctx context.Context, id string) error
+	// DeleteByInvite removes the sessions a connect link started, returning
+	// how many it removed.
+	DeleteByInvite(ctx context.Context, inviteID string) (int64, error)
 	// DeleteExpired removes rows whose expires_at is at or before `now`,
 	// returning the number swept. Called from the periodic cleanup job.
 	DeleteExpired(ctx context.Context, now time.Time) (int64, error)
@@ -73,6 +76,16 @@ func (r *zernioConnectSessionRepository) Delete(ctx context.Context, id string) 
 func (r *zernioConnectSessionRepository) DeleteExpired(ctx context.Context, now time.Time) (int64, error) {
 	res, err := r.db.NewDelete().Model((*models.ZernioConnectSession)(nil)).
 		Where("expires_at <= ?", now).
+		Exec(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (r *zernioConnectSessionRepository) DeleteByInvite(ctx context.Context, inviteID string) (int64, error) {
+	res, err := r.db.NewDelete().Model((*models.ZernioConnectSession)(nil)).
+		Where("invite_id = ?", inviteID).
 		Exec(ctx)
 	if err != nil {
 		return 0, err
