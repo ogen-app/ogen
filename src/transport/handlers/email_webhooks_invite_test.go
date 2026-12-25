@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v2"
 
@@ -56,13 +57,25 @@ func TestResendWebhook_ConnectInviteBounce(t *testing.T) {
 	app := fiber.New()
 	h.Register(app)
 
-	for i, id := range []string{"em-invite", "em-result", "em-welcome", "em-unknown"} {
+	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339)
+	for i, id := range []string{"em-invite", "em-result", "em-welcome"} {
 		body := []byte(`{"type":"email.bounced","data":{"email_id":"` + id + `","to":["anna@example.com"]}}`)
-		if code := postResend(t, app, "msg_b"+string(rune('0'+i)), body); code != fiber.StatusOK {
+		if code := postResend(t, app, "msg_b"+strconv.Itoa(i), body); code != fiber.StatusOK {
 			t.Fatalf("%s: status %d", id, code)
 		}
 	}
 	if len(bounces.got) != 1 || bounces.got[0] != "t1/ci1/2" {
 		t.Fatalf("bounced links = %v, want [t1/ci1/2]", bounces.got)
+	}
+
+	// A recent bounce whose send isn't logged yet is asked for again; an old
+	// one is acknowledged.
+	recent := []byte(`{"type":"email.bounced","data":{"email_id":"em-early","to":["anna@example.com"]}}`)
+	if code := postResend(t, app, "msg_early", recent); code != fiber.StatusInternalServerError {
+		t.Fatalf("recent unknown bounce: status %d, want 500 so Resend retries", code)
+	}
+	stale := []byte(`{"type":"email.bounced","created_at":"` + old + `","data":{"email_id":"em-gone","to":["anna@example.com"]}}`)
+	if code := postResend(t, app, "msg_stale", stale); code != fiber.StatusOK {
+		t.Fatalf("old unknown bounce: status %d, want 200", code)
 	}
 }

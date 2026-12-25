@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,11 +38,16 @@ type fakeInviteEmails struct {
 	mu      sync.Mutex
 	sent    []models.ConnectInviteEmail
 	results []models.ConnectInviteResultEmail
+	// failResults makes queueing a result email fail.
+	failResults bool
 }
 
-func (f *fakeInviteEmails) EnqueueConnectInviteResultEmail(_ context.Context, m models.ConnectInviteResultEmail) error {
+func (f *fakeInviteEmails) EnqueueConnectInviteResultEmailTx(_ context.Context, _ *sql.Tx, m models.ConnectInviteResultEmail) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failResults {
+		return errors.New("outbox unavailable")
+	}
 	f.results = append(f.results, m)
 	return nil
 }
@@ -669,6 +675,28 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			Expect(resp.StatusCode).To(Equal(fiber.StatusGone))
 
 			// The creator is told, in the app and by email.
+			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
+			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
+		})
+
+		It("records a connect only with the creator's notice, so a failed write can be retried", func() {
+			inv, link := create(ownerCookie, fiber.Map{"platform": "twitter"})
+			start(tokenOf(link))
+			cn := lastSession()
+			q := url.Values{"ogen_cn": {cn}, "accountId": {"acc_x2"}}
+
+			emails.failResults = true
+			resp, err := app.Test(httptest.NewRequest("GET", "/api/integrations/zernio/connect/callback?"+q.Encode(), nil))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(fiber.StatusInternalServerError))
+			Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteOpened)) // started, not connected
+			Expect(notificationTypes(inv.ID)).To(BeEmpty())
+
+			// The session is still there: reloading the callback finishes it.
+			emails.failResults = false
+			resp = callback(q)
+			Expect(resp.Header.Get("Location")).To(Equal(link + "/done"))
+			Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteConnected))
 			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
 			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
 		})

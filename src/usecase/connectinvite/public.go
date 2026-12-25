@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
@@ -173,24 +175,38 @@ func (s *Service) SignInStarted(ctx context.Context, inv *models.ConnectInvite) 
 // Fail records a sign-in that ended in code. The link stays usable.
 // The creator hears about a failure the account's owner can fix, at most
 // once a day per link.
+// The failure, its timeline entry and what the creator is told commit
+// together, so none of them is recorded without the others.
 func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code string) error {
-	ok, err := s.Invites.MarkFailed(ctx, inv.TenantID, inv.ID, code, s.now())
-	if err != nil || !ok {
+	var (
+		failed bool
+		n      *models.Notification
+	)
+	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		ok, err := s.Invites.MarkFailedTx(ctx, tx, inv.TenantID, inv.ID, code, s.now())
+		if err != nil || !ok {
+			return err
+		}
+		tell, err := s.shouldTellFailure(ctx, tx, inv, code)
+		if err != nil {
+			return err
+		}
+		if err := s.addEventTx(ctx, tx, inv, models.ConnectInviteEventFailed, code, nil); err != nil {
+			return err
+		}
+		failed = true
+		if tell {
+			n, err = s.tellFailedTx(ctx, tx, inv, code)
+		}
 		return err
-	}
-	tell, err := s.shouldTellFailure(ctx, inv, code)
-	if err != nil {
-		return err
-	}
-	if err := s.addEventTx(ctx, s.DB, inv, models.ConnectInviteEventFailed, code, nil); err != nil {
+	})
+	if err != nil || !failed {
 		return err
 	}
 	inv.Status, inv.LastErrorCode = models.ConnectInviteFailed, code
+	s.Notify.Publish(ctx, n)
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.failed", inv)
-	if tell {
-		s.tellFailed(ctx, inv, code)
-	}
 	return nil
 }
 
@@ -198,13 +214,14 @@ func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code stri
 // sign-in. It closes a revoked or expired link too, because the account
 // exists anyway.
 func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) error {
-	var closed bool
+	var n *models.Notification
+	closed := false
 	err := s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) (err error) {
-		closed, err = s.closeTx(ctx, tx, inv, accountID, display)
+		closed, n, err = s.closeTx(ctx, tx, inv, accountID, display)
 		return err
 	})
 	if err == nil && closed {
-		s.announceConnected(ctx, inv)
+		s.announceConnected(ctx, inv, n)
 	}
 	return err
 }
@@ -215,40 +232,48 @@ func (s *Service) Connected(ctx context.Context, inv *models.ConnectInvite, acco
 // answers ErrUnavailable without running pick, and a link connects at most
 // one account.
 func (s *Service) ConnectOnce(ctx context.Context, inv *models.ConnectInvite, pick func() (string, *models.ConnectInviteAccount, error)) error {
-	var closed bool
+	var n *models.Notification
+	closed := false
 	err := s.exclusive(ctx, inv, func(ctx context.Context, tx bun.Tx) error {
 		accountID, display, err := pick()
 		if err != nil {
 			return err
 		}
-		closed, err = s.closeTx(ctx, tx, inv, accountID, display)
+		closed, n, err = s.closeTx(ctx, tx, inv, accountID, display)
 		return err
 	})
 	if err == nil && closed {
-		s.announceConnected(ctx, inv)
+		s.announceConnected(ctx, inv, n)
 	}
 	return err
 }
 
-// closeTx marks the link connected. It reports whether this call closed it.
-func (s *Service) closeTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) (bool, error) {
+// closeTx marks the link connected and, in the same transaction, tells its
+// creator. It reports whether this call closed it, with the notification to
+// publish once the transaction commits.
+func (s *Service) closeTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, accountID string, display *models.ConnectInviteAccount) (bool, *models.Notification, error) {
 	ok, err := s.Invites.MarkConnectedTx(ctx, tx, inv.TenantID, inv.ID, accountID, display, s.now())
 	if err != nil || !ok {
-		return false, err
+		return false, nil, err
 	}
 	if err := s.addEventTx(ctx, tx, inv, models.ConnectInviteEventConnected, "", map[string]any{"accountId": accountID}); err != nil {
-		return false, err
+		return false, nil, err
 	}
 	inv.Status, inv.SocialAccountID, inv.AccountDisplay = models.ConnectInviteConnected, accountID, display
-	return true, nil
+	n, err := s.tellConnectedTx(ctx, tx, inv)
+	return err == nil, n, err
 }
 
-// announceConnected tells the owner's screens and the link's creator that a
-// link connected.
-func (s *Service) announceConnected(ctx context.Context, inv *models.ConnectInvite) {
+// announceConnected publishes a committed connect: the creator's
+// notification, the owner's open screens, and the link on the account if the
+// sync has it (the sync records it otherwise).
+func (s *Service) announceConnected(ctx context.Context, inv *models.ConnectInvite, n *models.Notification) {
+	s.Notify.Publish(ctx, n)
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.connected", inv)
-	s.tellConnected(ctx, inv)
+	if _, err := s.Invites.LinkAccounts(ctx, inv.TenantID); err != nil {
+		slog.WarnContext(ctx, "connect invite account not linked", logging.AttrComponent, "connectinvite", logging.AttrError, err)
+	}
 }
 
 // PageURL is the public page of inv at path ("" for the landing, "/done",
