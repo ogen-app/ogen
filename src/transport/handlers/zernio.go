@@ -75,6 +75,9 @@ type ZernioHandler struct {
 
 	// boards serves the Pinterest board endpoints; nil turns them off.
 	boards *pinterestboards.Service
+
+	// invites serves the connect-link endpoints; nil turns them off.
+	invites *connectInvites
 }
 
 // WithLimiter enforces the connected_accounts entitlement on connect links.
@@ -141,6 +144,7 @@ func (h *ZernioHandler) Register(app *fiber.App) {
 	g.Get("/accounts", h.ListAccounts)
 	g.Delete("/accounts/:id", h.DisconnectAccount)
 	h.registerBoards(g)
+	h.registerConnectInvites(g)
 	g.Post("/sync", h.TriggerSync)
 	g.Post("/profile/repair", h.RepairProfile)
 }

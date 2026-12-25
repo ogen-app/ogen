@@ -1,0 +1,69 @@
+@baseUrl = http://localhost:9001
+
+# Connect links: an owner sends a link, and whoever owns the social account
+# connects (or reconnects) it without an Ogen login.
+#
+# Every request below is owner-only. Run "Login" (sessions/sessions.http) as a
+# workspace owner first; a member gets 403 "owner role required".
+
+### Create a connect link for LinkedIn, emailed to the account's owner
+# 201 {invite, url}. url is the public link (APP_BASE_URL/connect/<token>).
+# 409 pending_invite_exists {inviteId} when the address already holds a usable
+# LinkedIn link; send "replace": true to revoke that one instead.
+POST {{baseUrl}}/api/integrations/zernio/connect-invites
+Content-Type: application/json
+
+{
+  "platform": "linkedin",
+  "recipientName": "Anna Kovalenko",
+  "recipientEmail": "anna@example.com",
+  "note": "Hi Anna, please connect the Bloom Coffee LinkedIn page.",
+  "expiresInDays": 7
+}
+
+> {% client.global.set("connectInviteId", response.body.invite.id); %}
+
+### Create a reconnect link for an existing account (no email: copy the url)
+# reconnectAccountId must be an active account of the workspace on the same
+# platform, else 404 account_not_found. Reconnects don't count against the
+# connected_accounts limit.
+POST {{baseUrl}}/api/integrations/zernio/connect-invites
+Content-Type: application/json
+
+{
+  "platform": "linkedin",
+  "reconnectAccountId": "{{accountId}}"
+}
+
+### List links (dismissed links and links closed over 30 days ago are hidden)
+GET {{baseUrl}}/api/integrations/zernio/connect-invites
+Accept: application/json
+
+### List every link
+GET {{baseUrl}}/api/integrations/zernio/connect-invites?include=all
+Accept: application/json
+
+### One link with its timeline
+GET {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}
+Accept: application/json
+
+### Copy the link again (410 once it connected or was revoked)
+GET {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}/link
+Accept: application/json
+
+### Email the link again (409 no_email / link_closed / link_expired)
+POST {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}/resend
+
+### Extend by 7 days (never past 30 days from now)
+POST {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}/extend
+Content-Type: application/json
+
+{
+  "days": 7
+}
+
+### Revoke
+POST {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}/revoke
+
+### Dismiss a revoked or expired link from the list (409 link_not_closed otherwise)
+DELETE {{baseUrl}}/api/integrations/zernio/connect-invites/{{connectInviteId}}
