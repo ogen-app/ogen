@@ -1,10 +1,12 @@
 package queues
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/mail"
 	"unicode/utf8"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -218,8 +220,8 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 	}
 	return &PreparedEmail{
 		Message: email.Message{
-			From:           dep.From,
-			ReplyTo:        dep.ReplyTo,
+			From:           fromWithName(dep.From, t.Vars[VarFromName]),
+			ReplyTo:        cmp.Or(t.Vars[VarReplyTo], dep.ReplyTo),
 			To:             rcpt.email,
 			Subject:        rendered.Subject,
 			HTML:           rendered.HTML,
@@ -233,6 +235,28 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 }
 
 const sendEmailComponent = "jobs.send_email"
+
+// Vars that address the message rather than fill the template: a Reply-To
+// for this message only, and a display name for the From header that keeps
+// the configured address. Mail sent on a user's behalf sets both.
+const (
+	VarReplyTo  = "reply_to"
+	VarFromName = "from_name"
+)
+
+// fromWithName puts name on the configured From address. A From that doesn't
+// parse, or an empty name, is used as configured.
+func fromWithName(from, name string) string {
+	if name == "" {
+		return from
+	}
+	addr, err := mail.ParseAddress(from)
+	if err != nil {
+		return from
+	}
+	addr.Name = name
+	return addr.String()
+}
 
 // suppressed reports whether the recipient must not get this email: the
 // address is suppressed for its kind, or, for a weekly report, the membership
