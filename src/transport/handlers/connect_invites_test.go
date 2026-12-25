@@ -446,13 +446,21 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
 		Expect(errorOf(raw)).To(Equal("no_email"))
 
-		// Resend reports the bounce; the owner sees it on the link.
-		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID)).To(Succeed())
-		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID)).To(Succeed())
-		resp, raw = call(ownerCookie, "GET", "/"+inv.ID, nil)
-		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
-		Expect(string(raw)).To(ContainSubstring(`"emailStatus":"bounced"`))
-		Expect(strings.Count(string(raw), `"type":"email_bounced"`)).To(Equal(1))
+		// Resend reports bounces; each goes on the link's timeline once, and
+		// only a bounce of the latest email marks the link's email bounced.
+		detail := func() string {
+			GinkgoHelper()
+			resp, raw := call(ownerCookie, "GET", "/"+inv.ID, nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			return string(raw)
+		}
+		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID, 1)).To(Succeed())
+		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID, 1)).To(Succeed())
+		Expect(detail()).To(ContainSubstring(`"emailStatus":"sent"`))
+		Expect(strings.Count(detail(), `"type":"email_bounced"`)).To(Equal(1))
+		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID, 2)).To(Succeed())
+		Expect(detail()).To(ContainSubstring(`"emailStatus":"bounced"`))
+		Expect(strings.Count(detail(), `"type":"email_bounced"`)).To(Equal(2))
 	})
 
 	It("keeps one usable link per recipient when extending revives an expired one", func() {
@@ -737,6 +745,15 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			Expect(svc.Sweep(ctx)).To(Succeed())
 			Expect(notificationTypes(expired.ID)).To(Equal([]string{connectinvite.NotifyExpired}))
 			Expect(notificationTypes(revoked.ID)).To(BeEmpty())
+
+			// Extended and run out again, it gets a second notice, even with the
+			// first still unread.
+			resp, _ := call(ownerCookie, "POST", "/"+expired.ID+"/extend", fiber.Map{"days": 1})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			_, err = db.NewUpdate().Model((*models.ConnectInvite)(nil)).Set("expires_at = ?", time.Now().Add(-30*time.Second)).Where("id = ?", expired.ID).Exec(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(svc.Sweep(ctx)).To(Succeed())
+			Expect(notificationTypes(expired.ID)).To(Equal([]string{connectinvite.NotifyExpired, connectinvite.NotifyExpired}))
 		})
 
 		Context("on a platform where one sign-in reaches several pages", func() {

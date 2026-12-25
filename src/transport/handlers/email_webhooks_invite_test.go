@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/gofiber/fiber/v2"
@@ -34,11 +35,11 @@ func (noEvents) Record(context.Context, *models.EmailEvent) error { return nil }
 
 type recordedBounces struct{ got []string }
 
-func (b *recordedBounces) EmailBounced(ctx context.Context, tenantID, inviteID string) error {
+func (b *recordedBounces) EmailBounced(ctx context.Context, tenantID, inviteID string, send int) error {
 	if tid, _ := tenantctx.From(ctx); tid != tenantID {
 		b.got = append(b.got, "wrong tenant in ctx")
 	}
-	b.got = append(b.got, tenantID+"/"+inviteID)
+	b.got = append(b.got, tenantID+"/"+inviteID+"/"+strconv.Itoa(send))
 	return nil
 }
 
@@ -61,7 +62,7 @@ func TestResendWebhook_ConnectInviteBounce(t *testing.T) {
 			t.Fatalf("%s: status %d", id, code)
 		}
 	}
-	if len(bounces.got) != 1 || bounces.got[0] != "t1/ci1" {
-		t.Fatalf("bounced links = %v, want [t1/ci1]", bounces.got)
+	if len(bounces.got) != 1 || bounces.got[0] != "t1/ci1/2" {
+		t.Fatalf("bounced links = %v, want [t1/ci1/2]", bounces.got)
 	}
 }
