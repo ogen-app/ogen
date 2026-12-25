@@ -63,6 +63,12 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 		ExpireBrandDistillKind: sweep(time.Minute, func(ctx context.Context) error {
 			return expireBrandDistills(ctx, d.BrandDistill)
 		}),
+		SweepConnectInvitesKind: sweep(time.Minute, func(ctx context.Context) error {
+			if d.ConnectInvites == nil {
+				return nil
+			}
+			return d.ConnectInvites.Sweep(ctx)
+		}),
 		AssessDuePostsKind: sweep(3*time.Minute, func(ctx context.Context) error {
 			if d.QualityAuto == nil {
 				return nil
@@ -70,6 +76,16 @@ func MaintenanceTasks(d Deps) map[string]func(context.Context) error {
 			return d.QualityAuto.Sweep(ctx)
 		}),
 	}
+}
+
+// SweepConnectInvitesKind is the sweep that tells a connect link's creator
+// once that it expired unused. river-service schedules it hourly.
+const SweepConnectInvitesKind = "sweep_connect_invites"
+
+// ConnectInviteSweeper runs the connect-link sweep; *connectinvite.Service
+// implements it.
+type ConnectInviteSweeper interface {
+	Sweep(ctx context.Context) error
 }
 
 // FeedbackReplyEmailsKind is the sweep that emails testers about replies

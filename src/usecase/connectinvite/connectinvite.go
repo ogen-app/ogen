@@ -23,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/notify"
 )
 
 // Link lifetimes an owner may pick, in days, and the default.
@@ -87,6 +88,10 @@ type Service struct {
 	AppBaseURL string
 	// Emails sends links to their recipients; nil sends nothing.
 	Emails EmailEnqueuer
+	// Results emails a link's creator how it went; nil sends nothing.
+	Results ResultEmailer
+	// Notify drops the creator's in-app notifications; nil drops none.
+	Notify *notify.Service
 	// Hub announces changes to the owner's open screens; nil disables it.
 	Hub      eventhub.Hub
 	Activity *activity.Recorder

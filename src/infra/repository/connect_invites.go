@@ -64,6 +64,23 @@ type ConnectInviteRepository interface {
 	// MarkConnectedTx closes the link with the account it connected, unless
 	// it already connected one. It reports whether this call closed it.
 	MarkConnectedTx(ctx context.Context, db bun.IDB, tenantID, id, accountID string, display *models.ConnectInviteAccount, now time.Time) (bool, error)
+	// HasFailureSince reports whether the link logged a failure with one of
+	// codes at or after since.
+	HasFailureSince(ctx context.Context, tenantID, inviteID string, codes []string, since time.Time) (bool, error)
+	// LinkAccounts records on the tenant's accounts the connect link that
+	// connected each, the latest one when several did. It returns how many
+	// accounts changed.
+	LinkAccounts(ctx context.Context, tenantID string) (int64, error)
+	// ListExpiredToNotify returns, across tenants, up to limit links that
+	// expired by now without connecting or being revoked and whose creator
+	// wasn't told yet.
+	ListExpiredToNotify(ctx context.Context, now time.Time, limit int) ([]models.ConnectInvite, error)
+	// MarkExpiredNotified records that a link's creator was told it expired.
+	// It reports whether this call recorded it.
+	MarkExpiredNotified(ctx context.Context, id string, now time.Time) (bool, error)
+	// MarkEmailBounced records that the link's email bounced. It reports
+	// whether this call recorded it.
+	MarkEmailBounced(ctx context.Context, tenantID, id string, now time.Time) (bool, error)
 	// AddEventTx appends an entry to a link's timeline.
 	AddEventTx(ctx context.Context, db bun.IDB, ev *models.ConnectInviteEvent) error
 	// ListEvents returns a link's timeline, oldest first.
@@ -284,6 +301,69 @@ func (r *connectInviteRepository) MarkConnectedTx(ctx context.Context, db bun.ID
 		q = q.Set("account_display = ?::jsonb", string(raw))
 	}
 	res, err := q.Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) HasFailureSince(ctx context.Context, tenantID, inviteID string, codes []string, since time.Time) (bool, error) {
+	return RowsExist(ctx, r.db.NewSelect().Model((*models.ConnectInviteEvent)(nil)).
+		Where("cie.invite_id = ?", inviteID).
+		Where("cie.tenant_id = ?", tenantID).
+		Where("cie.type = ?", models.ConnectInviteEventFailed).
+		Where("cie.code IN (?)", bun.List(codes)).
+		Where("cie.created_at >= ?", since))
+}
+
+func (r *connectInviteRepository) LinkAccounts(ctx context.Context, tenantID string) (int64, error) {
+	res, err := r.db.NewRaw(`
+		UPDATE social_accounts AS sa
+		SET connected_via_invite_id = latest.id
+		FROM (
+			SELECT DISTINCT ON (social_account_id) id, social_account_id
+			FROM connect_invites
+			WHERE tenant_id = ? AND status = ? AND social_account_id IS NOT NULL
+			ORDER BY social_account_id, used_at DESC NULLS LAST
+		) AS latest
+		WHERE sa.id = latest.social_account_id
+		  AND sa.tenant_id = ?
+		  AND sa.connected_via_invite_id IS DISTINCT FROM latest.id`,
+		tenantID, models.ConnectInviteConnected, tenantID).Exec(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+func (r *connectInviteRepository) ListExpiredToNotify(ctx context.Context, now time.Time, limit int) ([]models.ConnectInvite, error) {
+	var out []models.ConnectInvite
+	if err := r.db.NewSelect().Model(&out).
+		Where("ci.status IN (?)", bun.List([]string{models.ConnectInvitePending, models.ConnectInviteOpened, models.ConnectInviteFailed})).
+		Where("ci.expires_at <= ?", now).
+		Where("ci.expired_notified_at IS NULL").
+		OrderExpr("ci.expires_at ASC").
+		Limit(limit).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *connectInviteRepository) MarkExpiredNotified(ctx context.Context, id string, now time.Time) (bool, error) {
+	res, err := r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("expired_notified_at = ?", now).
+		Where("id = ?", id).
+		Where("expired_notified_at IS NULL").
+		Exec(ctx)
+	return affectedOne(res, err)
+}
+
+func (r *connectInviteRepository) MarkEmailBounced(ctx context.Context, tenantID, id string, now time.Time) (bool, error) {
+	res, err := r.db.NewUpdate().Model((*models.ConnectInvite)(nil)).
+		Set("email_status = ?", models.ConnectInviteEmailBounced).
+		Set("updated_at = ?", now).
+		Where("id = ?", id).
+		Where("tenant_id = ?", tenantID).
+		Where("email_status <> ?", models.ConnectInviteEmailBounced).
+		Exec(ctx)
 	return affectedOne(res, err)
 }
 

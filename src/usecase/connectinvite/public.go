@@ -171,9 +171,15 @@ func (s *Service) SignInStarted(ctx context.Context, inv *models.ConnectInvite) 
 }
 
 // Fail records a sign-in that ended in code. The link stays usable.
+// The creator hears about a failure the account's owner can fix, at most
+// once a day per link.
 func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code string) error {
 	ok, err := s.Invites.MarkFailed(ctx, inv.TenantID, inv.ID, code, s.now())
 	if err != nil || !ok {
+		return err
+	}
+	tell, err := s.shouldTellFailure(ctx, inv, code)
+	if err != nil {
 		return err
 	}
 	if err := s.addEventTx(ctx, s.DB, inv, models.ConnectInviteEventFailed, code, nil); err != nil {
@@ -182,6 +188,9 @@ func (s *Service) Fail(ctx context.Context, inv *models.ConnectInvite, code stri
 	inv.Status, inv.LastErrorCode = models.ConnectInviteFailed, code
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.failed", inv)
+	if tell {
+		s.tellFailed(ctx, inv, code)
+	}
 	return nil
 }
 
@@ -234,10 +243,12 @@ func (s *Service) closeTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInv
 	return true, nil
 }
 
-// announceConnected tells the owner's screens a link connected.
+// announceConnected tells the owner's screens and the link's creator that a
+// link connected.
 func (s *Service) announceConnected(ctx context.Context, inv *models.ConnectInvite) {
 	s.publish(ctx, inv.TenantID, inv.ID)
 	s.record(ctx, nil, "connect_invite.connected", inv)
+	s.tellConnected(ctx, inv)
 }
 
 // PageURL is the public page of inv at path ("" for the landing, "/done",

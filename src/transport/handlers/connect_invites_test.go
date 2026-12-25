@@ -29,12 +29,32 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/connectinvite"
+	"github.com/ogen-app/ogen/src/usecase/notify"
 )
 
-// fakeInviteEmails records the connect-link emails queued in a transaction.
+// fakeInviteEmails records the connect-link emails queued: links to their
+// recipients, and results to their creators.
 type fakeInviteEmails struct {
-	mu   sync.Mutex
-	sent []models.ConnectInviteEmail
+	mu      sync.Mutex
+	sent    []models.ConnectInviteEmail
+	results []models.ConnectInviteResultEmail
+}
+
+func (f *fakeInviteEmails) EnqueueConnectInviteResultEmail(_ context.Context, m models.ConnectInviteResultEmail) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.results = append(f.results, m)
+	return nil
+}
+
+func (f *fakeInviteEmails) resultKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	keys := make([]string, 0, len(f.results))
+	for _, r := range f.results {
+		keys = append(keys, r.Key)
+	}
+	return keys
 }
 
 func (f *fakeInviteEmails) EnqueueConnectInviteEmailTx(_ context.Context, _ *sql.Tx, m models.ConnectInviteEmail) error {
@@ -141,6 +161,8 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			Sealer:     cipher,
 			AppBaseURL: "https://app.example.com",
 			Emails:     emails,
+			Results:    emails,
+			Notify:     notify.New(repository.NewNotificationRepository(db), nil),
 		}
 		handlers.NewZernioHandler(
 			integ, zernio.NewBootstrapper(integ, store, "dev"), store, repository.NewPlatformRepository(db), accountRepo,
@@ -156,7 +178,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 
 	AfterEach(func() {
 		stub.Close()
-		for _, tbl := range []string{"zernio_connect_sessions", "connect_invite_events", "connect_invites", "social_accounts", "sessions", "users", "accounts"} {
+		for _, tbl := range []string{"notifications", "zernio_connect_sessions", "connect_invite_events", "connect_invites", "social_accounts", "sessions", "users", "accounts"} {
 			_, err := db.NewDelete().TableExpr(tbl).Where("1 = 1").Exec(ctx)
 			Expect(err).NotTo(HaveOccurred())
 		}
@@ -250,6 +272,18 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		}
 		Expect(json.Unmarshal(raw, &out)).To(Succeed())
 		return out.Invite
+	}
+
+	// notificationTypes lists the owner's notifications about link id.
+	notificationTypes := func(id string) []string {
+		GinkgoHelper()
+		var rows []models.Notification
+		Expect(db.NewSelect().Model(&rows).Where("entity_id = ?", id).Where("user_id = ?", owner.ID).OrderExpr("created_at").Scan(tenantCtx())).To(Succeed())
+		types := make([]string, 0, len(rows))
+		for _, n := range rows {
+			types = append(types, n.Type)
+		}
+		return types
 	}
 
 	It("lets only owners create and list links", func() {
@@ -411,6 +445,14 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		resp, raw := call(ownerCookie, "POST", "/"+bare.ID+"/resend", nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict))
 		Expect(errorOf(raw)).To(Equal("no_email"))
+
+		// Resend reports the bounce; the owner sees it on the link.
+		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID)).To(Succeed())
+		Expect(svc.EmailBounced(tenantCtx(), models.DefaultTenantID, inv.ID)).To(Succeed())
+		resp, raw = call(ownerCookie, "GET", "/"+inv.ID, nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		Expect(string(raw)).To(ContainSubstring(`"emailStatus":"bounced"`))
+		Expect(strings.Count(string(raw), `"type":"email_bounced"`)).To(Equal(1))
 	})
 
 	It("keeps one usable link per recipient when extending revives an expired one", func() {
@@ -627,6 +669,10 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 
 			resp, _ = public("POST", tokenOf(link)+"/start", nil)
 			Expect(resp.StatusCode).To(Equal(fiber.StatusGone))
+
+			// The creator is told, in the app and by email.
+			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyConnected}))
+			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_connected:" + inv.ID}))
 		})
 
 		It("reconnects the named account and reports a sign-in as someone else", func() {
@@ -654,11 +700,43 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 			got := get(inv.ID)
 			Expect(got.Status).To(Equal(models.ConnectInviteFailed))
 
+			// The creator hears about a failure the account's owner can fix,
+			// once a day; a cancelled sign-in isn't worth telling.
+			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyFailed}))
+			start(tokenOf(link))
+			callback(url.Values{"ogen_cn": {lastSession()}, "error": {"reconnect_account_mismatch"}})
+			start(tokenOf(link))
+			resp = callback(url.Values{"ogen_cn": {lastSession()}, "error": {"access_denied"}})
+			Expect(resp.Header.Get("Location")).To(Equal(link + "?error=cancelled"))
+			Expect(notificationTypes(inv.ID)).To(Equal([]string{connectinvite.NotifyFailed}))
+			Expect(emails.resultKeys()).To(Equal([]string{"connect_invite_failed:" + inv.ID + ":" + time.Now().UTC().Format(time.DateOnly)}))
+
 			// A failed link can be tried again.
 			start(tokenOf(link))
 			resp = callback(url.Values{"ogen_cn": {lastSession()}, "accountId": {"acc_lumen_x"}})
 			Expect(resp.Header.Get("Location")).To(Equal(link + "/done"))
 			Expect(get(inv.ID).Status).To(Equal(models.ConnectInviteConnected))
+
+			// The renewed account records the link it came through.
+			var account models.SocialAccount
+			Expect(db.NewSelect().Model(&account).Where("sa.id = ?", "acc_lumen_x").Scan(tenantCtx())).To(Succeed())
+			Expect(account.ConnectedViaInviteID).To(Equal(inv.ID))
+		})
+
+		It("tells the creator once that a link expired unused", func() {
+			expired, _ := create(ownerCookie, fiber.Map{"platform": "twitter", "recipientName": "Anna"})
+			_, err := db.NewUpdate().Model((*models.ConnectInvite)(nil)).Set("expires_at = ?", time.Now().Add(-time.Minute)).Where("id = ?", expired.ID).Exec(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			// A revoked link that ran out isn't "expired unused".
+			revoked, _ := create(ownerCookie, fiber.Map{"platform": "facebook"})
+			call(ownerCookie, "POST", "/"+revoked.ID+"/revoke", nil)
+			_, err = db.NewUpdate().Model((*models.ConnectInvite)(nil)).Set("expires_at = ?", time.Now().Add(-time.Minute)).Where("id = ?", revoked.ID).Exec(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			Expect(svc.Sweep(ctx)).To(Succeed())
+			Expect(svc.Sweep(ctx)).To(Succeed())
+			Expect(notificationTypes(expired.ID)).To(Equal([]string{connectinvite.NotifyExpired}))
+			Expect(notificationTypes(revoked.ID)).To(BeEmpty())
 		})
 
 		Context("on a platform where one sign-in reaches several pages", func() {
