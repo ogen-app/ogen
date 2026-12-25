@@ -605,14 +605,12 @@ func (h *ZernioHandler) inviteCallback(c *fiber.Ctx, ctx context.Context, sess *
 	pages := invitePages{h: h, c: c, inv: inv}
 
 	if pid := c.Query("profileId"); pid != "" && pid != sess.ProfileID {
-		_ = h.connectSessions.Delete(ctx, sess.ID)
-		return pages.fail(ctx, "mismatch")
+		return pages.fail(ctx, sess, "mismatch")
 	}
 	if code := inviteErrorCode(c.Query("error"), c.QueryBool("is_user_fixable", false)); code != "" {
-		_ = h.connectSessions.Delete(ctx, sess.ID)
 		slog.InfoContext(ctx, "connect invite sign-in failed", logging.AttrComponent, "zernio",
 			"platform", sess.Platform, "invite", inv.ID, "zernioError", c.Query("error"), "code", code)
-		return pages.fail(ctx, code)
+		return pages.fail(ctx, sess, code)
 	}
 	if sess.Status == models.ZernioConnectStatusAwaitingSelection {
 		return pages.picker(sess.ID)
@@ -659,8 +657,7 @@ func (h *ZernioHandler) inviteSelectStep(c *fiber.Ctx, ctx context.Context, sess
 	})
 	if err != nil {
 		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
-			_ = h.connectSessions.Delete(ctx, sess.ID)
-			return pages.fail(ctx, connectErrorCodeForStatus(apiErr.Status))
+			return pages.fail(ctx, sess, connectErrorCodeForStatus(apiErr.Status))
 		}
 		return err
 	}
@@ -670,18 +667,18 @@ func (h *ZernioHandler) inviteSelectStep(c *fiber.Ctx, ctx context.Context, sess
 	}
 	switch {
 	case len(targets) == 0:
-		_ = h.connectSessions.Delete(ctx, sess.ID)
-		return pages.fail(ctx, "no_targets")
+		return pages.fail(ctx, sess, "no_targets")
 	case !slices.ContainsFunc(targets, func(t publicConnectTarget) bool { return !t.AlreadyConnected }):
-		_ = h.connectSessions.Delete(ctx, sess.ID)
-		// The done page names them; the link stays open.
+		// The done page names them; the link stays open. The session goes
+		// once that is recorded, so a failed save can be retried by reloading.
 		accounts := make([]models.ConnectInviteAccount, 0, len(targets))
 		for _, t := range targets {
 			accounts = append(accounts, *targetDisplay(t.ConnectTarget))
 		}
 		if err := h.invites.svc.AlreadyConnected(ctx, inv, accounts); err != nil {
-			slog.WarnContext(ctx, "connect invite already-connected not recorded", logging.AttrComponent, "zernio", logging.AttrError, err)
+			return err
 		}
+		_ = h.connectSessions.Delete(ctx, sess.ID)
 		return pages.done(true)
 	case len(targets) == 1:
 		return h.inviteConnectOnly(ctx, sess, pages, sel, targets[0].ConnectTarget, connectToken)
@@ -713,8 +710,7 @@ func (h *ZernioHandler) inviteConnectOnly(ctx context.Context, sess *models.Zern
 	end := func() { _ = h.connectSessions.Delete(ctx, sess.ID) }
 	if _, err := h.inviteQuota(ctx, inv); err != nil {
 		if fe, ok := errors.AsType[*fiber.Error](err); ok && fe.Code == fiber.StatusPaymentRequired {
-			end()
-			return pages.fail(ctx, "limit_reached")
+			return pages.fail(ctx, sess, "limit_reached")
 		}
 		return err
 	}
@@ -731,8 +727,7 @@ func (h *ZernioHandler) inviteConnectOnly(ctx context.Context, sess *models.Zern
 		}
 		jobs.ZernioConnectSelectFailed.Add(1)
 		if apiErr, ok := errors.AsType[*zernio.APIError](err); ok {
-			end()
-			return pages.fail(ctx, connectErrorCodeForStatus(apiErr.Status))
+			return pages.fail(ctx, sess, connectErrorCodeForStatus(apiErr.Status))
 		}
 		return err
 	}
@@ -779,11 +774,14 @@ func (p invitePages) redirect(path string, q url.Values) error {
 // landing is the link's page; with an error it explains what went wrong.
 func (p invitePages) landing(q url.Values) error { return p.redirect("", q) }
 
-// fail records the failed sign-in and shows it on the link's page.
-func (p invitePages) fail(ctx context.Context, code string) error {
+// fail records the failed sign-in, ends its session and shows the failure
+// on the link's page. A failure that can't be recorded keeps the session and
+// answers the error, so reloading the callback tries again.
+func (p invitePages) fail(ctx context.Context, sess *models.ZernioConnectSession, code string) error {
 	if err := p.h.invites.svc.Fail(ctx, p.inv, code); err != nil {
-		slog.WarnContext(ctx, "connect invite failure not recorded", logging.AttrComponent, "zernio", logging.AttrError, err)
+		return err
 	}
+	_ = p.h.connectSessions.Delete(ctx, sess.ID)
 	return p.landing(url.Values{"error": {code}})
 }
 
