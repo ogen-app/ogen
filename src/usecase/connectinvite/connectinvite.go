@@ -202,7 +202,10 @@ func (s *Service) replacePendingTx(ctx context.Context, tx bun.Tx, inv *models.C
 	if inv.RecipientEmail == "" {
 		return "", nil
 	}
-	prev, err := s.Invites.FindUsableTx(ctx, tx, inv.TenantID, inv.Platform, inv.RecipientEmail, now)
+	if err := s.Invites.LockRecipientTx(ctx, tx, inv.TenantID, inv.Platform, inv.RecipientEmail); err != nil {
+		return "", err
+	}
+	prev, err := s.Invites.FindUsableTx(ctx, tx, inv.TenantID, inv.Platform, inv.RecipientEmail, inv.ID, now)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -287,7 +290,9 @@ func (s *Service) Resend(ctx context.Context, caller *models.User, id string) er
 }
 
 // Extend moves a link's expiry days later, counted from now or from its
-// current expiry when that is later, and never past 30 days from now.
+// current expiry when that is later, and never past 30 days from now. An
+// expired link becomes usable again, unless its recipient has been sent
+// another usable link for the platform since (a PendingExistsError).
 func (s *Service) Extend(ctx context.Context, tenantID, id string, days int) (*models.ConnectInvite, error) {
 	if days < 1 || days > slices.Max(expiryDays) {
 		return nil, ErrInvalidExpiry
@@ -296,30 +301,56 @@ func (s *Service) Extend(ctx context.Context, tenantID, id string, days int) (*m
 	if err != nil {
 		return nil, err
 	}
-	if inv.Closed() {
-		return nil, ErrClosed
-	}
-	now := s.now()
-	from := now
-	if inv.ExpiresAt.After(now) {
-		from = inv.ExpiresAt
-	}
-	expiresAt := from.Add(time.Duration(days) * 24 * time.Hour)
-	if limit := now.Add(maxLifetime); expiresAt.After(limit) {
-		expiresAt = limit
-	}
-	ok, err := s.Invites.Extend(ctx, tenantID, id, expiresAt)
+	err = s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		// The recipient lock comes first, as in Create; the row lock then
+		// rereads the link, so concurrent extensions add up.
+		if inv.RecipientEmail != "" {
+			if err := s.Invites.LockRecipientTx(ctx, tx, tenantID, inv.Platform, inv.RecipientEmail); err != nil {
+				return err
+			}
+		}
+		cur, err := s.Invites.LockTx(ctx, tx, tenantID, id)
+		if err != nil {
+			return err
+		}
+		if cur.Closed() {
+			return ErrClosed
+		}
+		now := s.now()
+		if cur.RecipientEmail != "" && !cur.Usable(now) {
+			other, err := s.Invites.FindUsableTx(ctx, tx, tenantID, cur.Platform, cur.RecipientEmail, cur.ID, now)
+			if err == nil {
+				return &PendingExistsError{InviteID: other.ID}
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		expiresAt := extendedExpiry(cur.ExpiresAt, now, days)
+		if _, err := s.Invites.ExtendTx(ctx, tx, tenantID, id, expiresAt); err != nil {
+			return err
+		}
+		return s.addEventTx(ctx, tx, cur, models.ConnectInviteEventExtended, "", map[string]any{"expiresAt": expiresAt})
+	})
 	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, ErrClosed
-	}
-	if err := s.addEventTx(ctx, s.DB, inv, models.ConnectInviteEventExtended, "", map[string]any{"expiresAt": expiresAt}); err != nil {
 		return nil, err
 	}
 	s.publish(ctx, tenantID, id)
 	return s.load(ctx, tenantID, id)
+}
+
+// extendedExpiry is days after the later of now and expiresAt, capped at the
+// longest lifetime from now.
+func extendedExpiry(expiresAt, now time.Time, days int) time.Time {
+	from := now
+	if expiresAt.After(now) {
+		from = expiresAt
+	}
+	extended := from.Add(time.Duration(days) * 24 * time.Hour)
+	if limit := now.Add(maxLifetime); extended.After(limit) {
+		return limit
+	}
+	return extended
 }
 
 // Revoke stops a link from being used. Revoking a revoked link returns it

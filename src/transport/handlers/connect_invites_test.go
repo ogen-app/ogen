@@ -376,6 +376,80 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		Expect(errorOf(raw)).To(Equal("no_email"))
 	})
 
+	It("keeps one usable link per recipient when extending revives an expired one", func() {
+		expire := func(id string) {
+			GinkgoHelper()
+			_, err := db.NewUpdate().Model((*models.ConnectInvite)(nil)).Set("expires_at = ?", time.Now().Add(-time.Hour)).Where("id = ?", id).Exec(ctx)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		first, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+		expire(first.ID)
+		second, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+
+		resp, raw := call(ownerCookie, "POST", "/"+first.ID+"/extend", fiber.Map{"days": 7})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict), string(raw))
+		var conflict struct {
+			Error    string `json:"error"`
+			InviteID string `json:"inviteId"`
+		}
+		Expect(json.Unmarshal(raw, &conflict)).To(Succeed())
+		Expect(conflict.Error).To(Equal("pending_invite_exists"))
+		Expect(conflict.InviteID).To(Equal(second.ID))
+
+		// With the other link gone, the expired one revives, and a dismissed
+		// one is listed again.
+		resp, _ = call(ownerCookie, "POST", "/"+second.ID+"/revoke", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		resp, _ = call(ownerCookie, "DELETE", "/"+first.ID, nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusNoContent))
+		resp, raw = call(ownerCookie, "POST", "/"+first.ID+"/extend", fiber.Map{"days": 7})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(raw))
+		statuses := map[string]string{}
+		for _, it := range list("") {
+			statuses[it.ID] = it.Status
+		}
+		Expect(statuses).To(HaveKeyWithValue(first.ID, models.ConnectInvitePending))
+	})
+
+	It("lets only one of two concurrent creates for a recipient through", func() {
+		codes := make([]int, 2)
+		var wg sync.WaitGroup
+		for i := range codes {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				resp, _ := call(ownerCookie, "POST", "", fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+				codes[i] = resp.StatusCode
+			})
+		}
+		wg.Wait()
+		Expect(codes).To(ConsistOf(fiber.StatusCreated, fiber.StatusConflict))
+	})
+
+	It("adds up concurrent extensions", func() {
+		inv, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "expiresInDays": 1})
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				resp, raw := call(ownerCookie, "POST", "/"+inv.ID+"/extend", fiber.Map{"days": 7})
+				Expect(resp.StatusCode).To(Equal(fiber.StatusOK), string(raw))
+			})
+		}
+		wg.Wait()
+		var stored models.ConnectInvite
+		Expect(db.NewSelect().Model(&stored).Where("id = ?", inv.ID).Scan(ctx)).To(Succeed())
+		Expect(time.Until(stored.ExpiresAt)).To(BeNumerically("~", 15*24*time.Hour, time.Minute))
+		events, err := repository.NewConnectInviteRepository(db).ListEvents(ctx, models.DefaultTenantID, inv.ID)
+		Expect(err).NotTo(HaveOccurred())
+		extended := 0
+		for _, e := range events {
+			if e.Type == models.ConnectInviteEventExtended {
+				extended++
+			}
+		}
+		Expect(extended).To(Equal(2))
+	})
+
 	It("dismisses only revoked or expired links", func() {
 		inv, _ := create(ownerCookie, fiber.Map{"platform": "linkedin"})
 		resp, raw := call(ownerCookie, "DELETE", "/"+inv.ID, nil)

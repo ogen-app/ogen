@@ -10178,7 +10178,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Owner-only. Moves the link's expiry the given days later, counted from now or from its expiry when that is later, and never past 30 days from now. An expired link becomes usable again.",
+                "description": "Owner-only. Moves the link's expiry the given days later, counted from now or from its expiry when that is later, and never past 30 days from now. An expired link becomes usable again and is listed again if it was dismissed, unless its recipient has been sent another usable link for the platform since (409 pending_invite_exists with inviteId).",
                 "consumes": [
                     "application/json"
                 ],
@@ -10242,7 +10242,7 @@
                         }
                     },
                     "409": {
-                        "description": "link_closed",
+                        "description": "link_closed or pending_invite_exists",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
