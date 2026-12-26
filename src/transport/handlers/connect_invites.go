@@ -76,9 +76,11 @@ type createConnectInviteRequest struct {
 	Note string `json:"note"`
 	// ExpiresInDays is 1, 7, 14 or 30; 7 when omitted.
 	ExpiresInDays int `json:"expiresInDays" enums:"1,7,14,30"`
-	// Replace revokes the recipient's usable link for the platform instead of
-	// answering 409 pending_invite_exists.
-	Replace bool `json:"replace"`
+	// ReplaceInviteID is the inviteId a 409 pending_invite_exists named. It
+	// revokes that link if it is still the recipient's usable one. If another
+	// link has taken its place, the answer is 409 again naming that one. If
+	// none is usable any more, nothing is revoked.
+	ReplaceInviteID string `json:"replaceInviteId"`
 }
 
 type connectInviteAccountView struct {
@@ -143,7 +145,7 @@ type extendConnectInviteRequest struct {
 
 // CreateConnectInvite godoc
 // @Summary      Create a connect link
-// @Description  Owner-only. Makes a link whoever owns a social account opens without an Ogen login to connect it to the workspace, or, with reconnectAccountId, to renew that account. With recipientEmail, Ogen emails the link from its address under the owner's name, with replies going to the owner. A recipient holds at most one usable link per platform: a second one answers 409 pending_invite_exists unless replace is set, which revokes the first. A new connect counts against the connected_accounts limit; a reconnect doesn't. Telegram connects through its bot, so it has no links.
+// @Description  Owner-only. Makes a link whoever owns a social account opens without an Ogen login to connect it to the workspace, or, with reconnectAccountId, to renew that account. With recipientEmail, Ogen emails the link from its address under the owner's name, with replies going to the owner. A recipient holds at most one usable link per platform: a second one answers 409 pending_invite_exists with the first link's inviteId. Creating again with replaceInviteId set to that id revokes it, but only while it is still the usable link; if another link has replaced it since, the answer is 409 naming that one. A new connect counts against the connected_accounts limit; a reconnect doesn't. Telegram connects through its bot, so it has no links.
 // @Tags         zernio
 // @Accept       json
 // @Produce      json
@@ -177,12 +179,12 @@ func (h *ZernioHandler) CreateConnectInvite(c *fiber.Ctx) error {
 		return err
 	}
 	in := connectinvite.CreateInput{
-		Platform:       req.Platform,
-		RecipientName:  req.RecipientName,
-		RecipientEmail: req.RecipientEmail,
-		Note:           req.Note,
-		ExpiresInDays:  req.ExpiresInDays,
-		Replace:        req.Replace,
+		Platform:        req.Platform,
+		RecipientName:   req.RecipientName,
+		RecipientEmail:  req.RecipientEmail,
+		Note:            req.Note,
+		ExpiresInDays:   req.ExpiresInDays,
+		ReplaceInviteID: req.ReplaceInviteID,
 	}
 	if req.ReconnectAccountID != "" {
 		if in.ReconnectAccount, err = h.reconnectAccount(reqCtx(c), req.Platform, req.ReconnectAccountID); err != nil {

@@ -57,7 +57,7 @@ var (
 )
 
 // PendingExistsError says the recipient already holds a usable link for the
-// platform; create again with Replace to revoke it.
+// platform; create again with ReplaceInviteID set to it to revoke it.
 type PendingExistsError struct{ InviteID string }
 
 func (e *PendingExistsError) Error() string { return "pending_invite_exists" }
@@ -119,9 +119,13 @@ type CreateInput struct {
 	Note             string
 	// ExpiresInDays is 1, 7, 14 or 30; zero is 7.
 	ExpiresInDays int
-	// Replace revokes the recipient's usable link for the platform instead of
-	// refusing with a PendingExistsError.
-	Replace bool
+	// ReplaceInviteID is the link a PendingExistsError named, which the owner
+	// agreed to turn off. It is revoked if it is still the recipient's usable
+	// link for the platform. If another link has taken its place, Create
+	// refuses with a PendingExistsError naming that one, so a link the owner
+	// never saw is never revoked. If none is usable any more, nothing is
+	// revoked.
+	ReplaceInviteID string
 }
 
 // Create makes a link on behalf of caller, an owner of the workspace, and
@@ -176,7 +180,7 @@ func (s *Service) Create(ctx context.Context, caller *models.User, in CreateInpu
 
 	var replaced string
 	err = s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if replaced, err = s.replacePendingTx(ctx, tx, inv, in.Replace, now); err != nil {
+		if replaced, err = s.replacePendingTx(ctx, tx, inv, in.ReplaceInviteID, now); err != nil {
 			return err
 		}
 		if inv.RecipientEmail != "" {
@@ -206,9 +210,10 @@ func (s *Service) Create(ctx context.Context, caller *models.User, in CreateInpu
 	return inv, link, nil
 }
 
-// replacePendingTx enforces one usable link per recipient and platform. With
-// replace it revokes the recipient's usable link and returns its id.
-func (s *Service) replacePendingTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, replace bool, now time.Time) (string, error) {
+// replacePendingTx enforces one usable link per recipient and platform. When
+// the recipient's usable link is replaceID, it revokes it and returns its id;
+// any other usable link refuses with a PendingExistsError naming it.
+func (s *Service) replacePendingTx(ctx context.Context, tx bun.Tx, inv *models.ConnectInvite, replaceID string, now time.Time) (string, error) {
 	if inv.RecipientEmail == "" {
 		return "", nil
 	}
@@ -222,7 +227,10 @@ func (s *Service) replacePendingTx(ctx context.Context, tx bun.Tx, inv *models.C
 	if err != nil {
 		return "", err
 	}
-	if !replace {
+	// Under the recipient lock, prev is the link that is live now: one
+	// created or replaced since the owner saw the conflict is shown to them,
+	// not revoked.
+	if prev.ID != replaceID {
 		return "", &PendingExistsError{InviteID: prev.ID}
 	}
 	if _, err := s.Invites.RevokeTx(ctx, tx, inv.TenantID, prev.ID, now); err != nil {
