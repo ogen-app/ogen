@@ -401,7 +401,7 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		create(ownerCookie, fiber.Map{"platform": "facebook", "recipientEmail": "anna@example.com"})
 		create(ownerCookie, fiber.Map{"platform": "linkedin"})
 
-		second, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replace": true})
+		second, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replaceInviteId": first.ID})
 		Expect(second.ID).NotTo(Equal(first.ID))
 		statuses := map[string]string{}
 		for _, it := range list("") {
@@ -409,6 +409,45 @@ var _ = Describe("Connect invites (owner API)", Ordered, func() {
 		}
 		Expect(statuses[first.ID]).To(Equal(models.ConnectInviteRevoked))
 		Expect(statuses[second.ID]).To(Equal(models.ConnectInvitePending))
+	})
+
+	It("replaces only the link the owner saw: one replaced since then is shown again, not revoked", func() {
+		a, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+		// Two owners both see the conflict for A; the first replaces it with B.
+		b, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replaceInviteId": a.ID})
+
+		resp, raw := call(ownerCookie, "POST", "", fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replaceInviteId": a.ID})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict), string(raw))
+		var conflict struct {
+			Error    string `json:"error"`
+			InviteID string `json:"inviteId"`
+		}
+		Expect(json.Unmarshal(raw, &conflict)).To(Succeed())
+		Expect(conflict.Error).To(Equal("pending_invite_exists"))
+		Expect(conflict.InviteID).To(Equal(b.ID))
+
+		statuses := map[string]string{}
+		for _, it := range list("") {
+			statuses[it.ID] = it.Status
+		}
+		Expect(statuses[b.ID]).To(Equal(models.ConnectInvitePending), "B is still usable")
+		Expect(statuses).To(HaveLen(2), "no third link was made")
+	})
+
+	It("creates without revoking anything when the link to replace is no longer usable", func() {
+		a, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+		resp, _ := call(ownerCookie, "POST", "/"+a.ID+"/revoke", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+
+		b, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replaceInviteId": a.ID})
+		Expect(b.Status).To(Equal(models.ConnectInvitePending))
+	})
+
+	It("doesn't replace on the old bare replace flag", func() {
+		a, _ := create(ownerCookie, fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com"})
+		resp, raw := call(ownerCookie, "POST", "", fiber.Map{"platform": "linkedin", "recipientEmail": "anna@example.com", "replace": true})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusConflict), string(raw))
+		Expect(string(raw)).To(ContainSubstring(a.ID))
 	})
 
 	It("copies a link again until it is revoked", func() {

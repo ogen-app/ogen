@@ -9971,7 +9971,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Owner-only. Makes a link whoever owns a social account opens without an Ogen login to connect it to the workspace, or, with reconnectAccountId, to renew that account. With recipientEmail, Ogen emails the link from its address under the owner's name, with replies going to the owner. A recipient holds at most one usable link per platform: a second one answers 409 pending_invite_exists unless replace is set, which revokes the first. A new connect counts against the connected_accounts limit; a reconnect doesn't. Telegram connects through its bot, so it has no links.",
+                "description": "Owner-only. Makes a link whoever owns a social account opens without an Ogen login to connect it to the workspace, or, with reconnectAccountId, to renew that account. With recipientEmail, Ogen emails the link from its address under the owner's name, with replies going to the owner. A recipient holds at most one usable link per platform: a second one answers 409 pending_invite_exists with the first link's inviteId. Creating again with replaceInviteId set to that id revokes it, but only while it is still the usable link; if another link has replaced it since, the answer is 409 naming that one. A new connect counts against the connected_accounts limit; a reconnect doesn't. Telegram connects through its bot, so it has no links.",
                 "consumes": [
                     "application/json"
                 ],
@@ -20881,9 +20881,9 @@
                     "description": "ReconnectAccountID makes the link renew this account instead of adding\na new one. It must be an active account of the workspace on Platform.",
                     "type": "string"
                 },
-                "replace": {
-                    "description": "Replace revokes the recipient's usable link for the platform instead of\nanswering 409 pending_invite_exists.",
-                    "type": "boolean"
+                "replaceInviteId": {
+                    "description": "ReplaceInviteID is the inviteId a 409 pending_invite_exists named. It\nrevokes that link if it is still the recipient's usable one. If another\nlink has taken its place, the answer is 409 again naming that one. If\nnone is usable any more, nothing is revoked.",
+                    "type": "string"
                 }
             }
         },
