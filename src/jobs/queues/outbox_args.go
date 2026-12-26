@@ -49,6 +49,8 @@ func setArgs(req *jobsv1.EnqueueRequest, args JobArgs) (bool, error) {
 		req.Args = &jobsv1.EnqueueRequest_BootstrapZernioProfile{BootstrapZernioProfile: &jobsv1.BootstrapZernioProfileArgs{TenantId: a.TenantID}}
 	case TeardownZernioProfileTask:
 		req.Args = &jobsv1.EnqueueRequest_TeardownZernioProfile{TeardownZernioProfile: &jobsv1.TeardownZernioProfileArgs{TenantId: a.TenantID, Reason: a.Reason}}
+	case ExpiringConnectionsTenantTask:
+		req.Args = &jobsv1.EnqueueRequest_DetectExpiringConnectionsTenant{DetectExpiringConnectionsTenant: &jobsv1.DetectExpiringConnectionsTenantArgs{TenantId: a.TenantID, ProfileId: a.ProfileID}}
 	case SendEmailTask:
 		m, err := SendEmailArgs(a)
 		if err != nil {

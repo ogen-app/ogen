@@ -333,16 +333,45 @@ func (h *ZernioHandler) loadPendingForTenant(c *fiber.Ctx) (*models.ZernioConnec
 	return sess, nil
 }
 
+// healthCheckDelay is how long after a connect the workspace's account health
+// is checked: long enough for the sync, which ticks every few seconds after a
+// connect, to mirror a new or revived account, so the check finds it.
+const healthCheckDelay = 30 * time.Second
+
 // finalizeConnect tightens the sync cadence and nudges the worker so the freshly
 // connected account mirrors into the local table quickly. Mirroring (and the
 // account-connected event + usage) stays the sync/reconcile path's job — this
-// adds no duplicate write.
+// adds no duplicate write. It also queues a health check of the workspace's
+// accounts, so a reconnected account stops showing the health it had before.
 func (h *ZernioHandler) finalizeConnect(ctx context.Context) {
-	if tid, ok := tenantctx.From(ctx); ok {
+	tid, ok := tenantctx.From(ctx)
+	if ok {
 		h.integ.BumpFastUntil(tid, time.Now().Add(fastPollWindow))
 	}
 	if h.worker != nil {
 		h.worker.TriggerNow()
+	}
+	if ok {
+		h.queueHealthCheck(ctx, tid)
+	}
+}
+
+// queueHealthCheck asks for a health check of the tenant's accounts in
+// healthCheckDelay. A failure is logged and the connect goes on: the next
+// sweep checks them anyway.
+func (h *ZernioHandler) queueHealthCheck(ctx context.Context, tenantID string) {
+	if h.healthChecks == nil || h.settings == nil {
+		return
+	}
+	profileID, _, err := h.settings.Get(ctx, zernio.SettingProfileID)
+	if err == nil && profileID == "" {
+		return
+	}
+	if err == nil {
+		err = h.healthChecks.EnqueueConnectionHealthCheck(ctx, tenantID, profileID, time.Now().Add(healthCheckDelay))
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "connect health check not queued", logging.AttrComponent, "zernio", logging.AttrError, err)
 	}
 }
 
