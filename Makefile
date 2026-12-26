@@ -137,11 +137,12 @@ lint:
 # and the jobs.v1 billing_apply_scheduled_change deprecation in v1.27.0
 # (CON-531, Polar); platforms.v1 PlatformCapabilities + PlatformAudience in
 # v1.28.0 (CON-589, Telegram); feedback.v1 (FeedbackAdminService) and the
-# jobrpc.v1 sweep list in v1.29.0 (CON-601)
+# jobrpc.v1 sweep list in v1.29.0 (CON-601); jobs.v1
+# DetectExpiringConnectionsTenantArgs in v1.30.0 (CON-629)
 # — publish the proto repo tag before `make proto` can resolve it. To try an untagged change, generate from a local checkout:
 # make proto PROTO_SOURCE=../proto/proto
 PROTO_MODULE  := buf.build/ogen-app/proto
-PROTO_VERSION := v1.29.0
+PROTO_VERSION := v1.30.0
 PROTO_SOURCE  ?= $(PROTO_MODULE):$(PROTO_VERSION)
 
 proto:

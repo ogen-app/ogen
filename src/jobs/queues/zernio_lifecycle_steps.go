@@ -14,11 +14,10 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 )
 
-// Child kinds river-service runs for ogen's sweeps. They exist only between
-// the two services: nothing in ogen enqueues them.
-const (
-	ExpiringConnectionsTenantKind = "detect_expiring_connections_tenant"
-)
+// ExpiringConnectionsTenantKind checks one tenant's account health. The
+// detect_expiring_connections sweep fans out into it, and ogen enqueues one
+// after an account connects (EnqueueConnectionHealthCheck).
+const ExpiringConnectionsTenantKind = "detect_expiring_connections_tenant"
 
 // teardownLeaseTTL is how long a teardown step holds off a restore. Each step
 // renews it, and a step takes seconds, so a stalled teardown frees the tenant
@@ -356,9 +355,20 @@ func (z *JobSteps) clearProfileKeys(ctx context.Context) error {
 
 // --- detect_expiring_connections ------------------------------------------
 
-type expiringTenantArgs struct {
+// ExpiringConnectionsTenantTask checks one tenant's account health.
+type ExpiringConnectionsTenantTask struct {
 	TenantID  string `json:"tenant_id"`
 	ProfileID string `json:"profile_id"`
+}
+
+// Kind implements JobArgs.
+func (ExpiringConnectionsTenantTask) Kind() string { return ExpiringConnectionsTenantKind }
+
+// EnqueueConnectionHealthCheck queues a health check of the tenant's
+// accounts to run at at, so an account just reconnected shows its fresh
+// health before the next sweep. A nil enqueuer is a no-op.
+func (e *Enqueuer) EnqueueConnectionHealthCheck(ctx context.Context, tenantID, profileID string, at time.Time) error {
+	return e.insert(ctx, ExpiringConnectionsTenantTask{TenantID: tenantID, ProfileID: profileID}, &EnqueueOpts{ScheduledAt: at})
 }
 
 // expiringSweep fans the connection-health sweep out into one job per tenant
@@ -378,7 +388,7 @@ func (z *JobSteps) expiringSweep(ctx context.Context, _ StepInput) (StepOutput, 
 		if tp.ProfileID == "" {
 			continue
 		}
-		raw, err := json.Marshal(expiringTenantArgs{TenantID: tp.TenantID, ProfileID: tp.ProfileID})
+		raw, err := json.Marshal(ExpiringConnectionsTenantTask{TenantID: tp.TenantID, ProfileID: tp.ProfileID})
 		if err != nil {
 			return StepOutput{}, err
 		}
@@ -390,7 +400,7 @@ func (z *JobSteps) expiringSweep(ctx context.Context, _ StepInput) (StepOutput, 
 // expiringTenant checks one tenant's account health: fetch it from Zernio,
 // then record it and notify owners as the in-process sweep does.
 func (z *JobSteps) expiringTenant(ctx context.Context, in StepInput) (StepOutput, error) {
-	var args expiringTenantArgs
+	var args ExpiringConnectionsTenantTask
 	if err := json.Unmarshal(in.Args, &args); err != nil || args.TenantID == "" || args.ProfileID == "" {
 		return done("skipped_bad_args")
 	}

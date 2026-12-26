@@ -159,12 +159,14 @@ func registerAuthRoutes(app *fiber.App, d *deps) {
 // until their secret is set.
 func registerIntegrationRoutes(app *fiber.App, d *deps) {
 	z, r := d.zernio, d.r
+	d.ensureEnqueuer()
 	handlers.NewZernioHandler(z.Integration, z.Bootstrapper, z.Settings, r.platformRepo, r.socialAccountRepo, r.postRepo, z.Worker, z.RateLimiter, d.auth, r.zernioConnectSessionRepo, d.cipher, d.cfg.AppBaseURL).
 		WithLimiter(d.entitlements.limiter).WithAvatarLinks(d.store, d.cfg.StoragePublicRead).
 		WithAccess(platformaccess.New(r.tenantGroupRepo)).
 		WithTelegram(r.telegramChatRepo, repository.NewTelegramCodeSessionRepository(d.db), d.cfg.ZernioTelegramBot).
 		WithBoards(pinterestboards.New(z.Integration.Client, r.socialAccountBoardRepo)).
-		WithConnectInvites(d.connectInviteService(), r.userRepo).Register(app)
+		WithConnectInvites(d.connectInviteService(), r.userRepo).
+		WithHealthChecks(d.enqueuer).Register(app)
 	handlers.NewFigmaPluginHandler(handlers.FigmaPluginDeps{
 		Pairing:       d.svc.plugins,
 		AppBaseURL:    d.cfg.AppBaseURL,

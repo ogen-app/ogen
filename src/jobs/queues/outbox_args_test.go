@@ -24,6 +24,7 @@ func TestEnqueueRequestCoversEveryEnqueuedKind(t *testing.T) {
 		PostFirstCommentTask{PostID: "p1", PublisherPostID: "z1"},
 		BootstrapZernioProfileTask{TenantID: "t1"},
 		TeardownZernioProfileTask{TenantID: "t1", Reason: TeardownReasonTrialUnpaid},
+		ExpiringConnectionsTenantTask{TenantID: "t1", ProfileID: "p1"},
 		SendEmailTask{UserID: "u1", TenantID: "t1", TemplateKey: "welcome", EmailKind: models.EmailKindTransactional, IdempotencyKey: "welcome:u1", Vars: map[string]string{"a": "b"}},
 		NotifyHarborTenantRegisteredTask{TenantID: "t1"},
 		NotifyHarborReceiptReceivedTask{ResendEmailID: "e1"},
@@ -59,7 +60,7 @@ func TestEnqueueRequestCoversEveryEnqueuedKind(t *testing.T) {
 
 // postRiverKinds were added after River was retired, so no River job of
 // theirs can be left to move.
-var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true}
+var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true, ExpiringConnectionsTenantKind: true}
 
 func TestEnqueueRequestFields(t *testing.T) {
 	at := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
@@ -128,6 +129,14 @@ func TestEnqueueRequestKeepsFieldsMainAdded(t *testing.T) {
 	}
 	if r := req.GetTeardownZernioProfile().GetReason(); r != TeardownReasonTrialUnpaid {
 		t.Errorf("teardown reason = %q", r)
+	}
+
+	req, err = enqueueRequest(ExpiringConnectionsTenantTask{TenantID: "t1", ProfileID: "p1"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := req.GetDetectExpiringConnectionsTenant(); a.GetTenantId() != "t1" || a.GetProfileId() != "p1" {
+		t.Errorf("health check args = %v", a)
 	}
 }
 

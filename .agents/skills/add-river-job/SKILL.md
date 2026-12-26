@@ -167,7 +167,10 @@ func (p *<Kind>Processor) Process(ctx context.Context, task <Kind>Task) error {
 **Fan-out sweeps** return `done("fanned_out", children...)` with one
 `ChildJob` per tenant; the child kind exists only between the two services
 (river-service registers it as internal). Inline runs work them through
-`localActions.children`.
+`localActions.children`. A child that ogen also enqueues on its own
+(`build_weekly_report`, `detect_expiring_connections_tenant`) needs a jobs.v1
+args message and a `setArgs` case, like any enqueued kind, and river-service
+registers it with `queue.Register`.
 
 ---
 

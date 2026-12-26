@@ -78,6 +78,24 @@ type ZernioHandler struct {
 
 	// invites serves the connect-link endpoints; nil turns them off.
 	invites *connectInvites
+
+	// healthChecks queues a health check of the workspace's accounts after a
+	// connect; nil leaves a reconnected account's health to the next sweep.
+	healthChecks ConnectionHealthChecks
+}
+
+// ConnectionHealthChecks queues a health check of a tenant's accounts;
+// *queues.Enqueuer implements it.
+type ConnectionHealthChecks interface {
+	EnqueueConnectionHealthCheck(ctx context.Context, tenantID, profileID string, at time.Time) error
+}
+
+// WithHealthChecks checks the workspace's account health shortly after every
+// connect, so a reconnected account stops showing its old connection stage
+// before the next sweep.
+func (h *ZernioHandler) WithHealthChecks(c ConnectionHealthChecks) *ZernioHandler {
+	h.healthChecks = c
+	return h
 }
 
 // WithLimiter enforces the connected_accounts entitlement on connect links.
