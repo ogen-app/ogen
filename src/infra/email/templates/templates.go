@@ -5,6 +5,7 @@ import (
 	"embed"
 	"fmt"
 
+	"github.com/ogen-app/ogen/src/domain/connhealth"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 )
@@ -58,8 +59,8 @@ const (
 // template branches on Data.Stage: a heads-up before the token lapses, and an
 // action-required notice once it has (or Zernio flags a reconnect).
 const (
-	StageExpiringSoon   = "expiring_soon"
-	StageActionRequired = "action_required"
+	StageExpiringSoon   = connhealth.StageExpiringSoon
+	StageActionRequired = connhealth.StageActionRequired
 )
 
 // Data is the context passed to every default template. Transactional

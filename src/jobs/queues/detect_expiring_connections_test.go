@@ -18,42 +18,6 @@ import (
 
 //go:fix inline
 
-func TestClassifyHealth(t *testing.T) {
-	now := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
-	const lead = 7
-
-	cases := []struct {
-		name string
-		h    zernio.AccountHealth
-		want string
-	}{
-		{"healthy far expiry", zernio.AccountHealth{Status: "healthy", TokenValid: true, TokenExpiresAt: new(now.AddDate(0, 0, 30))}, ""},
-		{"healthy no expiry", zernio.AccountHealth{Status: "healthy", TokenValid: true}, ""},
-		// Auto-refreshed short-lived access token: always near, never a signal.
-		{"healthy token expiring in an hour", zernio.AccountHealth{Status: "healthy", TokenValid: true, TokenExpiresAt: new(now.Add(time.Hour))}, ""},
-		{"healthy within lead window", zernio.AccountHealth{Status: "healthy", TokenExpiresAt: new(now.AddDate(0, 0, 3))}, ""},
-		{"healthy token just lapsed", zernio.AccountHealth{Status: "healthy", TokenValid: true, TokenExpiresAt: new(now.Add(-time.Minute))}, ""},
-		{"warning status", zernio.AccountHealth{Status: "warning", TokenExpiresAt: new(now.AddDate(0, 0, 30))}, templates.StageExpiringSoon},
-		{"warning with lapsed token", zernio.AccountHealth{Status: "warning", TokenExpiresAt: new(now.AddDate(0, 0, -1))}, templates.StageExpiringSoon},
-		{"error status", zernio.AccountHealth{Status: "error"}, templates.StageActionRequired},
-		{"needs reconnect", zernio.AccountHealth{Status: "healthy", NeedsReconnect: true}, templates.StageActionRequired},
-		{"needs reconnect trumps warning", zernio.AccountHealth{Status: "warning", NeedsReconnect: true}, templates.StageActionRequired},
-		// No status: the token date is all there is to go on.
-		{"no status far expiry", zernio.AccountHealth{TokenExpiresAt: new(now.AddDate(0, 0, 30))}, ""},
-		{"no status within lead window", zernio.AccountHealth{TokenExpiresAt: new(now.AddDate(0, 0, 3))}, templates.StageExpiringSoon},
-		{"no status exactly at lead edge", zernio.AccountHealth{TokenExpiresAt: new(now.AddDate(0, 0, 7))}, templates.StageExpiringSoon},
-		{"no status already expired", zernio.AccountHealth{TokenExpiresAt: new(now.AddDate(0, 0, -1))}, templates.StageActionRequired},
-		{"no status no expiry", zernio.AccountHealth{}, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := classifyHealth(tc.h, now, lead); got != tc.want {
-				t.Errorf("classifyHealth = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestEpisodeStart(t *testing.T) {
 	now := time.Date(2026, 8, 17, 12, 0, 0, 0, time.UTC)
 	prev := now.Add(-48 * time.Hour)

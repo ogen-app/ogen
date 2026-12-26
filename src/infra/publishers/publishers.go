@@ -85,4 +85,8 @@ type Account struct {
 	ChatType string
 	// PublishIssue says why posts to the account fail; empty while they work.
 	PublishIssue string
+	// ConnectionStage says whether the connection needs its owner's
+	// attention: connhealth.StageExpiringSoon or StageActionRequired; empty
+	// while it is healthy or nobody has checked.
+	ConnectionStage string
 }

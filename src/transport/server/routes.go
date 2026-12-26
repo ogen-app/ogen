@@ -356,7 +356,8 @@ func (d *deps) newPostAttachmentsHandler() *handlers.PostAttachmentsHandler {
 func (d *deps) publishers() []publishers.Publisher {
 	var pubs []publishers.Publisher
 	if d.zernio.Integration != nil && d.zernio.Settings != nil {
-		pubs = append(pubs, pubzernio.NewPublisher(d.zernio.Integration, d.r.socialAccountRepo, d.zernio.Settings))
+		pubs = append(pubs, pubzernio.NewPublisher(d.zernio.Integration, d.r.socialAccountRepo, d.zernio.Settings).
+			WithExpiryLeadDays(d.cfg.ConnectionExpiryLeadDays))
 	}
 	return pubs
 }

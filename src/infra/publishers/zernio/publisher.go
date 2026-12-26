@@ -2,7 +2,9 @@ package zernio
 
 import (
 	"context"
+	"time"
 
+	"github.com/ogen-app/ogen/src/domain/connhealth"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/publishers"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -23,6 +25,7 @@ type Publisher struct {
 	integ       *Integration
 	accountRepo repository.SocialAccountRepository
 	settings    SettingsStore
+	leadDays    int
 }
 
 // NewPublisher wires the adapter. accountRepo is queried at most once
@@ -30,6 +33,15 @@ type Publisher struct {
 // bootstrap and worker also share.
 func NewPublisher(integ *Integration, accountRepo repository.SocialAccountRepository, settings SettingsStore) *Publisher {
 	return &Publisher{integ: integ, accountRepo: accountRepo, settings: settings}
+}
+
+// WithExpiryLeadDays sets the heads-up window, in days before a token lapses,
+// that marks an account expiring soon. Pass the connection-health sweep's, so
+// the accounts agree with what it notifies about; unset means
+// connhealth.DefaultLeadDays.
+func (p *Publisher) WithExpiryLeadDays(days int) *Publisher {
+	p.leadDays = days
+	return p
 }
 
 func (p *Publisher) ID() string   { return PublisherID }
@@ -65,6 +77,7 @@ func (p *Publisher) PlatformViews(ctx context.Context) ([]publishers.PlatformVie
 		if err != nil {
 			return nil, err
 		}
+		now := time.Now()
 		for _, r := range rows {
 			byPlatform[r.Platform] = append(byPlatform[r.Platform], publishers.Account{
 				ID:             r.ID,
@@ -76,6 +89,8 @@ func (p *Publisher) PlatformViews(ctx context.Context) ([]publishers.PlatformVie
 				TokenExpiresAt: r.TokenExpiresAt,
 				ChatType:       r.ChatType,
 				PublishIssue:   r.PublishIssue,
+				// From the health the last sweep saved, by its own rules.
+				ConnectionStage: connhealth.Stage(connhealth.FromAccount(r), now, p.leadDays),
 			})
 		}
 	}

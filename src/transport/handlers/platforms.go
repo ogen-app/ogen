@@ -123,6 +123,10 @@ type accountView struct {
 	// PublishIssue says why posts to the account fail
 	// (telegram_bot_not_admin); absent while publishing works.
 	PublishIssue string `json:"publish_issue,omitempty"`
+	// ConnectionStage is whether the connection needs its owner's attention,
+	// as the connection-health sweep would notify about it: expiring_soon or
+	// action_required; empty while it is healthy or before the first sweep.
+	ConnectionStage string `json:"connection_stage"`
 }
 
 // platformResponse is the wire shape returned by List / Get. Embedding
@@ -141,8 +145,10 @@ type platformResponse struct {
 // @Description  whether it's connected via any of the configured
 // @Description  publisher backends (e.g. Zernio) and which post
 // @Description  types each publisher can post in. Each connected account
-// @Description  carries token_expires_at when its token lapses, and
-// @Description  waiting_posts: the scheduled posts that go out through it.
+// @Description  carries token_expires_at when its token lapses,
+// @Description  waiting_posts: the scheduled posts that go out through it,
+// @Description  and connection_stage: expiring_soon or action_required when
+// @Description  the connection needs its owner's attention, else empty.
 // @Tags         platforms
 // @Produce      json
 // @Security     CookieAuth
@@ -387,15 +393,16 @@ func toAccountViews(ctx context.Context, in []publishers.Account, waiting map[st
 	out := make([]accountView, 0, len(in))
 	for _, a := range in {
 		v := accountView{
-			ID:             a.ID,
-			Username:       a.Username,
-			DisplayName:    a.DisplayName,
-			AvatarURL:      avatars.url(ctx, a.AvatarKey),
-			IsActive:       a.IsActive,
-			ConnectedAt:    a.ConnectedAt,
-			TokenExpiresAt: a.TokenExpiresAt,
-			ChatType:       a.ChatType,
-			PublishIssue:   a.PublishIssue,
+			ID:              a.ID,
+			Username:        a.Username,
+			DisplayName:     a.DisplayName,
+			AvatarURL:       avatars.url(ctx, a.AvatarKey),
+			IsActive:        a.IsActive,
+			ConnectedAt:     a.ConnectedAt,
+			TokenExpiresAt:  a.TokenExpiresAt,
+			ChatType:        a.ChatType,
+			PublishIssue:    a.PublishIssue,
+			ConnectionStage: a.ConnectionStage,
 		}
 		if n, ok := waiting[a.ID]; ok {
 			v.WaitingPosts = new(n)
