@@ -266,6 +266,58 @@ var _ = Describe("PlatformsHandler publishers enrichment", Ordered, func() {
 			Expect(acc["avatar_url"]).To(Equal("https://pub.example.com/signed/t/x/acc1/avatar"))
 			Expect(acc["is_active"]).To(Equal(true))
 		})
+
+		It("gives each account the stage the health sweep would notify about, within the configured lead", func() {
+			pub := buildZernioPublisher().(*pubzernio.Publisher).WithExpiryLeadDays(3)
+			setupApp([]publishers.Publisher{pub})
+
+			ctx := tenantCtx()
+			now := time.Now().UTC()
+			ids := []string{"acc_unchecked", "acc_warning", "acc_soon", "acc_far", "acc_lapsed", "acc_reconnect"}
+			rows := make([]models.SocialAccount, 0, len(ids))
+			for i, id := range ids {
+				rows = append(rows, models.SocialAccount{
+					ID: id, Platform: "linkedin", ProfileID: "p_test", Username: id, IsActive: true,
+					RawJSON: "{}", ConnectedAt: now.Add(time.Duration(i) * time.Second), LastSyncedAt: now,
+				})
+			}
+			Expect(accountRepo.ApplyPlan(ctx, rows, nil, now)).Error().NotTo(HaveOccurred())
+			// What the sweep saved; acc_unchecked hasn't been swept yet.
+			health := map[string]repository.SocialAccountHealth{
+				"acc_warning":   {HealthStatus: "warning", TokenExpiresAt: new(now.AddDate(0, 0, 30))},
+				"acc_soon":      {TokenExpiresAt: new(now.AddDate(0, 0, 2))},
+				"acc_far":       {TokenExpiresAt: new(now.AddDate(0, 0, 5))}, // inside the default 7 days, outside 3
+				"acc_lapsed":    {TokenExpiresAt: new(now.Add(-time.Hour))},
+				"acc_reconnect": {HealthStatus: "healthy", NeedsReconnect: new(true)},
+			}
+			for id, h := range health {
+				h.LastHealthCheckedAt = now
+				Expect(accountRepo.UpdateHealth(ctx, id, h)).To(Succeed())
+			}
+
+			req := httptest.NewRequest("GET", "/api/platforms/linkedin", nil)
+			req.AddCookie(authCookie)
+			resp, err := app.Test(req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.StatusCode).To(Equal(200))
+
+			var body map[string]any
+			Expect(json.NewDecoder(resp.Body).Decode(&body)).To(Succeed())
+			stages := map[string]any{}
+			for _, a := range body["publishers"].([]any)[0].(map[string]any)["accounts"].([]any) {
+				acc := a.(map[string]any)
+				Expect(acc).To(HaveKey("connection_stage"), "sent even when empty")
+				stages[acc["id"].(string)] = acc["connection_stage"]
+			}
+			Expect(stages).To(Equal(map[string]any{
+				"acc_unchecked": "",
+				"acc_warning":   "expiring_soon",
+				"acc_soon":      "expiring_soon",
+				"acc_far":       "",
+				"acc_lapsed":    "action_required",
+				"acc_reconnect": "action_required",
+			}))
+		})
 	})
 
 	// ── auto_publish_allowed ───────────────────────────────

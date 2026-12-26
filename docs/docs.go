@@ -11931,7 +11931,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Returns all platforms ordered by creation date. Each\nplatform carries a ` + "`" + `publishers` + "`" + ` array describing\nwhether it's connected via any of the configured\npublisher backends (e.g. Zernio) and which post\ntypes each publisher can post in. Each connected account\ncarries token_expires_at when its token lapses, and\nwaiting_posts: the scheduled posts that go out through it.",
+                "description": "Returns all platforms ordered by creation date. Each\nplatform carries a ` + "`" + `publishers` + "`" + ` array describing\nwhether it's connected via any of the configured\npublisher backends (e.g. Zernio) and which post\ntypes each publisher can post in. Each connected account\ncarries token_expires_at when its token lapses,\nwaiting_posts: the scheduled posts that go out through it,\nand connection_stage: expiring_soon or action_required when\nthe connection needs its owner's attention, else empty.",
                 "produces": [
                     "application/json"
                 ],
@@ -18959,6 +18959,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "connected_at": {
+                    "type": "string"
+                },
+                "connection_stage": {
+                    "description": "ConnectionStage is whether the connection needs its owner's attention,\nas the connection-health sweep would notify about it: expiring_soon or\naction_required; empty while it is healthy or before the first sweep.",
                     "type": "string"
                 },
                 "display_name": {

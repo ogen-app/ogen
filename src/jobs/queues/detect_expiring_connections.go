@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/connhealth"
 	"github.com/ogen-app/ogen/src/domain/models"
-	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -28,9 +28,6 @@ import (
 // follower-refresh sweep: a marker payload, self-registering, gated on the
 // Zernio integration being configured, harmless no-op when it isn't.
 const DetectExpiringConnectionsQueue = "detect_expiring_connections"
-
-// defaultExpiryLeadDays is the heads-up window used when no lead is configured.
-const defaultExpiryLeadDays = 7
 
 const detectComp = "jobs.detect_expiring_connections"
 
@@ -193,7 +190,7 @@ func (p *DetectExpiringConnectionsProcessor) applyHealth(ctx context.Context, te
 		}
 		res.checked++
 
-		stage := accountStage(h, local, now, p.leadDays())
+		stage := accountStage(h, local, now, p.LeadDays)
 		since := episodeStart(local.UnhealthySince, stage, now)
 		// The episode start must be stored before notifying: it is part of the
 		// dedupe key, so an unsaved one would re-notify on the next sweep.
@@ -379,52 +376,16 @@ func (p *DetectExpiringConnectionsProcessor) connectedBy(ctx context.Context, te
 	return inv.RecipientName
 }
 
-func (p *DetectExpiringConnectionsProcessor) leadDays() int {
-	if p.LeadDays > 0 {
-		return p.LeadDays
-	}
-	return defaultExpiryLeadDays
-}
-
-// classifyHealth maps a Zernio health entry to a notify stage, or "" for
-// healthy. Zernio's verdict is authoritative: for platforms whose short-lived
-// access token Zernio refreshes itself (YouTube, X, …) tokenExpiresAt is always
-// hours away while the connection is perfectly healthy, so the token date only
-// decides the stage when Zernio sends no recognised status. action_required wins
-// over expiring_soon. leadDays is the heads-up window for that fallback.
-// accountStage is the account's notify stage. A Telegram account has no
-// token, so Zernio's token health says nothing about it; it needs action
-// only while its last publish found the bot no longer an admin.
+// accountStage is the account's notify stage from its live Zernio health and
+// its own publish issue; leadDays of zero means the default window.
 func accountStage(h zernio.AccountHealth, local models.SocialAccount, now time.Time, leadDays int) string {
-	if local.Platform == platforms.ZernioTelegram {
-		if local.PublishIssue != "" {
-			return templates.StageActionRequired
-		}
-		return ""
-	}
-	return classifyHealth(h, now, leadDays)
-}
-
-func classifyHealth(h zernio.AccountHealth, now time.Time, leadDays int) string {
-	if h.Status == "error" || h.NeedsReconnect {
-		return templates.StageActionRequired
-	}
-	switch h.Status {
-	case "warning":
-		return templates.StageExpiringSoon
-	case "healthy":
-		return ""
-	}
-	if h.TokenExpiresAt == nil {
-		return ""
-	}
-	if !h.TokenExpiresAt.After(now) {
-		return templates.StageActionRequired
-	}
-	if h.TokenExpiresAt.Sub(now) <= time.Duration(leadDays)*24*time.Hour {
-		return templates.StageExpiringSoon
-	}
-	return ""
+	return connhealth.Stage(connhealth.Snapshot{
+		Platform:       local.Platform,
+		Status:         h.Status,
+		NeedsReconnect: h.NeedsReconnect,
+		TokenExpiresAt: h.TokenExpiresAt,
+		PublishIssue:   local.PublishIssue,
+	}, now, leadDays)
 }
 
 // expiryIdempotencyKey keys notify-once on (account, stage, episode start,
