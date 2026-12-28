@@ -46,3 +46,41 @@ Accept: application/json
 # that was never cloned with link.
 GET {{baseUrl}}/api/posts/{{postId}}/piece
 Accept: application/json
+
+### Link posts into the post's set  [protected]
+# All or nothing: the first listed post that can't be linked answers its error
+# (post_not_found, same_post, different_campaign, in_another_piece) with its
+# post_id, and nothing is linked.
+POST {{baseUrl}}/api/posts/{{postId}}/piece/link
+Content-Type: application/json
+
+{
+  "post_ids": ["{{otherPostId}}"]
+}
+
+### Posts that look like the same message  [protected]
+GET {{baseUrl}}/api/posts/{{postId}}/piece/suggestions
+Accept: application/json
+
+### Make a post its set's original  [protected]
+POST {{baseUrl}}/api/posts/{{adaptationId}}/piece/original
+
+### Unlink a post from its set  [protected]
+# 404 not_in_piece when it is in none (its set may have dissolved already).
+POST {{baseUrl}}/api/posts/{{adaptationId}}/piece/detach
+
+### Move a set's posts by N days  [protected]
+# Published and scheduled posts and posts with no date stay; they are listed
+# in "skipped" with the reason.
+POST {{baseUrl}}/api/pieces/{{pieceId}}/shift
+Content-Type: application/json
+
+{
+  "days": 2,
+  "tz": "Europe/Kyiv"
+}
+
+### Only originals  [protected]
+# adaptations=any|in_set|originals|adaptations|none
+GET {{baseUrl}}/api/posts?adaptations=originals
+Accept: application/json

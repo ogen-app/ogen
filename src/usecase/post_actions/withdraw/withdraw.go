@@ -16,6 +16,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/activity"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
 )
 
@@ -39,6 +40,14 @@ type Service struct {
 	logs      repository.PostLogRepository
 	jobs      Enqueuer
 	activity  *activity.Recorder
+	pieces    *piece.Service
+}
+
+// WithPieces makes a deleted post leave its set first, in the delete's
+// transaction: the original role is handed on, or the set dissolved.
+func (s *Service) WithPieces(pieces *piece.Service) *Service {
+	s.pieces = pieces
+	return s
 }
 
 // New builds the service.
@@ -60,6 +69,10 @@ func New(db *bun.DB, posts repository.PostRepository, campaigns repository.Campa
 // unseen, and the delete would leave its Zernio copy queued or drop a live
 // post.
 //
+// A post in a set leaves it in the same transaction, before the row goes: its
+// set hands the original role on, or dissolves. A delete rolled back leaves
+// the set as it was.
+//
 // A delete records a post_deleted activity event, from source (see the
 // activity.Source* constants), naming the post's campaign: with the row gone,
 // it is how the activity report counts the deletes.
@@ -68,7 +81,14 @@ func (s *Service) DeletePost(ctx context.Context, post *models.Post, actor, sour
 		return false, ErrPublished
 	}
 	var removed *models.Post
+	var left *piece.Change
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if s.pieces != nil {
+			var err error
+			if left, err = s.pieces.LeaveTx(ctx, tx, post.ID, actor); err != nil {
+				return err
+			}
+		}
 		row, err := s.posts.DeleteTx(ctx, tx, post.ID)
 		if err != nil || row == nil {
 			return err
@@ -90,6 +110,9 @@ func (s *Service) DeletePost(ctx context.Context, post *models.Post, actor, sour
 	})
 	if err != nil || removed == nil {
 		return false, err
+	}
+	if s.pieces != nil {
+		s.pieces.Publish(left, actor)
 	}
 	s.activity.Record(ctx, activity.CategoryPost, repository.ActivityPostDeleted,
 		activity.WithSource(source), activity.WithEntity("post", removed.ID), activity.WithStatus(string(removed.Status)),

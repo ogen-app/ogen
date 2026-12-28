@@ -564,6 +564,10 @@ func (s *Service) insert(
 		}
 		return s.logs.AppendTx(ctx, tx, logEntry)
 	})
+	if errors.Is(err, piece.ErrPostNotFound) {
+		// Deleted while the copy was being built.
+		return nil, ErrSourceNotFound
+	}
 	if err != nil {
 		return nil, err
 	}

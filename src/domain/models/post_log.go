@@ -75,6 +75,18 @@ const (
 	// finalises an evaluation; payload carries the overall percentage, the
 	// per-dimension scores, and the model used.
 	PostLogEventQualityAssessed PostLogEventType = "quality_assessed"
+
+	// Set changes, recorded on the post they change. Linked: the post joined
+	// a set {piece_id, original_post_id, created}. Detached: it left one
+	// {piece_id, reason: detached|moved_campaign|dissolved,
+	// new_original_post_id?}. Original set: it became its set's original
+	// {piece_id, previous_original_post_id, reason: made_original|
+	// original_deleted|original_detached}. Shifted: its set moved and its date
+	// with it {piece_id, days, from, to}.
+	PostLogEventPieceLinked      PostLogEventType = "piece_linked"
+	PostLogEventPieceDetached    PostLogEventType = "piece_detached"
+	PostLogEventPieceOriginalSet PostLogEventType = "piece_original_set"
+	PostLogEventPieceShifted     PostLogEventType = "piece_shifted"
 )
 
 // ActorSystem is the actor sentinel used when the event was produced

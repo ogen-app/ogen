@@ -323,7 +323,7 @@ func (s *Service) Schedule(ctx context.Context, postID string, opts Options) (*R
 		s.scheduleActionLog(post.ID, scheduledAt, target, autoPublish, promoted, opts),
 	)
 
-	if err := s.persist(ctx, post, autoPublish, logs); err != nil {
+	if err := s.persist(ctx, post, autoPublish, logs, nil); err != nil {
 		return nil, err
 	}
 
@@ -348,7 +348,10 @@ func (s *Service) Schedule(ctx context.Context, postID string, opts Options) (*R
 // re-validate state/time or emit the user_schedule action log — the PUT
 // path keeps its historical, narrower behaviour; only the routing rule
 // and the transactional write are shared.
-func (s *Service) RouteAndPersist(ctx context.Context, post *models.Post, prevStatus models.PostStatus, actor string) (string, error) {
+//
+// before, when not nil, runs first in the persisting transaction (an edit
+// moving the post to another campaign takes it out of its set there).
+func (s *Service) RouteAndPersist(ctx context.Context, post *models.Post, prevStatus models.PostStatus, actor string, before func(context.Context, bun.Tx) error) (string, error) {
 	autoPublish, target, supported, err := s.route(ctx, post.PlatformID)
 	if err != nil {
 		return "", err
@@ -366,7 +369,7 @@ func (s *Service) RouteAndPersist(ctx context.Context, post *models.Post, prevSt
 		s.decisionLog(post.ID, prevStatus, target, post.PlatformID, supported, autoPublish, actor),
 		s.transitionLog(post.ID, prevStatus, target, "status changed via PUT /api/posts/:id (schedule)", actor),
 	}
-	if err := s.persist(ctx, post, autoPublish, logs); err != nil {
+	if err := s.persist(ctx, post, autoPublish, logs, before); err != nil {
 		return "", err
 	}
 	return string(target), nil
@@ -525,9 +528,14 @@ func (s *Service) checkBoard(ctx context.Context, post *models.Post, zernioPlatf
 // autoPublish) the Zernio submit enqueue in one transaction so a failure
 // in any of them rolls the whole schedule back — no half-scheduled post,
 // no enqueue without a status change.
-func (s *Service) persist(ctx context.Context, post *models.Post, autoPublish bool, logs []*models.PostLog) error {
+func (s *Service) persist(ctx context.Context, post *models.Post, autoPublish bool, logs []*models.PostLog, before func(context.Context, bun.Tx) error) error {
 	post.MarkEdited(ctx)
 	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if before != nil {
+			if err := before(ctx, tx); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.NewUpdate().Model(post).WherePK().ExcludeColumn(models.PostMembershipColumns...).Exec(ctx); err != nil {
 			return err
 		}

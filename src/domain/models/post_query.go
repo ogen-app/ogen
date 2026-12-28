@@ -11,6 +11,21 @@ const (
 // PostScheduledValues lists the scheduled values.
 var PostScheduledValues = []string{PostScheduledYes, PostScheduledNo}
 
+// Values of the posts list's adaptations filter: which posts by their part in
+// a set (an original and the posts adapted from it).
+const (
+	PostAdaptationsAny         = "any"
+	PostAdaptationsInSet       = "in_set"
+	PostAdaptationsOriginals   = "originals"
+	PostAdaptationsAdaptations = "adaptations"
+	PostAdaptationsNone        = "none"
+)
+
+// PostAdaptationsValues lists the adaptations values.
+var PostAdaptationsValues = []string{
+	PostAdaptationsAny, PostAdaptationsInSet, PostAdaptationsOriginals, PostAdaptationsAdaptations, PostAdaptationsNone,
+}
+
 // PostStatuses lists every post status, in lifecycle order.
 var PostStatuses = []string{
 	string(PostStatusPlanned), string(PostStatusDraft), string(PostStatusReadyForPublish),
@@ -33,6 +48,9 @@ type PostQuery struct {
 	// Text, when set, keeps the posts whose title, content or a thread
 	// segment contains it, ignoring case.
 	Text string
+	// Adaptations is one of PostAdaptationsValues; empty or any is every
+	// post. It picks rows only: a post's piece still lists its whole set.
+	Adaptations string
 	// Location is the time zone a YYYY-MM-DD bound is read in.
 	Location *time.Location
 	// ScopeCampaign confines the read to one campaign's posts: the campaign

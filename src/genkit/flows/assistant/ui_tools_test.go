@@ -545,6 +545,20 @@ func TestSelectPostsOnTheCampaignList(t *testing.T) {
 	}
 }
 
+// The posts filter syntax names the adaptations filter, so "only originals"
+// can be set.
+func TestPostsFilterSyntaxNamesAdaptations(t *testing.T) {
+	if !strings.Contains(postsFilterSyntax, "adaptations=any|in_set|originals|adaptations|none") {
+		t.Fatalf("syntax = %s", postsFilterSyntax)
+	}
+	h := newHarness(t)
+	ctx, _ := onScreen(t, `{"version":1,"screen":"campaign.list","scope":{"kind":"campaign","id":"c1"}}`)
+	res, err := h.tools.setFilter(ctx, SetFilterInput{Filter: "adaptations=originals"})
+	if err != nil || res.Done != "filtering the list by adaptations=originals" {
+		t.Fatalf("filter = %+v, %v", res, err)
+	}
+}
+
 // The workspace calendar ticks any of the workspace's posts and takes the
 // posts filter; a foundation list ticks its items but has no filter.
 func TestSelectOnTheCalendarAndFoundation(t *testing.T) {

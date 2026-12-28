@@ -54,6 +54,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/withdraw"
 	"github.com/ogen-app/ogen/src/usecase/qualityauto"
 	"github.com/ogen-app/ogen/src/usecase/savedviews"
@@ -294,7 +295,14 @@ func (d *deps) initJobs(ctx context.Context) error {
 
 func (d *deps) initServices(context.Context) error {
 	r := d.r
-	pieces := piece.New(d.db, r.postRepo, r.contentPieceRepo)
+	// A set's moves go through the single-post date rule, writing only the
+	// date; a change of original brings the members in step with
+	// piece.RebaseToOriginal until drift's rebase replaces it.
+	dates := &update.Service{Posts: r.postRepo, Logs: r.postLogRepo, Campaigns: r.campaignRepo}
+	pieces := piece.New(d.db, r.postRepo, r.contentPieceRepo).
+		WithEvents(r.postLogRepo, d.hub).
+		WithRebase(piece.RebaseToOriginal).
+		WithMoveDate(dates.MoveDate)
 	d.svc = services{
 		pieces:            pieces,
 		campaignOverview:  overview.New(r.campaignRepo, r.postRepo, r.platformRepo).WithProblems(r.postIdeaRepo, r.dismissalRepo),
@@ -329,7 +337,9 @@ func (d *deps) initServices(context.Context) error {
 
 	// Deleting a post or campaign withdraws its Zernio copies in the same
 	// transaction.
-	d.svc.withdraw = withdraw.New(d.db, r.postRepo, r.campaignRepo, r.postLogRepo, d.enqueuer, d.activity.recorder)
+	// A deleted post leaves its set in the same transaction.
+	d.svc.withdraw = withdraw.New(d.db, r.postRepo, r.campaignRepo, r.postLogRepo, d.enqueuer, d.activity.recorder).
+		WithPieces(pieces)
 
 	d.analytics = handlers.NewAnalyticsHandler(r.postAnalyticsRepo, r.followerStatsRepo, r.postRepo, r.platformRepo, r.socialAccountRepo, r.campaignRepo, d.zernio.Integration.Client, d.zernioProfileID, d.auth).
 		WithAvatarLinks(d.store, d.cfg.StoragePublicRead)

@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -31,6 +33,14 @@ func (f *fakePosts) UpdateWhileScheduled(ctx context.Context, p *models.Post, _ 
 		return false, nil
 	}
 	return true, f.Update(ctx, p, omit...)
+}
+
+func (f *fakePosts) UpdateTx(ctx context.Context, _ bun.IDB, p *models.Post, omit ...string) error {
+	return f.Update(ctx, p, omit...)
+}
+
+func (f *fakePosts) UpdateWhileScheduledTx(ctx context.Context, _ bun.IDB, p *models.Post, held string, omit ...string) (bool, error) {
+	return f.UpdateWhileScheduled(ctx, p, held, omit...)
 }
 
 func (f *fakePosts) GetByID(_ context.Context, id string) (*models.Post, error) {

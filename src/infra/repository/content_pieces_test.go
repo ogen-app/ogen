@@ -81,16 +81,6 @@ func TestPostRepository_PieceSummaries(t *testing.T) {
 	seedPiecePost(ctx, t, db, "ready", "c1", "pc1", models.PostStatusReadyForPublish, nil, 2)
 	seedPiecePost(ctx, t, db, "failed", "c1", "pc1", models.PostStatusFailed, nil, 3)
 	seedPiecePost(ctx, t, db, "manual", "c1", "pc1", models.PostStatusScheduledForManualPublish, nil, 4)
-	// Moved to another campaign: no longer a member of pc1.
-	seedPiecePost(ctx, t, db, "moved", "c2", "pc1", models.PostStatusDraft, nil, 5)
-	// pc2: its other member was deleted, leaving a set of one.
-	seedPiece(ctx, t, db, "pc2", "c1", "lonely")
-	seedPiecePost(ctx, t, db, "lonely", "c1", "pc2", models.PostStatusDraft, nil, 6)
-	// pc3: its original moved to another campaign.
-	seedPiece(ctx, t, db, "pc3", "c1", "gone-orig")
-	seedPiecePost(ctx, t, db, "gone-orig", "c2", "pc3", models.PostStatusDraft, nil, 7)
-	seedPiecePost(ctx, t, db, "left-1", "c1", "pc3", models.PostStatusDraft, nil, 8)
-	seedPiecePost(ctx, t, db, "left-2", "c1", "pc3", models.PostStatusDraft, nil, 9)
 	// pc4 and pc5: two more sets of two.
 	seedPiece(ctx, t, db, "pc4", "c3", "p4a")
 	seedPiecePost(ctx, t, db, "p4a", "c3", "pc4", models.PostStatusPublished, nil, 10)
@@ -129,11 +119,6 @@ func TestPostRepository_PieceSummaries(t *testing.T) {
 			m.Status != models.PostStatusScheduled || m.ScheduledAt == nil || !m.ScheduledAt.Equal(*day(2)) {
 			t.Errorf("member = %+v", m)
 		}
-		for _, id := range []string{"lonely", "left-1", "left-2"} {
-			if s := byID[id].Piece; s != nil {
-				t.Errorf("%s piece = %+v, want none", id, *s)
-			}
-		}
 	})
 
 	t.Run("filtered read lists the whole set", func(t *testing.T) {
@@ -149,17 +134,34 @@ func TestPostRepository_PieceSummaries(t *testing.T) {
 		}
 	})
 
-	t.Run("moved post", func(t *testing.T) {
-		p, err := repo.GetByID(ctx, "moved")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if p.Piece != nil {
-			t.Errorf("moved post piece = %+v, want none", *p.Piece)
-		}
-		p, err = repo.GetByID(ctx, "gone-orig")
-		if err != nil || p.Piece != nil {
-			t.Errorf("moved original piece = %+v, %v; want none", p.Piece, err)
+	t.Run("adaptations filter", func(t *testing.T) {
+		for adaptations, want := range map[string][]string{
+			models.PostAdaptationsAny:         {"orig", "early", "ready", "failed", "manual", "p4a", "p4b", "p5a", "p5b", "solo"},
+			models.PostAdaptationsInSet:       {"orig", "early", "ready", "failed", "manual", "p4a", "p4b", "p5a", "p5b"},
+			models.PostAdaptationsOriginals:   {"orig", "p4a", "p5a"},
+			models.PostAdaptationsAdaptations: {"early", "ready", "failed", "manual", "p4b", "p5b"},
+			models.PostAdaptationsNone:        {"solo"},
+		} {
+			q := models.PostQuery{Adaptations: adaptations}
+			posts, err := repo.Query(ctx, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, len(posts))
+			for i, p := range posts {
+				got[i] = p.ID
+				// The filter picks rows; a post's set stays whole.
+				if p.ID == "orig" && (p.Piece == nil || p.Piece.Size != 5) {
+					t.Errorf("%s: orig's piece = %+v, want all 5", adaptations, p.Piece)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s = %v, want %v", adaptations, got, want)
+			}
+			ids, total, err := repo.QueryIDs(ctx, q, 100)
+			if err != nil || total != len(want) || !slices.Equal(ids, want) {
+				t.Errorf("%s QueryIDs = %v (%d), %v", adaptations, ids, total, err)
+			}
 		}
 	})
 
@@ -187,10 +189,8 @@ func TestPostRepository_PieceSummaries(t *testing.T) {
 		if err != nil || !slices.Equal(ids, wantMembers) {
 			t.Errorf("MemberIDs(pc1) = %v, %v; want %v", ids, err, wantMembers)
 		}
-		for _, hidden := range []string{"pc2", "pc3", "none"} {
-			if ids, err := pieces.MemberIDs(ctx, hidden); err != nil || len(ids) != 0 {
-				t.Errorf("MemberIDs(%s) = %v, %v; want none", hidden, ids, err)
-			}
+		if ids, err := pieces.MemberIDs(ctx, "none"); err != nil || len(ids) != 0 {
+			t.Errorf("MemberIDs(none) = %v, %v; want none", ids, err)
 		}
 		piece, err := pieces.GetByID(ctx, "pc1")
 		if err != nil || piece.OriginalPostID != "orig" || piece.CampaignID != "c1" {

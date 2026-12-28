@@ -47,6 +47,24 @@ func (r *postRepository) QueryIDs(ctx context.Context, q models.PostQuery, limit
 	return ids, rows[0].Total, nil
 }
 
+// isOriginal matches a post that is its set's original.
+const isOriginal = "EXISTS (SELECT 1 FROM content_pieces AS cp WHERE cp.id = po.piece_id AND cp.original_post_id = po.id)"
+
+// adaptationsFilter narrows sel by the posts' part in a set.
+func adaptationsFilter(sel *bun.SelectQuery, adaptations string) *bun.SelectQuery {
+	switch adaptations {
+	case models.PostAdaptationsInSet:
+		return sel.Where("po.piece_id IS NOT NULL")
+	case models.PostAdaptationsNone:
+		return sel.Where("po.piece_id IS NULL")
+	case models.PostAdaptationsOriginals:
+		return sel.Where(isOriginal)
+	case models.PostAdaptationsAdaptations:
+		return sel.Where("po.piece_id IS NOT NULL AND NOT " + isOriginal)
+	}
+	return sel
+}
+
 // postFilter narrows sel to the posts matching q.
 func postFilter(sel *bun.SelectQuery, q models.PostQuery) *bun.SelectQuery {
 	for col, f := range map[string]models.AssetValueFilter{
@@ -84,6 +102,7 @@ func postFilter(sel *bun.SelectQuery, q models.PostQuery) *bun.SelectQuery {
 	if q.ScheduledBefore != nil {
 		sel = sel.Where("po.scheduled_at < ?", *q.ScheduledBefore)
 	}
+	sel = adaptationsFilter(sel, q.Adaptations)
 	if q.Text != "" {
 		like := "%" + escapeLike(q.Text) + "%"
 		sel = sel.Where(`(po.title ILIKE ? ESCAPE '\' OR po.content ILIKE ? ESCAPE '\'

@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"fmt"
-	"slices"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 )
@@ -47,8 +46,7 @@ func (r *postRepository) pieceSummaries(ctx context.Context, posts []models.Post
 			continue
 		}
 		pc, ok := pieces[*p.PieceID]
-		// A post that moved campaign is not a member of its old set.
-		if !ok || !slices.ContainsFunc(pc.members, func(m models.PieceMember) bool { return m.PostID == p.ID }) {
+		if !ok {
 			continue
 		}
 		out[p.ID] = &models.PieceSummary{

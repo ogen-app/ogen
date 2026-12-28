@@ -146,7 +146,14 @@ func (h *PostsHandler) logEvent(c *fiber.Ctx, postID string, eventType models.Po
 // updater builds the post update use case over the handler's wired
 // dependencies (several are set after construction, so it is built per call).
 func (h *PostsHandler) updater() *update.Service {
+	// A nil *piece.Service in the interface would read as a detacher.
+	var detacher update.Detacher
+	if h.pieces != nil {
+		detacher = h.pieces
+	}
 	return &update.Service{
+		DB:          h.db,
+		Detacher:    detacher,
 		Posts:       h.repo,
 		Platforms:   h.platformRepo,
 		Attachments: h.attachmentRepo,
@@ -780,7 +787,7 @@ func (h *PostsHandler) Register(app *fiber.App) {
 	app.Get("/api/social-accounts/:id/telegram-topics", h.auth, h.TelegramTopics)
 	g := app.Group("/api/posts")
 	h.registerLiveEdit(g)
-	h.registerPieces(g)
+	h.registerPieces(app, g)
 	g.Get("/", h.auth, h.List)
 	g.Post("/", h.auth, h.Create)
 	// Static route registered before "/:id/..." so it isn't shadowed by
@@ -1118,6 +1125,7 @@ func (h *PostsHandler) validateForCreate(c *fiber.Ctx, post *models.Post) (done 
 // @Param        scheduled_before  query     string  false  "RFC 3339 or YYYY-MM-DD, exclusive"
 // @Param        tz                query     string  false  "IANA time zone of YYYY-MM-DD bounds (default UTC)"
 // @Param        text              query     string  false  "Text the title, content or a thread segment contains, ignoring case; at most 200 characters"
+// @Param        adaptations       query     string  false  "any (default), in_set (originals and adaptations), originals, adaptations, none (not adapted)"
 // @Success      200  {array}   models.Post
 // @Failure      400  {object}  map[string]string  "code: invalid_filter"
 // @Failure      401  {object}  map[string]string
@@ -1155,6 +1163,7 @@ func (h *PostsHandler) List(c *fiber.Ctx) error {
 // @Param        scheduled_before  query     string  false  "RFC 3339 or YYYY-MM-DD, exclusive"
 // @Param        tz                query     string  false  "IANA time zone of YYYY-MM-DD bounds (default UTC)"
 // @Param        text              query     string  false  "Text the title, content or a thread segment contains, ignoring case; at most 200 characters"
+// @Param        adaptations       query     string  false  "any (default), in_set (originals and adaptations), originals, adaptations, none (not adapted)"
 // @Success      200          {array}   models.Post
 // @Failure      400          {object}  map[string]string  "code: invalid_filter"
 // @Failure      401          {object}  map[string]string

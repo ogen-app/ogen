@@ -3,6 +3,7 @@ package handlers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
 
 type pieceResp struct {
@@ -28,7 +30,7 @@ type pieceResp struct {
 	Posts []models.Post `json:"posts"`
 }
 
-var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/piece", Ordered, func() {
+var _ = Describe("sets: clone with link, read, link, unlink, original, suggestions, shift, filter", Ordered, func() {
 	var (
 		h          *postsHarness
 		db         *bun.DB
@@ -43,9 +45,12 @@ var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/
 
 	BeforeEach(func() {
 		h = newPostsHarness(db)
-		pieces := piece.New(db, h.posts, repository.NewPieceRepository(db))
+		dates := &update.Service{Posts: h.posts, Logs: h.logs}
+		pieces := piece.New(db, h.posts, repository.NewPieceRepository(db)).
+			WithEvents(h.logs, nil).
+			WithMoveDate(dates.MoveDate)
 		handlers.NewPostsHandler(h.posts, h.versions, h.platforms, h.atts, h.auth, handlers.PostsOptions{
-			PostLogs: h.logs, Storage: &stubStorage{},
+			PostLogs: h.logs, Storage: &stubStorage{}, DB: db,
 		}).WithPieces(pieces).Register(h.app)
 		handlers.NewPostActionsHandler(h.posts,
 			clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil).WithPieces(pieces),
@@ -94,6 +99,16 @@ var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/
 		var p models.Post
 		decode(resp, &p)
 		return p
+	}
+
+	// rejected checks a coded rejection and returns its body.
+	rejected := func(resp *http.Response, status int, code string) map[string]any {
+		GinkgoHelper()
+		Expect(resp.StatusCode).To(Equal(status))
+		var out map[string]any
+		decode(resp, &out)
+		Expect(out["code"]).To(Equal(code))
+		return out
 	}
 
 	rejection := func(resp *http.Response) string {
@@ -192,5 +207,165 @@ var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/
 		resp = call("GET", "/api/posts/other-post/piece", nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusNotFound))
 		Expect(rejection(resp)).To(Equal("post_not_found"))
+	})
+
+	It("links, unlinks and changes the original", func() {
+		a, b, c := createPost("A"), createPost("B"), createPost("C")
+
+		resp := call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID, c.ID, b.ID}})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var summary models.PieceSummary
+		decode(resp, &summary)
+		Expect(summary.OriginalPostID).To(Equal(a.ID))
+		Expect(summary.IsOriginal).To(BeTrue())
+		Expect(summary.Size).To(Equal(3))
+
+		resp = call("POST", "/api/posts/"+c.ID+"/piece/original", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		decode(resp, &summary)
+		Expect(summary.OriginalPostID).To(Equal(c.ID))
+		Expect(summary.IsOriginal).To(BeTrue())
+
+		resp = call("POST", "/api/posts/"+b.ID+"/piece/detach", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		resp = call("POST", "/api/posts/"+b.ID+"/piece/detach", nil)
+		rejected(resp, fiber.StatusNotFound, "not_in_piece")
+		rejected(call("POST", "/api/posts/"+b.ID+"/piece/original", nil), fiber.StatusNotFound, "not_in_piece")
+		rejected(call("POST", "/api/posts/nope/piece/detach", nil), fiber.StatusNotFound, "post_not_found")
+	})
+
+	It("answers a link's rejections with their codes", func() {
+		a, b := createPost("A"), createPost("B")
+		x, y := createPost("X"), createPost("Y")
+		Expect(call("POST", "/api/posts/"+x.ID+"/piece/link", fiber.Map{"post_ids": []string{y.ID}}).StatusCode).To(Equal(fiber.StatusOK))
+		elsewhere := h.createCampaign(authCookie, "Elsewhere")
+		resp := call("POST", "/api/posts", fiber.Map{
+			"campaign_id": elsewhere, "platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
+			"title": "Z", "content": "Body", "cta_type": "none",
+		})
+		var z models.Post
+		decode(resp, &z)
+
+		rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{}}), fiber.StatusBadRequest, "invalid_post_ids")
+		many := make([]string, 21)
+		for i := range many {
+			many[i] = fmt.Sprintf("p%d", i)
+		}
+		rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": many}), fiber.StatusBadRequest, "invalid_post_ids")
+		out := rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID, "gone"}}), fiber.StatusNotFound, "post_not_found")
+		Expect(out["post_id"]).To(Equal("gone"))
+		out = rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{a.ID}}), fiber.StatusUnprocessableEntity, "same_post")
+		Expect(out["post_id"]).To(Equal(a.ID))
+		out = rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID, z.ID}}), fiber.StatusUnprocessableEntity, "different_campaign")
+		Expect(out["post_id"]).To(Equal(z.ID))
+		out = rejected(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{y.ID}}), fiber.StatusConflict, "in_another_piece")
+		Expect(out["post_id"]).To(Equal(y.ID))
+		Expect(out["piece_id"]).NotTo(BeEmpty())
+		// Nothing was linked by the refused calls.
+		resp = call("GET", "/api/posts/"+b.ID, nil)
+		var got models.Post
+		decode(resp, &got)
+		Expect(got.Piece).To(BeNil())
+	})
+
+	It("suggests posts that carry the same message", func() {
+		a := createPost("Spring pricing update")
+		b := createPost("Spring pricing update")
+		createPost("Something else")
+		resp := call("GET", "/api/posts/"+a.ID+"/piece/suggestions", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var out struct {
+			Items []struct {
+				Post         models.Post `json:"post"`
+				Reasons      []string    `json:"reasons"`
+				InOtherPiece bool        `json:"in_other_piece"`
+			} `json:"items"`
+		}
+		decode(resp, &out)
+		Expect(out.Items).To(HaveLen(1))
+		Expect(out.Items[0].Post.ID).To(Equal(b.ID))
+		Expect(out.Items[0].Post.Campaign).NotTo(BeNil())
+		Expect(out.Items[0].Reasons).To(Equal([]string{"same_title", "similar_opening"}))
+		rejected(call("GET", "/api/posts/nope/piece/suggestions", nil), fiber.StatusNotFound, "post_not_found")
+	})
+
+	It("moves a set by days", func() {
+		a, b, c := createPost("A"), createPost("B"), createPost("C")
+		for id, day := range map[string]int{a.ID: 10, b.ID: 11} {
+			_, err := db.NewUpdate().Model((*models.Post)(nil)).Set("scheduled_at = ?", time.Date(2027, 1, day, 9, 0, 0, 0, time.UTC)).Where("id = ?", id).Exec(tenantCtx())
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID, c.ID}}).StatusCode).To(Equal(fiber.StatusOK))
+		resp := call("GET", "/api/posts/"+a.ID, nil)
+		var got models.Post
+		decode(resp, &got)
+		pieceID := got.Piece.ID
+
+		resp = call("POST", "/api/pieces/"+pieceID+"/shift", fiber.Map{"days": 3, "except_post_id": b.ID, "tz": "UTC"})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var res struct {
+			Moved   []string `json:"moved"`
+			Skipped []struct {
+				PostID string `json:"post_id"`
+				Reason string `json:"reason"`
+			} `json:"skipped"`
+		}
+		decode(resp, &res)
+		Expect(res.Moved).To(Equal([]string{a.ID}))
+		Expect(res.Skipped).To(HaveLen(1))
+		Expect(res.Skipped[0].PostID).To(Equal(c.ID))
+		Expect(res.Skipped[0].Reason).To(Equal("unscheduled"))
+
+		rejected(call("POST", "/api/pieces/"+pieceID+"/shift", fiber.Map{"days": 0}), fiber.StatusBadRequest, "invalid_days")
+		rejected(call("POST", "/api/pieces/"+pieceID+"/shift", fiber.Map{"days": 400}), fiber.StatusBadRequest, "invalid_days")
+		rejected(call("POST", "/api/pieces/"+pieceID+"/shift", fiber.Map{"days": 1, "tz": "Mars/Base"}), fiber.StatusBadRequest, "invalid_filter")
+		rejected(call("POST", "/api/pieces/"+pieceID+"/shift", fiber.Map{"days": 1, "except_post_id": createPost("D").ID}), fiber.StatusUnprocessableEntity, "not_a_member")
+		rejected(call("POST", "/api/pieces/nope/shift", fiber.Map{"days": 1}), fiber.StatusNotFound, "piece_not_found")
+	})
+
+	It("filters both posts lists by their part in a set", func() {
+		a, b, c := createPost("A"), createPost("B"), createPost("C")
+		Expect(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID}}).StatusCode).To(Equal(fiber.StatusOK))
+		ids := func(path string) []string {
+			GinkgoHelper()
+			resp := call("GET", path, nil)
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			var posts []models.Post
+			decode(resp, &posts)
+			out := make([]string, len(posts))
+			for i, p := range posts {
+				out[i] = p.ID
+			}
+			return out
+		}
+		for _, base := range []string{"/api/posts?", "/api/campaigns/" + campaignID + "/posts?"} {
+			Expect(ids(base + "adaptations=originals")).To(Equal([]string{a.ID}))
+			Expect(ids(base + "adaptations=adaptations")).To(Equal([]string{b.ID}))
+			Expect(ids(base + "adaptations=in_set")).To(Equal([]string{a.ID, b.ID}))
+			Expect(ids(base + "adaptations=none")).To(Equal([]string{c.ID}))
+			Expect(ids(base + "adaptations=any")).To(Equal([]string{a.ID, b.ID, c.ID}))
+			rejected(call("GET", base+"adaptations=copies", nil), fiber.StatusBadRequest, "invalid_filter")
+		}
+	})
+
+	It("takes a post out of its set when a PUT moves it to another campaign", func() {
+		a, b, c := createPost("A"), createPost("B"), createPost("C")
+		Expect(call("POST", "/api/posts/"+a.ID+"/piece/link", fiber.Map{"post_ids": []string{b.ID, c.ID}}).StatusCode).To(Equal(fiber.StatusOK))
+		elsewhere := h.createCampaign(authCookie, "Elsewhere")
+		resp := call("PUT", "/api/posts/"+a.ID, fiber.Map{
+			"campaign_id": elsewhere, "platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
+			"title": "A", "content": "Body of A", "cta_type": "none", "status": "draft",
+		})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var moved models.Post
+		decode(resp, &moved)
+		Expect(moved.CampaignID).To(Equal(elsewhere))
+		Expect(moved.Piece).To(BeNil())
+		resp = call("GET", "/api/posts/"+b.ID, nil)
+		var left models.Post
+		decode(resp, &left)
+		Expect(left.Piece).NotTo(BeNil())
+		Expect(left.Piece.OriginalPostID).To(Equal(b.ID))
+		Expect(left.Piece.Size).To(Equal(2))
 	})
 })

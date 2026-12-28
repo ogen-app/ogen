@@ -191,6 +191,15 @@ func (r *fakePostRepo) UpdateSubmission(_ context.Context, p *models.Post, heldI
 func (r *fakePostRepo) UpdateWhileScheduled(ctx context.Context, p *models.Post, heldID string, _ ...string) (bool, error) {
 	return r.UpdateSubmission(ctx, p, heldID)
 }
+func (r *fakePostRepo) UpdateWhileScheduledTx(ctx context.Context, _ bun.IDB, p *models.Post, heldID string, _ ...string) (bool, error) {
+	return r.UpdateSubmission(ctx, p, heldID)
+}
+func (r *fakePostRepo) UpdateTx(ctx context.Context, _ bun.IDB, p *models.Post, omit ...string) error {
+	return r.Update(ctx, p, omit...)
+}
+func (r *fakePostRepo) MoveDateIf(context.Context, bun.IDB, string, models.PostStatus, *time.Time, time.Time, time.Time) (bool, error) {
+	return false, nil
+}
 func (r *fakePostRepo) ListByPublisherPostIDs(_ context.Context, ids []string) ([]models.Post, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/kernel/textmatch"
 )
 
 // What makes ideas similar beyond their words: the same source asset, an
@@ -86,10 +87,10 @@ func similarTo(idea models.Idea, candidates []models.Idea, limit int) []SimilarI
 // similarTokens is an idea's words for similarity: its title, and its
 // title with its note and angle.
 func similarTokens(i models.Idea) ideaTokens {
-	title := tokenize(i.Title)
-	all := union(title, tokenize(i.Note))
+	title := textmatch.Tokenize(i.Title)
+	all := union(title, textmatch.Tokenize(i.Note))
 	if i.Angle != nil {
-		all = union(all, tokenize(*i.Angle))
+		all = union(all, textmatch.Tokenize(*i.Angle))
 	}
 	return ideaTokens{title: title, all: all}
 }
