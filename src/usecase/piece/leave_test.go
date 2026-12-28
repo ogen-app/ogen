@@ -160,6 +160,28 @@ func TestMovingAMemberToAnotherCampaign(t *testing.T) {
 	}
 }
 
+// A post linked after the edit loaded it still leaves its set on the move:
+// membership is read under the edit's lock, not from the loaded post.
+func TestAMoveOfAPostLinkedSinceItWasLoaded(t *testing.T) {
+	f := newFixture(t)
+	upd := &update.Service{DB: f.db, Detacher: f.svc, Posts: f.posts, Logs: f.logs}
+	a := f.post(t, postOpts{})
+	b := f.post(t, postOpts{})
+	c := f.post(t, postOpts{})
+	loaded := f.get(t, b.ID)
+	f.link(t, a.ID, b.ID, c.ID)
+
+	if _, err := upd.Update(f.ctx, moveTo(loaded, "c2", models.PostStatusDraft)); err != nil {
+		t.Fatalf("move of a post linked since it was loaded: %v", err)
+	}
+	if p := f.get(t, b.ID); p.CampaignID != "c2" || p.PieceID != nil {
+		t.Fatalf("b = campaign %s, set %v", p.CampaignID, p.PieceID)
+	}
+	if orig, members := f.members(t, a.ID); orig != a.ID || !slices.Equal(members, []string{a.ID, c.ID}) {
+		t.Errorf("set left behind = %s %v", orig, members)
+	}
+}
+
 // A move that fails its checks, or whose write fails, leaves the set intact.
 func TestAFailedMoveLeavesTheSet(t *testing.T) {
 	f := newFixture(t)

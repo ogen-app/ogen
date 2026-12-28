@@ -2,7 +2,9 @@ package piece
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // The similarity thresholds are inclusive and need enough words each side.
@@ -29,6 +31,21 @@ func TestReasonsForAtTheThresholds(t *testing.T) {
 		if got := reasonsFor(tc.a, tc.b, false); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: reasons = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Long texts are compared whole: titles alike for their first 160 runes are
+// not the same title, and an opening keeps up to 200 runes.
+func TestLongTextsAreComparedWhole(t *testing.T) {
+	prefix := strings.Repeat("word ", 34) // 170 runes
+	a := newGist(candidate{Title: prefix + "ends one way"}, nil)
+	b := newGist(candidate{Title: prefix + "ends quite another"}, nil)
+	if slices.Contains(reasonsFor(a, b, false), ReasonSameTitle) {
+		t.Errorf("titles differing after 170 runes read as the same title")
+	}
+	body := strings.Repeat("x", 190) + " tail end and more past the limit"
+	if got := opening(candidate{Content: body}); utf8.RuneCountInString(got) != maxOpeningRunes || strings.Contains(got, "…") {
+		t.Errorf("opening = %d runes %q, want the first 200 without an ellipsis", utf8.RuneCountInString(got), got)
 	}
 }
 

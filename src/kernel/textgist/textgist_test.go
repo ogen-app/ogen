@@ -34,6 +34,15 @@ func TestClean(t *testing.T) {
 	}
 }
 
+// Plain strips Markdown and spaces like Clean, but keeps the whole text.
+func TestPlainKeepsTheWholeText(t *testing.T) {
+	in := "**Bold**  " + strings.Repeat("word ", 60)
+	want := "Bold " + strings.TrimSpace(strings.Repeat("word ", 60))
+	if got := Plain(in); got != want {
+		t.Errorf("Plain = %d runes %.30q…, want %d runes", utf8.RuneCountInString(got), got, utf8.RuneCountInString(want))
+	}
+}
+
 func TestCleanCapsAtMaxRunes(t *testing.T) {
 	for _, in := range []string{
 		strings.Repeat("ж", 400),                // no word boundary at all
