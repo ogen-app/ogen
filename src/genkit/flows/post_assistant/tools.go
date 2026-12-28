@@ -563,6 +563,9 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 			return nil, err
 		}
 		content = adapted
+		// The copy is an adaptation of the text the writer read; it may
+		// only join the set while the post still holds that text.
+		opts.SourceContent = new(st.writerBase())
 	}
 	if content != "" {
 		opts.ContentOverride = &content
@@ -872,6 +875,13 @@ func generateCopy(ctx context.Context, st *requestState, system, prompt string, 
 // currentWriterSystem is the writer's system prompt over the post as it is
 // now: an edit or restore earlier in the turn is in it, so the writer neither
 // writes over it nor adapts the older copy.
+// writerBase is the post text the writer last wrote from.
+func (st *requestState) writerBase() string {
+	st.writerMu.Lock()
+	defer st.writerMu.Unlock()
+	return st.writerContent
+}
+
 func (st *requestState) currentWriterSystem(ctx context.Context) (string, error) {
 	st.writerMu.Lock()
 	defer st.writerMu.Unlock()

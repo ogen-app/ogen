@@ -79,6 +79,12 @@ type Options struct {
 	// ContentOverride replaces the cloned content when non-nil. The
 	// assistant sets this to platform-adapted content.
 	ContentOverride *string
+	// SourceContent is the source text ContentOverride was written from,
+	// when the caller knows it. A linked copy then fails with
+	// piece.ErrSourceChanged once the source no longer holds that text: the
+	// override would adapt other text than the version the copy records.
+	// Building the copy again can't help, since the override stays as it is.
+	SourceContent *string
 	// TitleOverride replaces the title when non-nil. When nil, the title
 	// convention applies (unchanged same-platform; "<title> (Platform)"
 	// cross-platform; unchanged when linking).
@@ -201,7 +207,7 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 	}
 	for range maxCloneAttempts - 1 {
 		res, err := s.cloneOnce(ctx, sourceID, opts)
-		if !errors.Is(err, piece.ErrSourceChanged) {
+		if !errors.Is(err, piece.ErrSourceChanged) || opts.SourceContent != nil {
 			return res, err
 		}
 	}
@@ -213,6 +219,11 @@ func (s *Service) cloneOnce(ctx context.Context, sourceID string, opts Options) 
 	src, err := s.posts.GetByID(ctx, sourceID)
 	if err != nil {
 		return nil, postaudit.NotFound(err, ErrSourceNotFound)
+	}
+	// The set checks the source under its lock against src; src must hold
+	// the text the override was written from for that check to cover it.
+	if opts.Link && opts.SourceContent != nil && *opts.SourceContent != src.Content {
+		return nil, piece.ErrSourceChanged
 	}
 	tgt, err := s.resolveTarget(ctx, src, opts)
 	if err != nil {
