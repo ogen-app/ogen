@@ -49,6 +49,9 @@ func ParseQuery(v url.Values) (models.PostQuery, error) {
 	if q.Scheduled == models.PostScheduledNo && (q.ScheduledAfter != nil || q.ScheduledBefore != nil) {
 		return q, listquery.Invalid("scheduled", "no cannot be combined with scheduled_after or scheduled_before")
 	}
+	if q.Adaptations, err = listquery.OneOf(v, "adaptations", models.PostAdaptationsValues, models.PostAdaptationsAny); err != nil {
+		return q, err
+	}
 	q.Text = listquery.Single(v, "text")
 	if utf8.RuneCountInString(q.Text) > maxTextLen {
 		return q, listquery.Invalid("text", "must be at most %d characters", maxTextLen)

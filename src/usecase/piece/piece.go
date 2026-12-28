@@ -2,13 +2,14 @@
 // for other platforms or accounts, in one campaign. On screen a set has no
 // noun; in code it is a piece.
 //
-// Every write that changes a set's members takes one lock order: the set row
-// first, then the post rows it changes, in id order. A post in no set is
-// locked directly. Having locked, the write reads the post's set again and
+// Every write that changes a set's members or its original takes one lock
+// order: the set row first, then the post rows, in id order. A post in no set
+// is locked directly. Having locked, the write reads the post's set again and
 // starts over when it changed meanwhile.
 package piece
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -19,14 +20,14 @@ import (
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
 // ErrPostNotFound is returned when the post doesn't exist in this tenant.
 var ErrPostNotFound = errors.New("post not found")
 
-// ErrNotInPiece is returned when the post is in no set, or its set doesn't
-// show (see repository.PieceRepository.MemberIDs).
+// ErrNotInPiece is returned when the post is in no set.
 var ErrNotInPiece = errors.New("post is not in a set")
 
 // ErrSourceChanged is returned when the post a copy was built from changed
@@ -43,16 +44,50 @@ var errPieceChanged = errors.New("post's set changed while it was being locked")
 // locked changed meanwhile.
 const maxLockAttempts = 3
 
+// RebaseFunc brings every member of a set in step with its original's current
+// text, inside the caller's transaction: each member records the original's
+// current version, and the original records none. A change of original runs
+// it, so nothing is behind right after.
+type RebaseFunc func(ctx context.Context, tx bun.Tx, pieceID, actor string) error
+
+// MoveDateFunc moves post's date to to, by the rules of a single post's date
+// change, writing only the date, on db.
+type MoveDateFunc func(ctx context.Context, db bun.IDB, post *models.Post, to time.Time, actor string) error
+
 // Service reads and changes sets. Construct with New.
 type Service struct {
-	db     *bun.DB
-	posts  repository.PostRepository
-	pieces repository.PieceRepository
+	db       *bun.DB
+	posts    repository.PostRepository
+	pieces   repository.PieceRepository
+	logs     repository.PostLogRepository
+	hub      eventhub.Hub
+	rebase   RebaseFunc
+	moveDate MoveDateFunc
 }
 
-// New wires a Service.
+// New wires a Service. A change of original rebases with RebaseToOriginal
+// until WithRebase replaces it.
 func New(db *bun.DB, posts repository.PostRepository, pieces repository.PieceRepository) *Service {
-	return &Service{db: db, posts: posts, pieces: pieces}
+	return &Service{db: db, posts: posts, pieces: pieces, rebase: RebaseToOriginal}
+}
+
+// WithEvents records the set's writes in the posts' logs and tells open posts
+// through hub. Either may be nil.
+func (s *Service) WithEvents(logs repository.PostLogRepository, hub eventhub.Hub) *Service {
+	s.logs, s.hub = logs, hub
+	return s
+}
+
+// WithRebase replaces how a change of original brings the members in step.
+func (s *Service) WithRebase(rebase RebaseFunc) *Service {
+	s.rebase = rebase
+	return s
+}
+
+// WithMoveDate enables Shift, which moves each member's date through move.
+func (s *Service) WithMoveDate(move MoveDateFunc) *Service {
+	s.moveDate = move
+	return s
 }
 
 // Get returns the set postID is in and its members' ids in member order.
@@ -102,27 +137,21 @@ type Joined struct {
 //
 // A source in a set brings the copy into that set, its original staying the
 // original even when the source is an adaptation. A source in no set becomes
-// the original of a new one. A source whose set lives in another campaign
-// (it moved there) is treated as in none, unless it is that set's original:
-// the set then follows it to its campaign.
+// the original of a new one.
 func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Post, actor string) (*Joined, error) {
-	sourceID := built.ID
-	piece, source, err := lockPost(ctx, tx, sourceID)
+	set, err := lockSet(ctx, tx, built.ID, nil)
 	if err != nil {
 		return nil, err
 	}
+	source := set.post
 	if source.Content != built.Content || source.CTAUrl != built.CTAUrl ||
 		source.PlatformPostType != built.PlatformPostType || source.CampaignID != built.CampaignID {
 		return nil, ErrSourceChanged
 	}
-	switch {
-	case piece == nil:
+	piece := set.piece
+	if piece == nil {
 		piece, err = ensure(ctx, tx, source)
-	case piece.CampaignID != source.CampaignID && piece.OriginalPostID == source.ID:
-		err = moveToCampaign(ctx, tx, piece, source.CampaignID)
-	case piece.CampaignID != source.CampaignID:
-		piece, err = ensure(ctx, tx, source)
-	default:
+	} else {
 		err = touch(ctx, tx, piece.ID)
 	}
 	if err != nil {
@@ -132,14 +161,7 @@ func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Pos
 	if err != nil {
 		return nil, err
 	}
-	var members []string
-	if err := tx.NewSelect().Model((*models.Post)(nil)).
-		Column("po.id").
-		Where("po.piece_id = ?", piece.ID).
-		Scan(ctx, &members); err != nil {
-		return nil, fmt.Errorf("read the set's members: %w", err)
-	}
-	notify := append([]string{sourceID, piece.OriginalPostID}, members...)
+	notify := append(memberIDs(set.members), source.ID, piece.OriginalPostID)
 	slices.Sort(notify)
 	return &Joined{PieceID: piece.ID, VersionID: versionID, Notify: slices.Compact(notify)}, nil
 }
@@ -194,69 +216,150 @@ func Snapshot(ctx context.Context, tx bun.Tx, originalID, actor string) (string,
 	return id, nil
 }
 
-// lockPost takes the lock order for a write that changes the set of postID:
-// its set's row, then the post and the set's original in id order. It
-// returns the set (nil when the post is in none) and the post as locked.
-func lockPost(ctx context.Context, tx bun.Tx, postID string) (*models.ContentPiece, *models.Post, error) {
+// RebaseToOriginal is the RebaseFunc that records, for every member but the
+// original, a version holding the original's current text (Snapshot).
+func RebaseToOriginal(ctx context.Context, tx bun.Tx, pieceID, actor string) error {
+	var originalID string
+	if err := tx.NewSelect().Model((*models.ContentPiece)(nil)).
+		Column("pc.original_post_id").
+		Where("pc.id = ?", pieceID).
+		Scan(ctx, &originalID); err != nil {
+		return fmt.Errorf("read the set's original: %w", err)
+	}
+	versionID, err := Snapshot(ctx, tx, originalID, actor)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.NewUpdate().Model((*models.Post)(nil)).
+		Set("adapted_from_version_id = CASE WHEN po.id = ? THEN NULL ELSE ? END", originalID, versionID).
+		Where("po.piece_id = ?", pieceID).
+		Exec(ctx); err != nil {
+		return fmt.Errorf("bring the set's posts in step: %w", err)
+	}
+	return nil
+}
+
+// lockedSet is what a write locked: the post it is about, its set and the
+// set's posts, and the other posts it changes.
+type lockedSet struct {
+	// piece is the post's set; nil when it is in none.
+	piece *models.ContentPiece
+	post  *models.Post
+	// members are the set's posts in member order: scheduled first by date,
+	// then unscheduled, each by creation. Nil without a set.
+	members []models.Post
+	// others are the other posts asked for, by id; a missing one doesn't
+	// exist in this tenant.
+	others map[string]*models.Post
+}
+
+// lockSet takes the lock order for a write about postID: its set's row, then
+// the set's posts, postID and others, in id order. A missing postID fails
+// with ErrPostNotFound.
+func lockSet(ctx context.Context, tx bun.Tx, postID string, others []string) (*lockedSet, error) {
 	for range maxLockAttempts {
-		var piece *models.ContentPiece
-		var post *models.Post
+		var set *lockedSet
 		// A savepoint, so starting over lets go of the rows locked so far.
 		err := tx.RunInTx(ctx, nil, func(ctx context.Context, sp bun.Tx) error {
 			var err error
-			piece, post, err = lockOnce(ctx, sp, postID)
+			set, err = lockOnce(ctx, sp, postID, others)
 			return err
 		})
 		if errors.Is(err, errPieceChanged) {
 			continue
 		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("lock the post's set: %w", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrPostNotFound
 		}
-		return piece, post, nil
+		if err != nil {
+			return nil, fmt.Errorf("lock the post's set: %w", err)
+		}
+		return set, nil
 	}
-	return nil, nil, fmt.Errorf("lock the post's set: %w", errPieceChanged)
+	return nil, fmt.Errorf("lock the post's set: %w", errPieceChanged)
 }
 
-// lockOnce is one attempt of lockPost. It fails with errPieceChanged when the
+// lockOnce is one attempt of lockSet. It fails with errPieceChanged when the
 // post's set changed between reading it and locking it.
-func lockOnce(ctx context.Context, sp bun.Tx, postID string) (*models.ContentPiece, *models.Post, error) {
+func lockOnce(ctx context.Context, sp bun.Tx, postID string, others []string) (*lockedSet, error) {
 	var seen models.Post
 	if err := sp.NewSelect().Model(&seen).Column("po.id", "po.piece_id").Where("po.id = ?", postID).Scan(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	var piece *models.ContentPiece
-	ids := []string{postID}
+	set := &lockedSet{others: map[string]*models.Post{}}
+	ids := append([]string{postID}, others...)
 	if seen.PieceID != nil {
-		piece = new(models.ContentPiece)
-		err := sp.NewSelect().Model(piece).Where("pc.id = ?", *seen.PieceID).For("UPDATE").Scan(ctx)
+		set.piece = new(models.ContentPiece)
+		err := sp.NewSelect().Model(set.piece).Where("pc.id = ?", *seen.PieceID).For("UPDATE").Scan(ctx)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil, errPieceChanged
+			return nil, errPieceChanged
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if piece.OriginalPostID != postID {
-			ids = append(ids, piece.OriginalPostID)
+		// With the set locked its posts can't change, so they can be read
+		// before they are locked.
+		var memberIDs []string
+		if err := sp.NewSelect().Model((*models.Post)(nil)).Column("po.id").
+			Where("po.piece_id = ?", set.piece.ID).Scan(ctx, &memberIDs); err != nil {
+			return nil, err
 		}
+		ids = append(ids, memberIDs...)
 	}
+	slices.Sort(ids)
 	var rows []models.Post
 	if err := sp.NewSelect().Model(&rows).
-		Column("po.id", "po.campaign_id", "po.piece_id", "po.content", "po.cta_url", "po.platform_post_type").
-		Where("po.id IN (?)", bun.List(ids)).
+		Where("po.id IN (?)", bun.List(slices.Compact(ids))).
 		OrderExpr("po.id").
 		For("UPDATE").
 		Scan(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	i := slices.IndexFunc(rows, func(p models.Post) bool { return p.ID == postID })
-	if i < 0 {
-		return nil, nil, sql.ErrNoRows
+	for i := range rows {
+		row := &rows[i]
+		switch {
+		case row.ID == postID:
+			set.post = row
+		case slices.Contains(others, row.ID):
+			set.others[row.ID] = row
+		}
+		if set.piece != nil && row.PieceID != nil && *row.PieceID == set.piece.ID {
+			set.members = append(set.members, *row)
+		}
 	}
-	if !samePiece(rows[i].PieceID, seen.PieceID) {
-		return nil, nil, errPieceChanged
+	if set.post == nil {
+		return nil, sql.ErrNoRows
 	}
-	return piece, &rows[i], nil
+	if !samePiece(set.post.PieceID, seen.PieceID) {
+		return nil, errPieceChanged
+	}
+	slices.SortFunc(set.members, memberOrder)
+	return set, nil
+}
+
+// memberOrder is the set's order: scheduled first by date, then unscheduled,
+// each by creation, then id. The first is who becomes the original when the
+// original leaves.
+func memberOrder(a, b models.Post) int {
+	switch {
+	case a.ScheduledAt != nil && b.ScheduledAt == nil:
+		return -1
+	case a.ScheduledAt == nil && b.ScheduledAt != nil:
+		return 1
+	case a.ScheduledAt != nil:
+		if c := a.ScheduledAt.Compare(*b.ScheduledAt); c != 0 {
+			return c
+		}
+	}
+	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
+}
+
+func memberIDs(members []models.Post) []string {
+	ids := make([]string, len(members))
+	for i, m := range members {
+		ids[i] = m.ID
+	}
+	return ids
 }
 
 func samePiece(a, b *string) bool {
@@ -271,17 +374,8 @@ func ensure(ctx context.Context, tx bun.Tx, post *models.Post) (*models.ContentP
 		return nil, err
 	}
 	piece := &models.ContentPiece{ID: id, CampaignID: post.CampaignID, OriginalPostID: post.ID}
-	var ideaIDs []string
-	if err := tx.NewSelect().Model((*models.PostIdea)(nil)).
-		Column("pi.idea_id").
-		Where("pi.post_id = ?", post.ID).
-		OrderExpr("pi.position, pi.idea_id").
-		Limit(1).
-		Scan(ctx, &ideaIDs); err != nil {
-		return nil, fmt.Errorf("read the original's idea: %w", err)
-	}
-	if len(ideaIDs) > 0 {
-		piece.IdeaID = &ideaIDs[0]
+	if piece.IdeaID, err = firstIdea(ctx, tx, post.ID); err != nil {
+		return nil, err
 	}
 	if _, err := tx.NewInsert().Model(piece).Exec(ctx); err != nil {
 		return nil, fmt.Errorf("create the set: %w", err)
@@ -296,15 +390,21 @@ func ensure(ctx context.Context, tx bun.Tx, post *models.Post) (*models.ContentP
 	return piece, nil
 }
 
-// moveToCampaign moves the set to campaignID, where its original now is.
-func moveToCampaign(ctx context.Context, tx bun.Tx, piece *models.ContentPiece, campaignID string) error {
-	piece.CampaignID = campaignID
-	_, err := tx.NewUpdate().Model((*models.ContentPiece)(nil)).
-		Set("campaign_id = ?", campaignID).
-		Set("updated_at = ?", time.Now().UTC()).
-		Where("pc.id = ?", piece.ID).
-		Exec(ctx)
-	return err
+// firstIdea is the first idea post was made from; nil when none.
+func firstIdea(ctx context.Context, tx bun.Tx, postID string) (*string, error) {
+	var ideaIDs []string
+	if err := tx.NewSelect().Model((*models.PostIdea)(nil)).
+		Column("pi.idea_id").
+		Where("pi.post_id = ?", postID).
+		OrderExpr("pi.position, pi.idea_id").
+		Limit(1).
+		Scan(ctx, &ideaIDs); err != nil {
+		return nil, fmt.Errorf("read the original's idea: %w", err)
+	}
+	if len(ideaIDs) == 0 {
+		return nil, nil
+	}
+	return &ideaIDs[0], nil
 }
 
 // touch marks the set changed.

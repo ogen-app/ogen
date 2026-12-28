@@ -55,6 +55,26 @@ func (r *postRepository) SetScheduleIf(ctx context.Context, db bun.IDB, changes 
 	return set, err
 }
 
+func (r *postRepository) MoveDateIf(ctx context.Context, db bun.IDB, postID string, status models.PostStatus, from *time.Time, to, now time.Time) (bool, error) {
+	if db == nil {
+		db = r.db
+	}
+	// The TenantScoped hook adds the tenant predicate.
+	res, err := setEditor(ctx, db.NewUpdate().
+		Model((*models.Post)(nil)).
+		Set("scheduled_at = ?", to).
+		Set("updated_at = ?", now)).
+		Where("po.id = ?", postID).
+		Where("po.status = ?", status).
+		Where("po.scheduled_at IS NOT DISTINCT FROM ?", from).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
 // VoiceChange sets one post's own brand voice from From to To; nil is none,
 // so the post reads as its campaign's voice.
 type VoiceChange struct {

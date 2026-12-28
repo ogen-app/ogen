@@ -281,6 +281,10 @@ func (u postCreated) undoOne(ctx context.Context, tx bun.IDB, id string, after m
 	if err != nil {
 		return err
 	}
+	// Linked to other posts since: deleting it would change their set.
+	if p.PieceID != nil {
+		return ErrChangedSince
+	}
 	var notes []models.PostNote
 	if err := tx.NewSelect().Model(&notes).Where("pn.post_id = ?", p.ID).Scan(ctx); err != nil {
 		return err

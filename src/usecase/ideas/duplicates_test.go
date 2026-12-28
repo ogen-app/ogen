@@ -9,27 +9,15 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/textmatch"
 )
-
-func TestTokenize(t *testing.T) {
-	got := tokenize("The 3 Pricing Myths, and why stories matter — for CFOs!")
-	want := []string{"3", "cfo", "matter", "myth", "pricing", "story"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("tokens = %v, want %v", got, want)
-	}
-	for in, want := range map[string]string{"bus": "bus", "class": "class", "analysis": "analysis", "ties": "tie", "posts": "post", "companies": "company"} {
-		if got := singular(in); got != want {
-			t.Errorf("singular(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
 
 // The threshold is tuned on these pairs: rewordings of one idea match,
 // neighbouring ideas on the same topic do not.
 func TestSimilarity_Threshold(t *testing.T) {
 	tok := func(title, note string) ideaTokens {
-		tt := tokenize(title)
-		return ideaTokens{title: tt, all: union(tt, tokenize(note))}
+		tt := textmatch.Tokenize(title)
+		return ideaTokens{title: tt, all: union(tt, textmatch.Tokenize(note))}
 	}
 	same := [][2]ideaTokens{
 		{tok("5 pricing myths that cost you deals", ""), tok("Pricing myths that cost you deals", "")},

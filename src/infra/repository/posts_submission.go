@@ -60,8 +60,15 @@ func (r *postRepository) SettleFirstComment(ctx context.Context, post *models.Po
 // the post if a cancel or publish landed while the edit was in flight. Like
 // Update, it never writes the set columns.
 func (r *postRepository) UpdateWhileScheduled(ctx context.Context, post *models.Post, heldID string, excludeColumns ...string) (bool, error) {
+	return r.UpdateWhileScheduledTx(ctx, nil, post, heldID, excludeColumns...)
+}
+
+func (r *postRepository) UpdateWhileScheduledTx(ctx context.Context, db bun.IDB, post *models.Post, heldID string, excludeColumns ...string) (bool, error) {
+	if db == nil {
+		db = r.db
+	}
 	post.MarkEdited(ctx)
-	res, err := r.db.NewUpdate().Model(post).
+	res, err := db.NewUpdate().Model(post).
 		Where("status = ?", models.PostStatusScheduled).
 		Where("COALESCE(publisher_post_id, '') = ?", heldID).
 		WherePK().

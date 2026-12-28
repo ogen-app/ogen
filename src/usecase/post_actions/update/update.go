@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/uptrace/bun"
+
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -62,6 +64,17 @@ type ValidationError struct{ Msg string }
 
 func (e *ValidationError) Error() string { return e.Msg }
 
+// ErrDateChanged means the post changed while its date was being moved, so
+// the date was left as it was.
+var ErrDateChanged = errors.New("the post changed while its date was being moved; reload it and try again")
+
+// Detacher takes a post out of its set inside an edit's transaction, before
+// the edit moves it to another campaign. The returned func tells the set's
+// posts once the edit committed.
+type Detacher interface {
+	DetachOnMoveTx(ctx context.Context, tx bun.Tx, postID, actor string) (after func(), err error)
+}
+
 // NotReadyError is a draft → ready_for_publish move the platform publish gate
 // rejected.
 type NotReadyError struct {
@@ -75,8 +88,13 @@ func (e *NotReadyError) Error() string { return "post is not ready for publish" 
 // publish gate, nil Campaigns leaves phase ownership to the DB trigger, nil
 // Logs/Activity drop audit and analytics events, nil Schedule persists a
 // move to scheduled as a plain status update, nil Versions skips the
-// marked-ready snapshot, and nil Quality queues no automatic assessment.
+// marked-ready snapshot, and nil Quality queues no automatic assessment. A
+// post moving to another campaign leaves its set through Detacher, in one
+// transaction with the write on DB; without either the move leaves the set
+// alone.
 type Service struct {
+	DB          *bun.DB
+	Detacher    Detacher
 	Posts       repository.PostRepository
 	Platforms   repository.PlatformRepository
 	Attachments repository.PostAttachmentRepository
@@ -147,6 +165,8 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 	post := in.Post
 	prev := post.Status
 	held := post.PublisherPostID
+	// Decided on the post as loaded: Apply moves it to the new campaign.
+	detach, detached := s.detachOnMove(post.ID, in)
 	in.Apply(post)
 	post.Status = in.Status
 	s.DeriveThreadSegments(ctx, post)
@@ -159,17 +179,22 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 		// status, audit log and the submit job in one transaction, so the
 		// REST/assistant/PUT scheduling paths can't drift. It logs the
 		// transition itself.
-		res.AutoPublishDecision, err = s.Schedule.RouteAndPersist(ctx, post, prev, in.Actor)
+		res.AutoPublishDecision, err = s.Schedule.RouteAndPersist(ctx, post, prev, in.Actor, detach)
 	case prev == models.PostStatusScheduled:
 		// A cancel or publish can land while the request is in flight; the
 		// whole-record write would then restore the stale scheduled post.
-		if err = s.updateWhileScheduled(ctx, post, held, in.Omit); err == nil {
+		err = s.write(ctx, detach, func(db bun.IDB) error { return s.updateWhileScheduled(ctx, db, post, held, in.Omit) })
+		if err == nil {
 			s.logTransition(ctx, in.Actor, post, prev, in.Status)
 		}
 	default:
-		if err = s.Posts.Update(ctx, post, in.Omit...); err == nil {
+		err = s.write(ctx, detach, func(db bun.IDB) error { return s.Posts.UpdateTx(ctx, db, post, in.Omit...) })
+		if err == nil {
 			s.logTransition(ctx, in.Actor, post, prev, in.Status)
 		}
+	}
+	if err == nil {
+		detached()
 	}
 	if err != nil {
 		if repository.IsConstraintViolation(err, repository.ConstraintPhaseMatchesCampaignType) {
@@ -183,6 +208,64 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 	}
 	res.Post, err = s.Posts.GetByID(ctx, post.ID)
 	return res, err
+}
+
+// detachOnMove is how an edit moving post postID to another campaign takes it
+// out of its set first: a step for the write's transaction, and what to do
+// once it committed. Both are no-ops for an edit that keeps the campaign, a
+// post in no set, or a Service without a Detacher.
+func (s *Service) detachOnMove(postID string, in Input) (func(context.Context, bun.Tx) error, func()) {
+	after := func() {}
+	if s.Detacher == nil || s.DB == nil || in.Post.PieceID == nil || in.CampaignID == "" || in.CampaignID == in.Post.CampaignID {
+		return nil, after
+	}
+	return func(ctx context.Context, tx bun.Tx) error {
+		done, err := s.Detacher.DetachOnMoveTx(ctx, tx, postID, in.Actor)
+		if err == nil {
+			after = done
+		}
+		return err
+	}, func() { after() }
+}
+
+// write runs persist on the pool, or, with a before step, runs both in one
+// transaction.
+func (s *Service) write(ctx context.Context, before func(context.Context, bun.Tx) error, persist func(bun.IDB) error) error {
+	if before == nil {
+		return persist(nil)
+	}
+	return s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		if err := before(ctx, tx); err != nil {
+			return err
+		}
+		return persist(tx)
+	})
+}
+
+// MoveDate moves post's date to to on db, by the rules of an edit that
+// changes only the date (a scheduled post's date is locked, among others),
+// and writes only the date, so the rest of a post someone edits meanwhile is
+// kept. post is loaded by the caller; the write is skipped with
+// ErrDateChanged when its status or date changed since.
+func (s *Service) MoveDate(ctx context.Context, db bun.IDB, post *models.Post, to time.Time, actor string) error {
+	in := Input{
+		Post: post, Status: post.Status,
+		CampaignID: post.CampaignID, PlatformID: post.PlatformID, PlatformPostType: post.PlatformPostType,
+		Title: post.Title, Content: post.Content, CTAUrl: post.CTAUrl, PlatformOptions: post.PlatformOptions,
+		ScheduledAt: &to, SocialAccountID: post.SocialAccountID, Actor: actor,
+	}
+	if err := s.check(ctx, in); err != nil {
+		return err
+	}
+	ok, err := s.Posts.MoveDateIf(ctx, db, post.ID, post.Status, post.ScheduledAt, to, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrDateChanged
+	}
+	post.ScheduledAt = &to
+	return nil
 }
 
 // markReady records the content the author marked ready as a version, so the
@@ -276,8 +359,8 @@ func (s *Service) checkScheduled(ctx context.Context, in Input) error {
 // updateWhileScheduled writes the edit only if the post is still scheduled
 // under the submission the request loaded, and reports ErrScheduleChanged
 // otherwise.
-func (s *Service) updateWhileScheduled(ctx context.Context, post *models.Post, held string, omit []string) error {
-	ok, err := s.Posts.UpdateWhileScheduled(ctx, post, held, omit...)
+func (s *Service) updateWhileScheduled(ctx context.Context, db bun.IDB, post *models.Post, held string, omit []string) error {
+	ok, err := s.Posts.UpdateWhileScheduledTx(ctx, db, post, held, omit...)
 	if err != nil {
 		return err
 	}

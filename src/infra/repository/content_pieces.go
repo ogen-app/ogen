@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -13,13 +11,17 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 )
 
+// ConstraintPieceSameCampaign is raised by the trigger that refuses moving a
+// post in a set to another campaign before it leaves the set.
+const ConstraintPieceSameCampaign = "posts_piece_same_campaign"
+
 // PieceRepository reads sets: an original post and its adaptations.
 type PieceRepository interface {
 	// GetByID returns the set row, or sql.ErrNoRows when it doesn't exist in
 	// this tenant.
 	GetByID(ctx context.Context, id string) (*models.ContentPiece, error)
-	// MemberIDs returns the ids of the set's posts in member order. It is
-	// empty when the set shows as none (see pieceMembers).
+	// MemberIDs returns the ids of the set's posts in member order; none
+	// when the set doesn't exist in this tenant.
 	MemberIDs(ctx context.Context, pieceID string) ([]string, error)
 }
 
@@ -69,12 +71,8 @@ type pieceMemberRow struct {
 
 // pieceMembers returns the members of each of pieceIDs in member order:
 // scheduled first by date, then unscheduled, each by creation. One query
-// serves them all.
-//
-// A member is a post in the set's own campaign, so a post moved to another
-// campaign is in no set. A set with fewer than two members, or whose original
-// moved campaign, is absent, as if it didn't exist: these are what deleting a
-// member or moving a post leave until the set is mended.
+// serves them all. The set's writes keep every set in one campaign with two
+// or more posts, so every member counts.
 func pieceMembers(ctx context.Context, db bun.IDB, pieceIDs []string) (map[string][]pieceMemberRow, error) {
 	out := map[string][]pieceMemberRow{}
 	if len(pieceIDs) == 0 {
@@ -83,7 +81,7 @@ func pieceMembers(ctx context.Context, db bun.IDB, pieceIDs []string) (map[strin
 	var rows []pieceMemberRow
 	err := db.NewSelect().Model((*models.Post)(nil)).
 		ColumnExpr("po.piece_id, pc.original_post_id, po.id, po.platform_id, po.social_account_id, po.platform_post_type, po.status, po.scheduled_at").
-		Join("JOIN content_pieces AS pc ON pc.id = po.piece_id AND pc.tenant_id = po.tenant_id AND pc.campaign_id = po.campaign_id").
+		Join("JOIN content_pieces AS pc ON pc.id = po.piece_id AND pc.tenant_id = po.tenant_id").
 		Where("po.piece_id IN (?)", bun.List(pieceIDs)).
 		OrderExpr("po.scheduled_at ASC NULLS LAST, po.created_at ASC, po.id ASC").
 		Scan(ctx, &rows)
@@ -93,8 +91,5 @@ func pieceMembers(ctx context.Context, db bun.IDB, pieceIDs []string) (map[strin
 	for _, row := range rows {
 		out[row.PieceID] = append(out[row.PieceID], row)
 	}
-	maps.DeleteFunc(out, func(_ string, members []pieceMemberRow) bool {
-		return len(members) < 2 || !slices.ContainsFunc(members, func(m pieceMemberRow) bool { return m.PostID == m.OriginalPostID })
-	})
 	return out, nil
 }

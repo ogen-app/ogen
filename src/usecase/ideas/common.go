@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/kernel/textmatch"
 )
 
 // maxCommonTerms caps the shared words InCommon names.
@@ -123,7 +124,7 @@ func InCommon(list []models.Idea) Common {
 		if i.Angle != nil {
 			text += " " + *i.Angle
 		}
-		return tokenize(text)
+		return textmatch.Tokenize(text)
 	})
 	c.Terms = terms[:min(len(terms), maxCommonTerms)]
 	return c

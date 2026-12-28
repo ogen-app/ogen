@@ -387,6 +387,12 @@ func TestItemsAndCheckFilter(t *testing.T) {
 	if ie, ok := errors.AsType[*viewcontext.InvalidError](r.CheckFilter(viewcontext.KindPost, "scheduled=maybe")); !ok || ie.Field != "filter" {
 		t.Fatal("a scheduled value the list doesn't know passed")
 	}
+	if err := r.CheckFilter(viewcontext.KindPost, "adaptations=originals"); err != nil {
+		t.Fatalf("the adaptations filter: %v", err)
+	}
+	if _, ok := errors.AsType[*viewcontext.InvalidError](r.CheckFilter(viewcontext.KindPost, "adaptations=copies")); !ok {
+		t.Fatal("an adaptations value the list doesn't know passed")
+	}
 	if err := r.CheckFilter(viewcontext.KindFact, "x=1"); !errors.Is(err, errNoListQuery) {
 		t.Fatalf("facts have no list filter: %v", err)
 	}

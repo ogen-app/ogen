@@ -44,6 +44,13 @@ type PostRepository interface {
 	// from the write so a PUT that omits the presence-aware source set
 	// (used_asset_ids) doesn't clobber a concurrent membership write.
 	Update(ctx context.Context, post *models.Post, excludeColumns ...string) error
+	// UpdateTx is Update on db, a transaction or the pool; a nil db is the
+	// pool.
+	UpdateTx(ctx context.Context, db bun.IDB, post *models.Post, excludeColumns ...string) error
+	// MoveDateIf sets one post's scheduled_at to to while it still has
+	// status and from, on db, writing only the date and who changed it. It
+	// reports whether it did. A nil db is the pool.
+	MoveDateIf(ctx context.Context, db bun.IDB, postID string, status models.PostStatus, from *time.Time, to, now time.Time) (bool, error)
 	// AddUsedAssetIDs / RemoveUsedAssetID are the membership write path for a
 	// post's sources: they mutate only posts.used_asset_ids, in one atomic
 	// UPDATE, so attaching or detaching one source never round-trips the whole
@@ -83,6 +90,9 @@ type PostRepository interface {
 	SettleFirstComment(ctx context.Context, post *models.Post, columns ...string) (bool, error)
 	// UpdateWhileScheduled is the same guard for a whole-record edit.
 	UpdateWhileScheduled(ctx context.Context, post *models.Post, heldID string, excludeColumns ...string) (bool, error)
+	// UpdateWhileScheduledTx is UpdateWhileScheduled on db; a nil db is the
+	// pool.
+	UpdateWhileScheduledTx(ctx context.Context, db bun.IDB, post *models.Post, heldID string, excludeColumns ...string) (bool, error)
 	// ListByPublisherPostIDs projects the posts holding the given publisher
 	// post ids, for the Zernio orphan sweep.
 	ListByPublisherPostIDs(ctx context.Context, ids []string) ([]models.Post, error)
@@ -423,8 +433,15 @@ func (r *postRepository) GetRowByID(ctx context.Context, id string) (*models.Pos
 // after the caller's GetByID. The set columns (models.PostMembershipColumns)
 // are always left out, for the same reason.
 func (r *postRepository) Update(ctx context.Context, post *models.Post, excludeColumns ...string) error {
+	return r.UpdateTx(ctx, nil, post, excludeColumns...)
+}
+
+func (r *postRepository) UpdateTx(ctx context.Context, db bun.IDB, post *models.Post, excludeColumns ...string) error {
+	if db == nil {
+		db = r.db
+	}
 	post.MarkEdited(ctx)
-	_, err := r.db.NewUpdate().Model(post).WherePK().
+	_, err := db.NewUpdate().Model(post).WherePK().
 		ExcludeColumn(wholeRowExcludes(excludeColumns)...).
 		Exec(ctx)
 	return err

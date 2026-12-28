@@ -22,6 +22,8 @@ func TestContentPiecesBackfill(t *testing.T) {
 	}
 	q := newMigrationSQL(t, db)
 
+	// Step down in reverse order: the same-campaign trigger reads piece_id.
+	q.execFile(pieceSameCampaignDown)
 	q.execFile(contentPiecesBackfillDown)
 	q.execFile(contentPiecesDown)
 
