@@ -55,6 +55,9 @@ const (
 	// current text taken when an adaptation is made from it and no version
 	// holds that text yet.
 	PostVersionNoteAdaptationBase = "Adaptations made from this version"
+	// PostVersionNoteCarriedOver marks an adaptation's copy after an edit of
+	// its original was carried over into it.
+	PostVersionNoteCarriedOver = "Carried over from the original"
 )
 
 // IsSystemSnapshot reports whether v is a CON-251 system-authored "what went

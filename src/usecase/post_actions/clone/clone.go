@@ -48,6 +48,10 @@ var ErrInvalidPlatform = errors.New("invalid target platform")
 // create attachment rows pointing at blobs that were never copied.
 var ErrStorageUnavailable = errors.New("cannot clone attachments without object storage")
 
+// ErrAccountInPiece is returned for a copy with RefuseAccountInPiece whose
+// account already has a post in the set.
+var ErrAccountInPiece = piece.ErrAccountInPiece
+
 // ErrLinkUnavailable is returned for a linked clone when the service has no
 // sets wired.
 var ErrLinkUnavailable = errors.New("linked copies are not available")
@@ -79,6 +83,16 @@ type Options struct {
 	// ContentOverride replaces the cloned content when non-nil. The
 	// assistant sets this to platform-adapted content.
 	ContentOverride *string
+	// ScheduledAt dates the copy; nil leaves it without a date.
+	ScheduledAt *time.Time
+	// AdaptedFromVersionID is the version of the set's original a linked
+	// copy records as made from, when the caller has snapshotted it; empty
+	// snapshots it in the copy's transaction.
+	AdaptedFromVersionID string
+	// RefuseAccountInPiece fails a linked copy with ErrAccountInPiece when a
+	// post of the set already goes out through its account (its platform,
+	// without one). Only adapt sets it: a plain linked copy may share one.
+	RefuseAccountInPiece bool
 	// SourceContent is the source text ContentOverride was written from,
 	// when the caller knows it. A linked copy then fails with
 	// piece.ErrSourceChanged once the source no longer holds that text: the
@@ -453,6 +467,7 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 		}
 	}
 	clone.SocialAccountID = opts.TargetSocialAccountID
+	clone.ScheduledAt = opts.ScheduledAt
 	if opts.CopyMedia {
 		clone.MediaURLs = append(models.StringSlice{}, src.MediaURLs...)
 	}
@@ -529,7 +544,11 @@ func (s *Service) insert(
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		pieceID := ""
 		if opts.Link {
-			j, err := s.pieces.JoinForClone(ctx, tx, src, opts.Actor)
+			join := piece.JoinOptions{VersionID: opts.AdaptedFromVersionID}
+			if opts.RefuseAccountInPiece {
+				join.RefuseAccount = piece.AccountKey(clone.SocialAccountID, clone.PlatformID)
+			}
+			j, err := s.pieces.JoinForClone(ctx, tx, src, opts.Actor, join)
 			if err != nil {
 				return err
 			}

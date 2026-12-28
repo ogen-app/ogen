@@ -28,6 +28,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/config"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	activityreport "github.com/ogen-app/ogen/src/usecase/activity/report"
@@ -49,8 +50,10 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/plugins"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/compose"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
@@ -107,6 +110,8 @@ type services struct {
 	activityReport    *activityreport.Service
 	clone             *clone.Service
 	pieces            *piece.Service
+	drift             *drift.Service
+	adapt             *adapt.Service
 	restore           *restore.Service
 	threadSplit       *threadsplit.Service
 	schedule          *schedule.Service
@@ -296,12 +301,12 @@ func (d *deps) initJobs(ctx context.Context) error {
 func (d *deps) initServices(context.Context) error {
 	r := d.r
 	// A set's moves go through the single-post date rule, writing only the
-	// date; a change of original brings the members in step with
-	// piece.RebaseToOriginal until drift's rebase replaces it.
+	// date; a change of original brings every member in step with the new
+	// original (drift.Rebase).
 	dates := &update.Service{Posts: r.postRepo, Logs: r.postLogRepo, Campaigns: r.campaignRepo}
 	pieces := piece.New(d.db, r.postRepo, r.contentPieceRepo).
 		WithEvents(r.postLogRepo, d.hub).
-		WithRebase(piece.RebaseToOriginal).
+		WithRebase(drift.Rebase).
 		WithMoveDate(dates.MoveDate)
 	d.svc = services{
 		pieces:            pieces,
@@ -337,6 +342,30 @@ func (d *deps) initServices(context.Context) error {
 
 	// Deleting a post or campaign withdraws its Zernio copies in the same
 	// transaction.
+	// The writer runs on the Genkit runtime, which is built after the
+	// services: it is reached at call time.
+	d.svc.drift = drift.New(d.db, r.platformRepo).
+		WithCarrier(func(ctx context.Context, postID string, changes []textdiff.Change) (string, error) {
+			if d.genkit == nil {
+				return "", drift.ErrCarrierUnavailable
+			}
+			return d.genkit.CarryOver(ctx, postID, changes)
+		})
+	d.svc.adapt = adapt.New(d.db, r.postRepo, r.platformRepo, pieces, d.svc.clone, platformaccess.New(r.tenantGroupRepo),
+		func(ctx context.Context, postID, platformID, postType string) (string, string, error) {
+			if d.genkit == nil {
+				return "", "", adapt.ErrWriterUnavailable
+			}
+			return d.genkit.AdaptCopy(ctx, postID, platformID, postType)
+		},
+		func(ctx context.Context) error {
+			if d.genkit == nil {
+				return nil
+			}
+			return d.genkit.EnforceSpend(ctx)
+		}).
+		WithWriterCheck(func() bool { return d.genkit != nil && d.genkit.CanAdapt() })
+
 	// A deleted post leaves its set in the same transaction.
 	d.svc.withdraw = withdraw.New(d.db, r.postRepo, r.campaignRepo, r.postLogRepo, d.enqueuer, d.activity.recorder).
 		WithPieces(pieces)

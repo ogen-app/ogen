@@ -264,7 +264,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 	handlers.NewTagsHandler(r.tagRepo, d.auth).Register(app)
 
 	handlers.NewPostActionsHandler(r.postRepo, d.svc.clone, d.svc.restore, d.svc.threadSplit, rec, d.auth).
-		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).Register(app)
+		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).WithAdapt(d.svc.adapt).Register(app)
 	handlers.NewPostInsightsHandler(r.postRepo, gk.AssessPostQuality, r.postEvaluationRepo, r.postAnalyticsRepo, gk.IsAnthropicAvailable, rec, d.auth).
 		WithQualityStatus(gk.PostQualityStatus).
 		Register(app)
@@ -286,7 +286,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 		Series:         d.svc.series,
 		Withdraw:       d.svc.withdraw,
 		Quality:        d.qualityAuto,
-	}).WithLiveEdit(d.liveEditService()).WithPieces(d.svc.pieces).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
+	}).WithLiveEdit(d.liveEditService()).WithPieces(d.svc.pieces).WithDrift(d.svc.drift).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
 	handlers.NewPostLanguageHandler(r.postRepo, postLanguageRepo(r.postRepo), gk.RevisePost, gk.IsAnthropicAvailable, d.auth).Register(app)
 	handlers.NewPostLogsHandler(r.postLogRepo, r.postRepo, d.auth).Register(app)
 	handlers.NewLinkPreviewHandler(linkpreview.New(netguard.SafeClient(linkPreviewTimeout), netguard.ResolveAllowed), d.auth).Register(app)

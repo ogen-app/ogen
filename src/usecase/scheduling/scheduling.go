@@ -130,6 +130,24 @@ func SnapToPublishingDay(date, start, end time.Time, enabled map[time.Weekday]bo
 	return date, false
 }
 
+// NthPublishingDayAfter is the k-th enabled publishing day after anchor's
+// date (k >= 1), counting only days in enabled; the time of day is dropped.
+// An empty enabled set counts every day.
+func NthPublishingDayAfter(anchor time.Time, k int, enabled map[time.Weekday]bool) time.Time {
+	d := dateOnly(anchor)
+	if k < 1 {
+		return d
+	}
+	for found := 0; ; {
+		d = d.AddDate(0, 0, 1)
+		if len(enabled) == 0 || enabled[d.Weekday()] {
+			if found++; found == k {
+				return d
+			}
+		}
+	}
+}
+
 // SpreadOffset returns a deterministic minute offset in [-spread, +spread]
 // derived from the post id, so posts around the same time fan out without an
 // RNG (stable across re-runs). spread <= 0 yields 0.

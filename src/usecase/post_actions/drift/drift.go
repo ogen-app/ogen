@@ -1,0 +1,352 @@
+// Package drift keeps a set's adaptations in step with its original. An
+// adaptation records the version of the original it was made from
+// (posts.adapted_from_version_id); once the original's text moves on it is
+// behind the original. Drift shows what changed, writes a proposal carrying
+// only that change into the adaptation, and records that an adaptation is
+// kept as it is. Nothing is rewritten on its own, and a published post is
+// never touched.
+package drift
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/uptrace/bun"
+
+	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/textdiff"
+	"github.com/ogen-app/ogen/src/usecase/piece"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
+)
+
+var (
+	// ErrPostNotFound and ErrNotInPiece are the set's own.
+	ErrPostNotFound = piece.ErrPostNotFound
+	ErrNotInPiece   = piece.ErrNotInPiece
+	// ErrNotBehind is returned when the adaptation is in step with its
+	// original: its base holds the original's text, it is not tracked, or
+	// it is the original.
+	ErrNotBehind = errors.New("the post is in step with its original")
+	// ErrIsOriginal is returned for the set's original, which has no
+	// original to be behind.
+	ErrIsOriginal = errors.New("the post is its set's original")
+	// ErrPublished is returned for a published post, which is never changed.
+	ErrPublished = errors.New("the post is published")
+	// ErrScheduled is returned for a scheduled post, whose text is locked
+	// until it is unscheduled.
+	ErrScheduled = errors.New("the post is scheduled; unschedule it to change its text")
+	// ErrVersionNotOfOriginal is returned for a caught-up version that isn't
+	// one of the post's current original.
+	ErrVersionNotOfOriginal = errors.New("the version is not one of the post's original")
+	// ErrCarrierUnavailable is returned by CarryOver without a writer.
+	ErrCarrierUnavailable = errors.New("carrying a change over is not available")
+)
+
+// Carrier writes the changes of the original into adaptation postID, in its
+// own wording, and returns the post's whole new text. It saves nothing.
+type Carrier func(ctx context.Context, postID string, changes []textdiff.Change) (string, error)
+
+// Service reads and records adaptations' drift. Construct with New.
+type Service struct {
+	db        *bun.DB
+	platforms repository.PlatformRepository
+	carrier   Carrier
+}
+
+// New wires a Service.
+func New(db *bun.DB, platforms repository.PlatformRepository) *Service {
+	return &Service{db: db, platforms: platforms}
+}
+
+// WithCarrier enables CarryOver.
+func (s *Service) WithCarrier(c Carrier) *Service {
+	s.carrier = c
+	return s
+}
+
+// Rebase brings every member of set pieceID in step with its original's
+// current text, inside the caller's transaction: each records a version
+// holding it, and the original records none. A change of original (make
+// original, hand-over on delete, the original leaving) runs it, so nothing is
+// behind right after. It is the piece service's RebaseFunc.
+func Rebase(ctx context.Context, tx bun.Tx, pieceID, actor string) error {
+	return piece.RebaseToOriginal(ctx, tx, pieceID, actor)
+}
+
+// state is an adaptation as drift reads it: the post, its set's original and
+// the version of the original it was made from (nil when not tracked).
+type state struct {
+	post     *models.Post
+	original *models.Post
+	from     *models.PostVersion
+}
+
+// behind reports whether the post is behind its original.
+func (st *state) behind() bool {
+	return st.post.ID != st.original.ID && st.post.Status != models.PostStatusPublished &&
+		st.from != nil && st.from.Content != st.original.Content
+}
+
+// read loads postID's drift state on db.
+func read(ctx context.Context, db bun.IDB, postID string) (*state, error) {
+	post := new(models.Post)
+	err := db.NewSelect().Model(post).Where("po.id = ?", postID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrPostNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if post.PieceID == nil {
+		return nil, ErrNotInPiece
+	}
+	original := new(models.Post)
+	err = db.NewSelect().Model(original).
+		Column("po.id", "po.content").
+		Where("po.id = (SELECT pc.original_post_id FROM content_pieces AS pc WHERE pc.id = ? AND pc.tenant_id = po.tenant_id)", *post.PieceID).
+		Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotInPiece
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the original: %w", err)
+	}
+	st := &state{post: post, original: original}
+	if post.AdaptedFromVersionID != nil {
+		if st.from, err = versionOf(ctx, db, *post.AdaptedFromVersionID, original.ID); err != nil {
+			return nil, err
+		}
+	}
+	return st, nil
+}
+
+// versionOf is version id when it is one of post postID's; nil otherwise.
+func versionOf(ctx context.Context, db bun.IDB, id, postID string) (*models.PostVersion, error) {
+	v := new(models.PostVersion)
+	err := db.NewSelect().Model(v).Where("pv.id = ? AND pv.post_id = ?", id, postID).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the version: %w", err)
+	}
+	return v, nil
+}
+
+// Diff is what changed in the original since an adaptation's version.
+type Diff struct {
+	FromVersionID string
+	// ToVersionID is the original's latest version when it holds the
+	// original's current text; nil otherwise (a read never saves one).
+	ToVersionID *string
+	Changes     []textdiff.Change
+}
+
+// Diff shows every change of the original's text since the version
+// adaptation postID was made from. It writes nothing.
+func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
+	st, err := read(ctx, s.db, postID)
+	if err != nil {
+		return nil, err
+	}
+	if !st.behind() {
+		return nil, ErrNotBehind
+	}
+	d := &Diff{FromVersionID: st.from.ID, Changes: textdiff.Lines(st.from.Content, st.original.Content)}
+	var latest models.PostVersion
+	err = s.db.NewSelect().Model(&latest).
+		Column("pv.id", "pv.content").
+		Where("pv.post_id = ?", st.original.ID).
+		OrderExpr("pv.version_number DESC").
+		Limit(1).
+		Scan(ctx)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return nil, fmt.Errorf("read the original's latest version: %w", err)
+	case latest.Content == st.original.Content:
+		d.ToVersionID = &latest.ID
+	}
+	return d, nil
+}
+
+// Keep records that adaptation postID stays as it is: it is in step with
+// the original's current text from now on. Keeping a post in step changes
+// nothing.
+func (s *Service) Keep(ctx context.Context, postID, actor string) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		set, err := piece.LockPost(ctx, tx, postID)
+		if err != nil {
+			return err
+		}
+		switch {
+		case set.Piece == nil:
+			return ErrNotInPiece
+		case set.Piece.OriginalPostID == postID:
+			return ErrIsOriginal
+		case set.Post.Status == models.PostStatusPublished:
+			return ErrPublished
+		}
+		versionID, err := piece.Snapshot(ctx, tx, set.Piece.OriginalPostID, actor)
+		if err != nil {
+			return err
+		}
+		_, err = tx.NewUpdate().Model((*models.Post)(nil)).
+			Set("adapted_from_version_id = ?", versionID).
+			Where("po.id = ?", postID).
+			Exec(ctx)
+		return err
+	})
+}
+
+// ValidateCaughtUp checks that versionID is a version of post postID's
+// current original, any of them, so an undo can put an earlier base back.
+func (s *Service) ValidateCaughtUp(ctx context.Context, postID, versionID string) error {
+	st, err := read(ctx, s.db, postID)
+	if errors.Is(err, ErrNotInPiece) {
+		return ErrVersionNotOfOriginal
+	}
+	if err != nil {
+		return err
+	}
+	if st.post.ID == st.original.ID {
+		return ErrVersionNotOfOriginal
+	}
+	v, err := versionOf(ctx, s.db, versionID, st.original.ID)
+	if err != nil {
+		return err
+	}
+	if v == nil {
+		return ErrVersionNotOfOriginal
+	}
+	return nil
+}
+
+// Proposal is an adaptation's text with the original's change carried over,
+// not saved. Saving it with ToVersionID as the caught-up version marks the
+// post in step.
+type Proposal struct {
+	Content string
+	// ThreadSegments are Content's posts for a thread; nil for a single post.
+	ThreadSegments models.ThreadSegments
+	FromVersionID  string
+	ToVersionID    string
+}
+
+// CarryOver has the writer carry the original's change since adaptation
+// postID's version into it, in its own wording, and returns the proposal. It
+// saves only the version of the original's text the proposal is in step
+// with, never the post.
+func (s *Service) CarryOver(ctx context.Context, postID, actor string) (*Proposal, error) {
+	st, err := read(ctx, s.db, postID)
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case st.post.Status == models.PostStatusPublished:
+		return nil, ErrPublished
+	case st.post.Status == models.PostStatusScheduled:
+		return nil, ErrScheduled
+	case !st.behind():
+		return nil, ErrNotBehind
+	case s.carrier == nil:
+		return nil, ErrCarrierUnavailable
+	}
+	var toVersionID string
+	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		toVersionID, err = piece.Snapshot(ctx, tx, st.original.ID, actor)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	content, err := s.carrier(ctx, postID, textdiff.Lines(st.from.Content, st.original.Content))
+	if err != nil {
+		return nil, err
+	}
+	p := &Proposal{Content: content, FromVersionID: st.from.ID, ToVersionID: toVersionID}
+	if st.post.IsThread() {
+		if p.ThreadSegments, err = s.segments(ctx, st.post, content); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+// segments splits content into post's thread posts with its platform's
+// limit.
+func (s *Service) segments(ctx context.Context, post *models.Post, content string) (models.ThreadSegments, error) {
+	var platform *models.Platform
+	if post.PlatformID != "" && s.platforms != nil {
+		p, err := s.platforms.GetByID(ctx, post.PlatformID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		platform = p
+	}
+	draft := *post
+	draft.Content = content
+	update.ApplyThreadSegments(&draft, update.ThreadLimitOf(platform))
+	return draft.ThreadSegments, nil
+}
+
+// ApplyCarryOver saves a carried-over proposal: content becomes adaptation
+// postID's text, saved as a version noted PostVersionNoteCarriedOver, and
+// toVersionID its version of the original, in one transaction.
+func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersionID, actor string) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		set, err := piece.LockPost(ctx, tx, postID)
+		if err != nil {
+			return err
+		}
+		post := set.Post
+		switch {
+		case set.Piece == nil:
+			return ErrNotInPiece
+		case set.Piece.OriginalPostID == postID:
+			return ErrIsOriginal
+		case post.Status == models.PostStatusPublished:
+			return ErrPublished
+		case post.Status == models.PostStatusScheduled:
+			return ErrScheduled
+		}
+		if v, err := versionOf(ctx, tx, toVersionID, set.Piece.OriginalPostID); err != nil {
+			return err
+		} else if v == nil {
+			return ErrVersionNotOfOriginal
+		}
+		if post.IsThread() {
+			if post.ThreadSegments, err = s.segments(ctx, post, content); err != nil {
+				return err
+			}
+		}
+		post.Content = content
+		post.Status = post.Status.WithBody(content)
+		post.AdaptedFromVersionID = &toVersionID
+		post.MarkEdited(ctx)
+		if _, err := tx.NewUpdate().Model(post).
+			Column("content", "thread_segments", "status", "adapted_from_version_id", "updated_at", "updated_by").
+			WherePK().
+			Exec(ctx); err != nil {
+			return fmt.Errorf("save the carried-over text: %w", err)
+		}
+		var latest int
+		if err := tx.NewSelect().Model((*models.PostVersion)(nil)).
+			ColumnExpr("COALESCE(MAX(pv.version_number), 0)").
+			Where("pv.post_id = ?", postID).
+			Scan(ctx, &latest); err != nil {
+			return err
+		}
+		id, err := models.NewID()
+		if err != nil {
+			return err
+		}
+		_, err = tx.NewInsert().Model(&models.PostVersion{
+			ID: id, PostID: postID, VersionNumber: latest + 1, Content: content,
+			Note: models.PostVersionNoteCarriedOver, Creator: models.PostVersionCreatorAssistant, CreatedBy: actor,
+		}).Exec(ctx)
+		return err
+	})
+}

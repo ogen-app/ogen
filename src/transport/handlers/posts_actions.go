@@ -10,6 +10,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/usecase/piece"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
@@ -25,8 +26,10 @@ type PostActionsHandler struct {
 	cloneSvc   *clone.Service
 	restoreSvc *restore.Service
 	splitSvc   *threadsplit.Service
-	activity   *activity.Recorder
-	auth       fiber.Handler
+	// adaptSvc adapts a post to several platforms; nil answers 503.
+	adaptSvc *adapt.Service
+	activity *activity.Recorder
+	auth     fiber.Handler
 	// avatars mints the returned post's account picture link; the zero value
 	// mints none.
 	avatars avatarLinks
@@ -64,6 +67,7 @@ func (h *PostActionsHandler) Register(app *fiber.App) {
 	app.Post("/api/posts/:id/clone", h.auth, h.Clone)
 	app.Post("/api/posts/:id/restore", h.auth, h.Restore)
 	app.Post("/api/posts/:id/thread/split", h.auth, h.SplitThread)
+	app.Post("/api/posts/:id/adapt", h.auth, h.AdaptPost)
 }
 
 // recordActivity emits a CON-125 post-category activity event with the API

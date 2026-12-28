@@ -25,6 +25,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
@@ -91,6 +92,9 @@ type PostsHandler struct {
 	liveEdit *liveedit.Service
 	// pieces reads a post's set; nil answers 503.
 	pieces *piece.Service
+	// drift reads and keeps an adaptation in step with its original; nil
+	// answers 503.
+	drift *drift.Service
 	// access refuses posts moved onto a platform the workspace can't use;
 	// nil skips the check.
 	access *platformaccess.Checker
@@ -788,6 +792,7 @@ func (h *PostsHandler) Register(app *fiber.App) {
 	g := app.Group("/api/posts")
 	h.registerLiveEdit(g)
 	h.registerPieces(app, g)
+	h.registerDrift(g)
 	g.Get("/", h.auth, h.List)
 	g.Post("/", h.auth, h.Create)
 	// Static route registered before "/:id/..." so it isn't shadowed by
@@ -817,6 +822,10 @@ func (h *PostsHandler) Register(app *fiber.App) {
 
 type postRequest struct {
 	CampaignID string `json:"campaign_id"             validate:"required"`
+	// CaughtUpToVersionID marks an adaptation in step with that version of
+	// its original, written with this save: the to_version_id of a
+	// carry-over, with the first save of its proposal.
+	CaughtUpToVersionID *string `json:"caught_up_to_version_id"`
 	// PlatformID + PlatformPostType are required only when status is not
 	// "planned" or "draft" — see update.RequirePlatformIfNotDraft. Those can be saved
 	// before the user has picked a platform.
@@ -1491,7 +1500,11 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 		return err
 	}
 
+	if done, err := h.checkCaughtUp(c, post.ID, req.CaughtUpToVersionID); done {
+		return err
+	}
 	res, err := h.updater().Update(reqCtx(c), update.Input{
+		CaughtUpToVersionID:      req.CaughtUpToVersionID,
 		Post:                     post,
 		Status:                   status,
 		Apply:                    func(p *models.Post) { req.apply(p, status) },

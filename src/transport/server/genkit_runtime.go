@@ -36,11 +36,14 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/config"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/telemetry"
+	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/overview"
 	"github.com/ogen-app/ogen/src/usecase/notes"
 	"github.com/ogen-app/ogen/src/usecase/notify"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
@@ -82,6 +85,8 @@ type genkitRuntime struct {
 	analyzeAssetFn    func(ctx context.Context, req asset_analysis.AnalyzeRequest) (*asset_analysis.AnalyzeResponse, error)
 	distillIdeasFn    func(ctx context.Context, req asset_analysis.DistillRequest) (*asset_analysis.DistillResponse, error)
 	reviseFn          post_assistant.Reviser
+	adaptFn           post_assistant.Adapter
+	carryFn           post_assistant.Carrier
 	brandDistill      brand_distill.Callbacks
 
 	cfg                 *config.Config
@@ -252,6 +257,51 @@ func (r *genkitRuntime) RevisePost(ctx context.Context, postID, instruction, not
 	return fn(ctx, postID, instruction, note)
 }
 
+// AdaptCopy writes a post's copy for another platform through the post
+// assistant's writer, saving nothing. It is a paid model call outside the
+// assistant, so it checks the workspace's spend cap itself before each call;
+// a reached cap is a *usage.LimitExceededError.
+func (r *genkitRuntime) AdaptCopy(ctx context.Context, postID, platformID, postType string) (string, string, error) {
+	r.mu.RLock()
+	fn := r.adaptFn
+	r.mu.RUnlock()
+	if fn == nil {
+		return "", "", fmt.Errorf("%w: %w", adapt.ErrWriterUnavailable, ErrAnthropicUnavailable)
+	}
+	if err := r.checker.Enforce(ctx); err != nil {
+		return "", "", err
+	}
+	return fn(ctx, postID, platformID, postType)
+}
+
+// CanAdapt reports whether AdaptCopy has a writer.
+func (r *genkitRuntime) CanAdapt() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.adaptFn != nil
+}
+
+// CarryOver writes an original's change into an adaptation through the post
+// assistant's writer, saving nothing, after checking the spend cap.
+func (r *genkitRuntime) CarryOver(ctx context.Context, postID string, changes []textdiff.Change) (string, error) {
+	r.mu.RLock()
+	fn := r.carryFn
+	r.mu.RUnlock()
+	if fn == nil {
+		return "", fmt.Errorf("%w: %w", drift.ErrCarrierUnavailable, ErrAnthropicUnavailable)
+	}
+	if err := r.checker.Enforce(ctx); err != nil {
+		return "", err
+	}
+	return fn(ctx, postID, changes)
+}
+
+// EnforceSpend checks the workspace's spend cap for a paid call outside the
+// assistant.
+func (r *genkitRuntime) EnforceSpend(ctx context.Context) error {
+	return r.checker.Enforce(ctx)
+}
+
 // PostQualityStatus returns a post's stored assessment and whether it is
 // stale.
 func (r *genkitRuntime) PostQualityStatus(ctx context.Context, postID string) (*post_quality.Status, error) {
@@ -415,6 +465,8 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 		r.contentPlanFn = nil
 		r.postQualityFns = postQualityFns{}
 		r.reviseFn = nil
+		r.adaptFn = nil
+		r.carryFn = nil
 		r.enrichBriefFn = nil
 		r.assistantFn = nil
 		r.answerAssistantFn = nil
@@ -513,6 +565,14 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 	if err != nil {
 		return fmt.Errorf("init post reviser: %w", err)
 	}
+	adaptCopy, err := post_assistant.NewAdapter(g, postCfg, r.postAssistRepos)
+	if err != nil {
+		return fmt.Errorf("init post adapter: %w", err)
+	}
+	carry, err := post_assistant.NewCarrier(g, postCfg, r.postAssistRepos)
+	if err != nil {
+		return fmt.Errorf("init carry-over writer: %w", err)
+	}
 
 	// The packs reach the review flows and the draft writer through this
 	// rebuild's callbacks.
@@ -581,6 +641,8 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 	r.checkBriefFn = checkBriefFn
 	r.checkPostsFn = checkPostsFn
 	r.reviseFn = revise
+	r.adaptFn = adaptCopy
+	r.carryFn = carry
 	slog.InfoContext(ctx, "anthropic flows rebuilt",
 		logging.AttrComponent, "genkit")
 	return nil

@@ -310,6 +310,13 @@ type Post struct {
 	// Piece is the post's set; null when it is in none. Read-only, loaded
 	// per response.
 	Piece *PieceSummary `bun:"-" json:"piece" extensions:"x-nullable"`
+	// BehindOriginal reports that the post is an unpublished adaptation whose
+	// original's text has changed since the version it was made from.
+	// Read-only, loaded per response with Piece.
+	BehindOriginal bool `bun:"-" json:"behind_original"`
+	// OriginalChangedAt is when the original's text last changed; set only
+	// while BehindOriginal.
+	OriginalChangedAt *time.Time `bun:"-" json:"original_changed_at" extensions:"x-nullable"`
 	// CoverURL is the public URL of the picture a post card leads with — its
 	// first drawable attachment (see PostAttachmentRepository.CoverKeysByPostIDs).
 	// Minted per response by the posts handler and never accepted on writes, so

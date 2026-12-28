@@ -102,6 +102,14 @@ func begin(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig, r
 	if id == "" {
 		return nil, "", assistantkit.Refused("this message isn't about one post; open the post or select just that one on the list, or ask the user which one")
 	}
+	return beginOn(ctx, g, cfg, repos, p, id, true)
+}
+
+// beginOn starts the pack's state on post id. With saveInitial the post's
+// first version is saved before anything can change it; a writer that only
+// reads the post (a copy for another platform, a carried-over proposal)
+// leaves its history alone.
+func beginOn(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig, repos PostAssistantRepos, p *prompts, id string, saveInitial bool) (context.Context, string, error) {
 	post, err := repos.Posts.GetByID(ctx, id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", assistantkit.Refused("that post no longer exists")
@@ -109,8 +117,10 @@ func begin(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig, r
 	if err != nil {
 		return nil, "", fmt.Errorf("load post: %w", err)
 	}
-	if err := ensureInitialVersion(ctx, repos, post); err != nil {
-		return nil, "", err
+	if saveInitial {
+		if err := ensureInitialVersion(ctx, repos, post); err != nil {
+			return nil, "", err
+		}
 	}
 	actx, err := assembleContextCached(ctx, post, repos, p.context)
 	if err != nil {
