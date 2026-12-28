@@ -577,6 +577,86 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/analytics/messages": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "A campaign's messages dated in the window against every platform one of them\nwent out on: each cell the member there, its engagement rate against its\nplatform's usual; null where the message wasn't adapted to the platform.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "analytics"
+                ],
+                "summary": "Where each message worked",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The campaign",
+                        "name": "campaign_id",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Relative window shorthand, e.g. 28d (default 28d)",
+                        "name": "window",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive start date YYYY-MM-DD (with to, overrides window)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive end date YYYY-MM-DD",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{available, reason, data: MessagesResult}",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "campaign_required, invalid_range or window_too_large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "campaign not found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/analytics/overview": {
             "get": {
                 "security": [
@@ -733,6 +813,12 @@ const docTemplate = `{
                         "description": "Narrow the ranked posts to one campaign (default the whole workspace); typical stays workspace-wide",
                         "name": "campaign_id",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored)",
+                        "name": "group",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -763,6 +849,59 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/analytics/pieces/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Each published post of a set side by side: its platform's own audience figure\n(seen_by, never summed), its counts, engagement rate and how it did against\nits platform's usual (engagement-rate basis), with the counts summed over the\nset and the post that did best.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "analytics"
+                ],
+                "summary": "A message across platforms",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Set id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "{available, reason, data: PieceStatsResult}",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "piece_not_found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {

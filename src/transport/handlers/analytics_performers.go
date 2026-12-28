@@ -1,14 +1,11 @@
 package handlers
 
 import (
-	"errors"
 	"strconv"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/ogen-app/ogen/src/analytics/performers"
-	"github.com/ogen-app/ogen/src/analytics/timeframe"
 	"github.com/ogen-app/ogen/src/usecase/analytics"
 )
 
@@ -34,6 +31,7 @@ import (
 // @Param        limit    query int    false "Rows per list, default 5, clamped"
 // @Param        platform query []string false "Zernio platform slug; repeat or comma-separate values for a union (default every platform)" collectionFormat(multi)
 // @Param        campaign_id query string false "Narrow the ranked posts to one campaign (default the whole workspace); typical stays workspace-wide"
+// @Param        group    query string false "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored)"
 // @Success      200 {object} map[string]interface{}
 // @Failure      400 {object} map[string]string
 // @Failure      401 {object} map[string]string
@@ -43,12 +41,13 @@ func (h *AnalyticsHandler) Performers(c *fiber.Ctx) error {
 	if h.repo == nil {
 		return c.JSON(insightEnvelope{Available: false, Reason: analytics.ReasonNotConfigured})
 	}
-	rng, err := timeframe.Resolve(c.Query("from"), c.Query("to"), c.Query("window"), "", time.Now().UTC())
+	rng, err := resolveWindow(c)
 	if err != nil {
-		if errors.Is(err, timeframe.ErrWindowTooLarge) {
-			return fiber.NewError(fiber.StatusBadRequest, "window_too_large")
-		}
-		return fiber.NewError(fiber.StatusBadRequest, "invalid_range")
+		return err
+	}
+	group := c.Query("group", analytics.GroupPost)
+	if group != analytics.GroupPost && group != analytics.GroupMessage {
+		return fiber.NewError(fiber.StatusBadRequest, "invalid_group")
 	}
 	by := c.Query("by", performers.ByAgainstTypical)
 	if !performers.ValidBy(by) {
@@ -63,6 +62,16 @@ func (h *AnalyticsHandler) Performers(c *fiber.Ctx) error {
 	scope, err := h.parseScope(c)
 	if err != nil {
 		return err
+	}
+	if group == analytics.GroupMessage {
+		res, reason, err := h.Service().PerformersByMessage(reqCtx(c), rng, scope, limit)
+		if err != nil {
+			return err
+		}
+		if res == nil {
+			return c.JSON(insightEnvelope{Available: false, Reason: reason})
+		}
+		return c.JSON(insightEnvelope{Available: true, Data: res})
 	}
 	res, reason, err := h.Service().Performers(reqCtx(c), rng, scope, by, limit)
 	if err != nil {

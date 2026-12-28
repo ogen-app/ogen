@@ -77,6 +77,7 @@ type AnalyticsHandler struct {
 	platforms    repository.PlatformRepository      // resolves the `platform` filter's slugs
 	accounts     repository.SocialAccountRepository // main DB; account display_name/avatar_url labels
 	campaigns    repository.CampaignRepository      // validates the `campaign_id` filter
+	pieces       repository.PieceRepository         // main DB; sets, for the reads by message
 	client       *zernio.Client
 	profileID    ProfileIDResolver
 	auth         fiber.Handler
@@ -114,6 +115,8 @@ func (h *AnalyticsHandler) Register(app *fiber.App) {
 	g := app.Group("/api/analytics")
 	g.Get("/overview", h.auth, h.Overview)
 	g.Get("/performers", h.auth, h.Performers)
+	g.Get("/pieces/:id", h.auth, h.PieceStats)
+	g.Get("/messages", h.auth, h.Messages)
 	g.Get("/learnings", h.auth, h.Learnings)
 	g.Get("/posts", h.auth, h.ListPosts)
 	g.Get("/posts/:post_id", h.auth, h.PostDetail)

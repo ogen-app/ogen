@@ -50,6 +50,8 @@ type Service struct {
 	Platforms repository.PlatformRepository
 	Accounts  repository.SocialAccountRepository
 	Campaigns repository.CampaignRepository
+	// Pieces reads sets; nil answers every set read ErrPieceNotFound.
+	Pieces repository.PieceRepository
 	// ReachSamples returns the workspace's reach-at-age baseline; nil reads
 	// Repo each time. The HTTP handler passes its cached read.
 	ReachSamples func(ctx context.Context) ([]repository.ReachAgeSample, error)

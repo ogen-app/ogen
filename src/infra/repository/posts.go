@@ -156,6 +156,13 @@ type PostRepository interface {
 	// Lets the analytics reads, whose rows carry only a platform display name and
 	// no campaign, filter by the stable ids.
 	ScopeKeysByID(ctx context.Context, ids []string) (map[string]PostScopeKey, error)
+	// PublishedPieceMembers returns the published posts of the given sets,
+	// each set's in member order (scheduled_at, undated last, then
+	// created_at), with their set's original. One query.
+	PublishedPieceMembers(ctx context.Context, pieceIDs []string) ([]PieceMemberPost, error)
+	// PublishedInCampaign returns the campaign's posts published in
+	// [from, to), each with its set and the set's original when it is in one.
+	PublishedInCampaign(ctx context.Context, campaignID string, from, to time.Time) ([]PieceMemberPost, error)
 	// ListPublishedSince returns the tenant's Zernio-published posts with
 	// published_at >= since (zero since = all-time), ascending, WITHOUT relation
 	// hydration and with only id, platform_id, platform_post_type, content,
@@ -253,6 +260,64 @@ func (r *postRepository) ListPublishedSince(ctx context.Context, since time.Time
 type PostScopeKey struct {
 	PlatformID string
 	CampaignID string
+	// PieceID is the post's set; empty when it is in none.
+	PieceID string
+}
+
+// PieceMemberPost is a published post of a set, with what the analytics reads
+// need of it and of its set's original.
+type PieceMemberPost struct {
+	ID              string     `bun:"id"`
+	PieceID         string     `bun:"piece_id"`
+	CampaignID      string     `bun:"campaign_id"`
+	PlatformID      string     `bun:"platform_id"`
+	SocialAccountID string     `bun:"social_account_id"`
+	Title           string     `bun:"title"`
+	PublishedAt     *time.Time `bun:"published_at"`
+	PublisherPostID string     `bun:"publisher_post_id"`
+	// OriginalPostID, OriginalTitle and OriginalPublishedAt are the set's
+	// original's, published or not.
+	OriginalPostID      string     `bun:"original_post_id"`
+	OriginalTitle       string     `bun:"original_title"`
+	OriginalPublishedAt *time.Time `bun:"original_published_at"`
+}
+
+func (r *postRepository) PublishedPieceMembers(ctx context.Context, pieceIDs []string) ([]PieceMemberPost, error) {
+	if len(pieceIDs) == 0 {
+		return nil, nil
+	}
+	var rows []PieceMemberPost
+	// The model's hook scopes po to the tenant; the joins match it.
+	err := pieceMemberSelect(r.db, "JOIN").
+		Where("po.piece_id IN (?)", bun.List(pieceIDs)).
+		Where("po.status = ?", models.PostStatusPublished).
+		OrderExpr("po.piece_id, po.scheduled_at ASC NULLS LAST, po.created_at ASC, po.id ASC").
+		Scan(ctx, &rows)
+	return rows, err
+}
+
+func (r *postRepository) PublishedInCampaign(ctx context.Context, campaignID string, from, to time.Time) ([]PieceMemberPost, error) {
+	var rows []PieceMemberPost
+	err := pieceMemberSelect(r.db, "LEFT JOIN").
+		Where("po.campaign_id = ?", campaignID).
+		Where("po.status = ?", models.PostStatusPublished).
+		Where("po.published_at >= ? AND po.published_at < ?", from, to).
+		OrderExpr("po.published_at, po.id").
+		Scan(ctx, &rows)
+	return rows, err
+}
+
+// pieceMemberSelect reads PieceMemberPost rows, joining the set and its
+// original with join (JOIN for members only, LEFT JOIN for any post). The
+// model's hook scopes po to the tenant; the joins match it.
+func pieceMemberSelect(db bun.IDB, join string) *bun.SelectQuery {
+	return db.NewSelect().Model((*models.Post)(nil)).
+		ColumnExpr("po.id, COALESCE(po.piece_id, '') AS piece_id, po.campaign_id, COALESCE(po.platform_id, '') AS platform_id").
+		ColumnExpr("COALESCE(po.social_account_id, '') AS social_account_id, COALESCE(po.title, '') AS title, po.published_at").
+		ColumnExpr("COALESCE(po.publisher_post_id, '') AS publisher_post_id").
+		ColumnExpr("COALESCE(pc.original_post_id, '') AS original_post_id, COALESCE(o.title, '') AS original_title, o.published_at AS original_published_at").
+		Join(join + " content_pieces AS pc ON pc.id = po.piece_id AND pc.tenant_id = po.tenant_id").
+		Join(join + " posts AS o ON o.id = pc.original_post_id AND o.tenant_id = po.tenant_id")
 }
 
 func (r *postRepository) PublishedAtsBetween(ctx context.Context, from, to time.Time, platformIDs []string, campaignID string) ([]time.Time, error) {
@@ -284,13 +349,17 @@ func (r *postRepository) ScopeKeysByID(ctx context.Context, ids []string) (map[s
 	}
 	var rows []models.Post
 	if err := r.db.NewSelect().Model(&rows).
-		Column("id", "platform_id", "campaign_id").
+		Column("id", "platform_id", "campaign_id", "piece_id").
 		Where("po.id IN (?)", bun.List(ids)).
 		Scan(ctx); err != nil {
 		return nil, err
 	}
 	for _, p := range rows {
-		out[p.ID] = PostScopeKey{PlatformID: p.PlatformID, CampaignID: p.CampaignID}
+		k := PostScopeKey{PlatformID: p.PlatformID, CampaignID: p.CampaignID}
+		if p.PieceID != nil {
+			k.PieceID = *p.PieceID
+		}
+		out[p.ID] = k
 	}
 	return out, nil
 }

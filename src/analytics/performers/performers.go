@@ -48,7 +48,16 @@ const (
 	maxInsights          = 3
 )
 
-const baselineInsufficient = "insufficient_history"
+// Why a row has no against_typical.
+const (
+	// BaselineInsufficient: its platform has too little history.
+	BaselineInsufficient = "insufficient_history"
+	// BaselineNoReach: scored on engagement rate, the post reached no one,
+	// so it has no rate to compare.
+	BaselineNoReach = "no_reach"
+)
+
+const baselineInsufficient = BaselineInsufficient
 
 // ValidBy reports whether a rank basis is supported.
 func ValidBy(by string) bool {
@@ -167,6 +176,34 @@ func Build(candidates []Candidate, samples []Sample, opts Options) Result {
 		fresh = DefaultFreshnessDays
 	}
 
+	rows := score(candidates, samples, by, fresh)
+
+	sortRows(rows, by)
+
+	best, worst := partition(rows, k)
+
+	return Result{
+		By:         by,
+		TotalPosts: len(rows),
+		Best:       best,
+		Worst:      worst,
+		Insights:   buildInsights(rows, len(candidates)),
+	}
+}
+
+// Score scores each candidate against its platform's typical post at the
+// same age on basis by, in candidate order, without ranking. A row's
+// against_typical is nil, with Baseline saying why, when its platform has
+// too little history or, on the engagement-rate basis, the post reached no
+// one.
+func Score(candidates []Candidate, samples []Sample, by string) []Row {
+	if !ValidBy(by) {
+		by = ByAgainstTypical
+	}
+	return score(candidates, samples, by, DefaultFreshnessDays)
+}
+
+func score(candidates []Candidate, samples []Sample, by string, fresh int) []Row {
 	metric := multiplierMetric(by)
 	curve := buildCurve(samples)
 
@@ -196,29 +233,21 @@ func Build(candidates []Candidate, samples []Sample, opts Options) Result {
 			PublishedAt: c.PublishedAt,
 			AgeDays:     c.AgeDays,
 		}
-		if mult, ok := curve.multiplier(c.Platform, c.AgeDays, metric, candidateMetric(c, metric)); ok {
+		switch mult, ok := curve.multiplier(c.Platform, c.AgeDays, metric, candidateMetric(c, metric)); {
+		case metric == ByEngagementRate && c.Reach <= 0:
+			row.Baseline = BaselineNoReach
+		case ok:
 			raw := mult
 			m := round2(mult)
 			row.AgainstTypical = &m
 			row.rawMultiplier = &raw
-			row.Direction = direction(mult)
-		} else {
+			row.Direction = Direction(mult)
+		default:
 			row.Baseline = baselineInsufficient
 		}
 		rows[i] = row
 	}
-
-	sortRows(rows, by)
-
-	best, worst := partition(rows, k)
-
-	return Result{
-		By:         by,
-		TotalPosts: len(rows),
-		Best:       best,
-		Worst:      worst,
-		Insights:   buildInsights(rows, len(candidates)),
-	}
+	return rows
 }
 
 // partition takes the top k and the bottom k (non-overlapping, weakest-first for
@@ -287,7 +316,9 @@ func candidateMetric(c Candidate, metric string) float64 {
 	}
 }
 
-func direction(mult float64) string {
+// Direction is how a multiple compares with the usual: "above" at 1.2 or
+// more, "below" at 0.8 or less, "typical" between.
+func Direction(mult float64) string {
 	switch {
 	case mult >= dirUpper:
 		return "above"
