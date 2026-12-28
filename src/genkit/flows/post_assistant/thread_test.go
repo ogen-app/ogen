@@ -365,7 +365,7 @@ func TestAdaptsAsThread(t *testing.T) {
 		{"a type X lacks counts as a text post", &models.Post{PlatformPostType: "article", Content: long}, &platformX, true},
 	}
 	for _, tc := range cases {
-		if got := adaptsAsThread(tc.src, tc.p); got != tc.want {
+		if got := threadsplit.SplitsOnCopy(tc.src, tc.p); got != tc.want {
 			t.Errorf("%s: adaptsAsThread = %v, want %v", tc.name, got, tc.want)
 		}
 	}

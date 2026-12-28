@@ -112,7 +112,9 @@ type requestState struct {
 	recorder        *usage.Recorder
 	writerSystem    string
 	writerMaxTokens int64
-	editResult      *editResult
+	// usageFeature names the writer's spend; post_assistant_edit when empty.
+	usageFeature string
+	editResult   *editResult
 
 	// The writer's system prompt carries the post block, so it is rebuilt
 	// from writerPrompt and contextTmpl when an edit or restore of the turn
@@ -604,30 +606,47 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 // long single post written as a thread sets opts.TargetPostType to thread,
 // and clears it again when the copy fits one post after all.
 func adaptForClone(ctx context.Context, st *requestState, in ClonePostInput, opts *clone.Options) (string, error) {
+	content, postType, err := adaptCopy(ctx, st, opts.TargetPlatformID, in.TargetPlatform, in.TargetPostType, strings.TrimSpace(in.Instruction))
+	if err != nil {
+		return "", err
+	}
+	opts.TargetPostType = postType
+	return content, nil
+}
+
+// adaptCopy has the writer adapt the turn's post for platform platformID
+// (named name in the instruction; its own name when empty), written as what
+// a copy of postType is there (see cloneShape), and returns the copy and the
+// post type it is: a long single post becomes a thread where threads are
+// published, and back again when the copy fits one post after all.
+func adaptCopy(ctx context.Context, st *requestState, platformID, name, postType, steer string) (string, string, error) {
 	src, err := st.repos.Posts.GetByID(ctx, st.postID)
 	if err != nil {
-		return "", writeErr(err, "load post")
+		return "", "", writeErr(err, "load post")
 	}
-	p := st.platformByID(opts.TargetPlatformID)
-	shape, limit := cloneShape(src, p, in.TargetPostType)
+	p := st.platformByID(platformID)
+	if name == "" && p != nil {
+		name = p.Name
+	}
+	shape, limit := cloneShape(src, p, postType)
 	// A post too long for one post on a platform that takes threads is
 	// adapted as a thread there, not squeezed into one post.
-	autoThread := shape == shapeThread && in.TargetPostType == "" && !src.IsThread()
+	autoThread := shape == shapeThread && postType == "" && !src.IsThread()
 	if autoThread {
-		opts.TargetPostType = models.PostTypeThread
+		postType = models.PostTypeThread
 	}
-	instr := adaptInstruction(in.TargetPlatform, strings.TrimSpace(in.Instruction), shape, limit)
+	instr := adaptInstruction(name, steer, shape, limit)
 	if p != nil && p.ZernioID == platforms.ZernioTelegram {
 		instr += telegramAdaptRules(p, src)
 	}
 	adapted, err := runWriter(ctx, st, instr, false)
 	if err != nil {
-		return "", fmt.Errorf("adapt content for %s: %w", in.TargetPlatform, err)
+		return "", "", fmt.Errorf("adapt content for %s: %w", name, err)
 	}
 	if adapted == "" {
 		// The writer returned no content (not an error) — fail rather than
 		// silently clone the source verbatim onto the target platform.
-		return "", fmt.Errorf("adapt content for %s: the writer produced no content", in.TargetPlatform)
+		return "", "", fmt.Errorf("adapt content for %s: the writer produced no content", name)
 	}
 	switch shape {
 	case shapeThread:
@@ -639,15 +658,15 @@ func adaptForClone(ctx context.Context, st *requestState, in ClonePostInput, opt
 		// limit, or is fixed once.
 		if post, ok := singlePost(adapted, limit); ok {
 			if autoThread {
-				opts.TargetPostType = ""
+				postType = ""
 			}
-			return post, nil
+			return post, postType, nil
 		}
-		adapted, _ = fitThread(ctx, st, adapted, &threadTarget{platform: p.Name, limit: limit})
+		adapted, _ = fitThread(ctx, st, adapted, &threadTarget{platform: name, limit: limit})
 	case shapeSingle:
 		adapted = threadsplit.JoinBody(adapted)
 	}
-	return adapted, nil
+	return adapted, postType, nil
 }
 
 func toolRestoreVersion(ctx context.Context, in RestoreVersionInput) (*RestoreVersionOutput, error) {
@@ -850,7 +869,7 @@ func generateCopy(ctx context.Context, st *requestState, system, prompt string, 
 
 	mc := modelconfig.Resolve(ctx, modelconfig.FlowAssistant, modelconfig.SlotWriter)
 	record := func(ctx context.Context, resp *ai.ModelResponse) {
-		st.recorder.RecordResp(ctx, mc.Vendor, mc.Model, "post_assistant_edit", resp)
+		st.recorder.RecordResp(ctx, mc.Vendor, mc.Model, cmp.Or(st.usageFeature, "post_assistant_edit"), resp)
 	}
 	resp, err := genkit.Generate(ctx, st.g,
 		ai.WithModelName(mc.Ref),

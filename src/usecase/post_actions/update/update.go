@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/uptrace/bun"
@@ -137,6 +138,11 @@ type Input struct {
 	MutatesLockedContent bool
 	// Omit lists columns the whole-record UPDATE must not write back.
 	Omit []string
+	// CaughtUpToVersionID, when set, records the adaptation in step with
+	// that version of its original, in the same transaction as the write
+	// (the first save of a carried-over proposal). The caller validates it.
+	// A move to another campaign drops it with the set.
+	CaughtUpToVersionID *string
 	// Actor is recorded on audit log entries and the schedule transition.
 	Actor string
 }
@@ -167,6 +173,7 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 	held := post.PublisherPostID
 	// Decided on the post as loaded: Apply moves it to the new campaign.
 	detach, detached := s.detachOnMove(post.ID, in)
+	before := chainSteps(s.caughtUp(post.ID, in), detach)
 	in.Apply(post)
 	post.Status = in.Status
 	s.DeriveThreadSegments(ctx, post)
@@ -179,16 +186,16 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 		// status, audit log and the submit job in one transaction, so the
 		// REST/assistant/PUT scheduling paths can't drift. It logs the
 		// transition itself.
-		res.AutoPublishDecision, err = s.Schedule.RouteAndPersist(ctx, post, prev, in.Actor, detach)
+		res.AutoPublishDecision, err = s.Schedule.RouteAndPersist(ctx, post, prev, in.Actor, before)
 	case prev == models.PostStatusScheduled:
 		// A cancel or publish can land while the request is in flight; the
 		// whole-record write would then restore the stale scheduled post.
-		err = s.write(ctx, detach, func(db bun.IDB) error { return s.updateWhileScheduled(ctx, db, post, held, in.Omit) })
+		err = s.write(ctx, before, func(db bun.IDB) error { return s.updateWhileScheduled(ctx, db, post, held, in.Omit) })
 		if err == nil {
 			s.logTransition(ctx, in.Actor, post, prev, in.Status)
 		}
 	default:
-		err = s.write(ctx, detach, func(db bun.IDB) error { return s.Posts.UpdateTx(ctx, db, post, in.Omit...) })
+		err = s.write(ctx, before, func(db bun.IDB) error { return s.Posts.UpdateTx(ctx, db, post, in.Omit...) })
 		if err == nil {
 			s.logTransition(ctx, in.Actor, post, prev, in.Status)
 		}
@@ -230,11 +237,46 @@ func (s *Service) detachOnMove(postID string, in Input) (func(context.Context, b
 	}, func() { after() }
 }
 
+// caughtUp is the step that records the edit's caught-up version, or nil when
+// it records none.
+func (s *Service) caughtUp(postID string, in Input) func(context.Context, bun.Tx) error {
+	if in.CaughtUpToVersionID == nil {
+		return nil
+	}
+	versionID := *in.CaughtUpToVersionID
+	return func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewUpdate().Model((*models.Post)(nil)).
+			Set("adapted_from_version_id = ?", versionID).
+			Where("po.id = ?", postID).
+			Exec(ctx)
+		return err
+	}
+}
+
+// chainSteps runs each non-nil step in order; nil when there are none.
+func chainSteps(steps ...func(context.Context, bun.Tx) error) func(context.Context, bun.Tx) error {
+	steps = slices.DeleteFunc(steps, func(f func(context.Context, bun.Tx) error) bool { return f == nil })
+	if len(steps) == 0 {
+		return nil
+	}
+	return func(ctx context.Context, tx bun.Tx) error {
+		for _, step := range steps {
+			if err := step(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // write runs persist on the pool, or, with a before step, runs both in one
 // transaction.
 func (s *Service) write(ctx context.Context, before func(context.Context, bun.Tx) error, persist func(bun.IDB) error) error {
 	if before == nil {
 		return persist(nil)
+	}
+	if s.DB == nil {
+		return errors.New("update: a transactional edit needs the database")
 	}
 	return s.DB.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		if err := before(ctx, tx); err != nil {

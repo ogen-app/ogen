@@ -13438,6 +13438,95 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/posts/{id}/adapt": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Makes the set's original into a draft for each target, written for its\nplatform (rewrite) or copied as it is (copy), in the original's set and\ndated by schedule. Called on an adaptation, it adapts the original. Up to 8\ntargets, 3 written at a time. A target that fails is listed in failed and\nthe others go on; one whose account is already in the set is listed as\naccount_already_in_piece. dry_run proposes the drafts and creates nothing;\ndrafts creates exactly the given drafts with no writer.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Adapt a post to several platforms",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Targets and how",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.adaptRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.adaptResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "usage_limit_exceeded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "post_not_found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "no_targets",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "too_many_targets, duplicate_target, account_already_in_piece, invalid_platform, invalid_post_type, account_unavailable, invalid_draft, invalid_mode or invalid_schedule; with target",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/advice": {
             "get": {
                 "security": [
@@ -13916,6 +14005,76 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/posts/{id}/carry-over": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "The writer carries only what changed in the original since this adaptation's\nversion into it, in its own wording and within its platform's limits. Nothing\nis saved: saving the proposal with caught_up_to_version_id marks it in step.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Carry the original's change over",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.carryOverResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "usage_limit_exceeded",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "post_not_found or not_in_piece",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "published, scheduled or not_behind",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/clone": {
             "post": {
                 "security": [
@@ -14058,6 +14217,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/posts/{id}/keep": {
+            "post": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Records that the adaptation stays as it is: it is in step with its original's\ncurrent text from now on. Its content is not touched.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Keep an adaptation as it is",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.Post"
+                        }
+                    },
+                    "404": {
+                        "description": "post_not_found or not_in_piece",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "is_original or published",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/posts/{id}/language": {
             "put": {
                 "security": [
@@ -14185,6 +14405,67 @@ const docTemplate = `{
                     },
                     "502": {
                         "description": "live_edit_failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{id}/original-diff": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Every change of the original's text since the version this adaptation was\nmade from, as runs of lines before and after. Writes nothing.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "What changed in the original",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.originalDiffResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "post_not_found or not_in_piece",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "not_behind",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -19422,6 +19703,127 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.adaptDraft": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "scheduled_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "target": {
+                    "$ref": "#/definitions/handlers.adaptTarget"
+                },
+                "thread_segments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ThreadSegment"
+                    }
+                }
+            }
+        },
+        "handlers.adaptFailure": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "writer_failed",
+                        "thread_too_long",
+                        "usage_limit_exceeded",
+                        "account_already_in_piece",
+                        "timeout",
+                        "source_changed",
+                        "internal"
+                    ]
+                },
+                "target": {
+                    "$ref": "#/definitions/handlers.adaptTarget"
+                }
+            }
+        },
+        "handlers.adaptRequest": {
+            "type": "object",
+            "properties": {
+                "drafts": {
+                    "description": "Drafts creates exactly these, with no writer: targets, mode and\nschedule are ignored.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.adaptDraft"
+                    }
+                },
+                "dry_run": {
+                    "description": "DryRun proposes the drafts without creating anything.",
+                    "type": "boolean"
+                },
+                "mode": {
+                    "description": "Mode writes each copy for its platform (rewrite) or copies the text\nas it is (copy).",
+                    "type": "string",
+                    "enum": [
+                        "rewrite",
+                        "copy"
+                    ]
+                },
+                "schedule": {
+                    "description": "Schedule dates the copies: one a day per platform after the original\n(spread), the original's date (same_time), or none (unscheduled).",
+                    "type": "string",
+                    "enum": [
+                        "spread",
+                        "same_time",
+                        "unscheduled"
+                    ]
+                },
+                "targets": {
+                    "description": "Targets are up to 8 platforms or accounts to adapt for.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.adaptTarget"
+                    }
+                }
+            }
+        },
+        "handlers.adaptResponse": {
+            "type": "object",
+            "properties": {
+                "drafts": {
+                    "description": "Drafts are the proposed drafts (dry run only).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.adaptDraft"
+                    }
+                },
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.adaptFailure"
+                    }
+                },
+                "posts": {
+                    "description": "Posts are the drafts created (not on a dry run).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Post"
+                    }
+                }
+            }
+        },
+        "handlers.adaptTarget": {
+            "type": "object",
+            "properties": {
+                "platform_id": {
+                    "type": "string"
+                },
+                "post_type": {
+                    "description": "PostType is the copy's type; empty picks it as Duplicate does.",
+                    "type": "string"
+                },
+                "social_account_id": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.adviceResponse": {
             "type": "object",
             "properties": {
@@ -20663,6 +21065,29 @@ const docTemplate = `{
             "properties": {
                 "target": {
                     "description": "Target is the status the user wants the post moved to once\nZernio confirms the cancellation. Defaults to \"ready_for_publish\"\nwhen omitted (ReadyForPublish is the most common\n\"cancel and edit\" landing state).",
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.carryOverResponse": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "description": "Content is the adaptation's text with the change carried over; not\nsaved.",
+                    "type": "string"
+                },
+                "from_version_id": {
+                    "type": "string"
+                },
+                "thread_segments": {
+                    "description": "ThreadSegments are Content's posts for a thread.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.ThreadSegment"
+                    }
+                },
+                "to_version_id": {
+                    "description": "ToVersionID is the version of the original the proposal is in step\nwith: send it as caught_up_to_version_id with the first save.",
                     "type": "string"
                 }
             }
@@ -22427,6 +22852,23 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.lineChange": {
+            "type": "object",
+            "properties": {
+                "after": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "before": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "handlers.linkPieceRequest": {
             "type": "object",
             "properties": {
@@ -22595,6 +23037,25 @@ const docTemplate = `{
                         "offer_replaced",
                         "input_required"
                     ]
+                }
+            }
+        },
+        "handlers.originalDiffResponse": {
+            "type": "object",
+            "properties": {
+                "diff": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.lineChange"
+                    }
+                },
+                "from_version_id": {
+                    "type": "string"
+                },
+                "to_version_id": {
+                    "description": "ToVersionID is the original's latest version when it holds its current\ntext; null otherwise.",
+                    "type": "string",
+                    "x-nullable": true
                 }
             }
         },
@@ -23506,6 +23967,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "campaign_type_phase_id": {
+                    "type": "string"
+                },
+                "caught_up_to_version_id": {
+                    "description": "CaughtUpToVersionID marks an adaptation in step with that version of\nits original, written with this save: the to_version_id of a\ncarry-over, with the first save of its proposal.",
                     "type": "string"
                 },
                 "content": {
@@ -27788,6 +28253,10 @@ const docTemplate = `{
                     "type": "string",
                     "x-nullable": true
                 },
+                "behind_original": {
+                    "description": "BehindOriginal reports that the post is an unpublished adaptation whose\noriginal's text has changed since the version it was made from.\nRead-only, loaded per response with Piece.",
+                    "type": "boolean"
+                },
                 "brand_audience_id": {
                     "type": "string"
                 },
@@ -27899,6 +28368,11 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "original_changed_at": {
+                    "description": "OriginalChangedAt is when the original's text last changed; set only\nwhile BehindOriginal.",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "piece": {
                     "description": "Piece is the post's set; null when it is in none. Read-only, loaded\nper response.",

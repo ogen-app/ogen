@@ -402,7 +402,7 @@ func TestJoinForCloneRefusesAChangedSource(t *testing.T) {
 		built := *orig
 		change(&built)
 		err := f.db.RunInTx(f.ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-			_, err := pieces.JoinForClone(ctx, tx, &built, "user-1")
+			_, err := pieces.JoinForClone(ctx, tx, &built, "user-1", piece.JoinOptions{})
 			return err
 		})
 		if !errors.Is(err, piece.ErrSourceChanged) {

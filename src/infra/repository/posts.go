@@ -858,7 +858,11 @@ func (r *postRepository) hydrateRelations(ctx context.Context, posts []models.Po
 			posts[i].CampaignTypePhase = phaseByID[*p.CampaignTypePhaseID]
 		}
 		posts[i].IdeaCount = ideaCounts[p.ID]
-		posts[i].Piece = pieces[p.ID]
+		if pr := pieces[p.ID]; pr != nil {
+			posts[i].Piece = pr.summary
+			posts[i].BehindOriginal = pr.originalChangedAt != nil
+			posts[i].OriginalChangedAt = pr.originalChangedAt
+		}
 	}
 	return nil
 }

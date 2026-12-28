@@ -15,9 +15,12 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
+	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/transport/handlers"
 	"github.com/ogen-app/ogen/src/usecase/piece"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
+	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
 
@@ -49,12 +52,17 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		pieces := piece.New(db, h.posts, repository.NewPieceRepository(db)).
 			WithEvents(h.logs, nil).
 			WithMoveDate(dates.MoveDate)
+		driftSvc := drift.New(db, h.platforms).
+			WithCarrier(func(context.Context, string, []textdiff.Change) (string, error) { return "Carried over", nil })
 		handlers.NewPostsHandler(h.posts, h.versions, h.platforms, h.atts, h.auth, handlers.PostsOptions{
 			PostLogs: h.logs, Storage: &stubStorage{}, DB: db,
-		}).WithPieces(pieces).Register(h.app)
-		handlers.NewPostActionsHandler(h.posts,
-			clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil).WithPieces(pieces),
-			nil, nil, nil, h.auth).Register(h.app)
+		}).WithPieces(pieces).WithDrift(driftSvc).Register(h.app)
+		cloneSvc := clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil).WithPieces(pieces)
+		adaptSvc := adapt.New(db, h.posts, h.platforms, pieces, cloneSvc, nil,
+			func(_ context.Context, _, platformID, postType string) (string, string, error) {
+				return "Written for " + platformID, postType, nil
+			}, nil)
+		handlers.NewPostActionsHandler(h.posts, cloneSvc, nil, nil, nil, h.auth).WithAdapt(adaptSvc).Register(h.app)
 
 		userID = seedTenantUser(db, "Setter", "sets@example.com", "sets-password").ID
 		authCookie = loginCookie(h.app, "sets@example.com", "sets-password")
@@ -367,5 +375,135 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		Expect(left.Piece).NotTo(BeNil())
 		Expect(left.Piece.OriginalPostID).To(Equal(b.ID))
 		Expect(left.Piece.Size).To(Equal(2))
+	})
+
+	It("shows, carries over and keeps an adaptation's drift", func() {
+		orig, a := createPost("Original"), createPost("Adaptation")
+		Expect(call("POST", "/api/posts/"+orig.ID+"/piece/link", fiber.Map{"post_ids": []string{a.ID}}).StatusCode).To(Equal(fiber.StatusOK))
+		get := func(id string) models.Post {
+			GinkgoHelper()
+			var p models.Post
+			decode(call("GET", "/api/posts/"+id, nil), &p)
+			return p
+		}
+		Expect(get(a.ID).BehindOriginal).To(BeFalse())
+		rejected(call("GET", "/api/posts/"+a.ID+"/original-diff", nil), fiber.StatusConflict, "not_behind")
+
+		// The editor's autosave of the original's body.
+		resp := call("PUT", "/api/posts/"+orig.ID, fiber.Map{
+			"campaign_id": campaignID, "platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
+			"title": "Original", "content": "A new body", "cta_type": "none", "status": "draft",
+		})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		behind := get(a.ID)
+		Expect(behind.BehindOriginal).To(BeTrue())
+		Expect(behind.OriginalChangedAt).NotTo(BeNil())
+		Expect(get(orig.ID).BehindOriginal).To(BeFalse())
+
+		resp = call("GET", "/api/posts/"+a.ID+"/original-diff", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var diff struct {
+			FromVersionID string  `json:"from_version_id"`
+			ToVersionID   *string `json:"to_version_id"`
+			Diff          []struct {
+				Before []string `json:"before"`
+				After  []string `json:"after"`
+			} `json:"diff"`
+		}
+		decode(resp, &diff)
+		Expect(diff.FromVersionID).NotTo(BeEmpty())
+		Expect(diff.ToVersionID).To(BeNil())
+		Expect(diff.Diff).To(HaveLen(1))
+		Expect(diff.Diff[0].After).To(Equal([]string{"A new body"}))
+
+		resp = call("POST", "/api/posts/"+a.ID+"/carry-over", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var proposal struct {
+			Content     string `json:"content"`
+			ToVersionID string `json:"to_version_id"`
+		}
+		decode(resp, &proposal)
+		Expect(proposal.Content).To(Equal("Carried over"))
+		Expect(get(a.ID).Content).To(Equal("Body of Adaptation"))
+
+		put := func(versionID string) *http.Response {
+			GinkgoHelper()
+			return call("PUT", "/api/posts/"+a.ID, fiber.Map{
+				"campaign_id": campaignID, "platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
+				"title": "Adaptation", "content": proposal.Content, "cta_type": "none", "status": "draft",
+				"caught_up_to_version_id": versionID,
+			})
+		}
+		rejected(put("not-a-version"), fiber.StatusUnprocessableEntity, "version_not_of_original")
+		Expect(put(proposal.ToVersionID).StatusCode).To(Equal(fiber.StatusOK))
+		saved := get(a.ID)
+		Expect(saved.BehindOriginal).To(BeFalse())
+		Expect(saved.Content).To(Equal("Carried over"))
+
+		// Keep: in step without a change of text.
+		Expect(call("PUT", "/api/posts/"+orig.ID, fiber.Map{
+			"campaign_id": campaignID, "platform_id": "AXqWG7U2qnpt", "platform_post_type": "text-post",
+			"title": "Original", "content": "Yet another body", "cta_type": "none", "status": "draft",
+		}).StatusCode).To(Equal(fiber.StatusOK))
+		Expect(get(a.ID).BehindOriginal).To(BeTrue())
+		resp = call("POST", "/api/posts/"+a.ID+"/keep", nil)
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var kept models.Post
+		decode(resp, &kept)
+		Expect(kept.BehindOriginal).To(BeFalse())
+		Expect(kept.Content).To(Equal("Carried over"))
+		rejected(call("POST", "/api/posts/"+orig.ID+"/keep", nil), fiber.StatusConflict, "is_original")
+		rejected(call("POST", "/api/posts/"+a.ID+"/carry-over", nil), fiber.StatusConflict, "not_behind")
+		rejected(call("POST", "/api/posts/nope/keep", nil), fiber.StatusNotFound, "post_not_found")
+	})
+
+	It("adapts a post to several platforms", func() {
+		orig := createPost("Launch")
+		resp := call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{
+			"targets": []fiber.Map{{"platform_id": "pQ4yxT3SuE57"}, {"platform_id": "81mUCmc2xsKd"}},
+			"mode":    "copy", "schedule": "unscheduled", "dry_run": true,
+		})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var dry struct {
+			Drafts []struct {
+				Target  map[string]string `json:"target"`
+				Content string            `json:"content"`
+			} `json:"drafts"`
+			Failed []any `json:"failed"`
+		}
+		decode(resp, &dry)
+		Expect(dry.Drafts).To(HaveLen(2))
+		Expect(dry.Drafts[0].Target["post_type"]).To(Equal("text-post"))
+		Expect(dry.Failed).To(BeEmpty())
+
+		resp = call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{
+			"targets": []fiber.Map{{"platform_id": "pQ4yxT3SuE57"}, {"platform_id": "AXqWG7U2qnpt"}},
+			"mode":    "rewrite", "schedule": "unscheduled",
+		})
+		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+		var created struct {
+			Posts  []models.Post `json:"posts"`
+			Failed []struct {
+				Target map[string]string `json:"target"`
+				Code   string            `json:"code"`
+			} `json:"failed"`
+		}
+		decode(resp, &created)
+		Expect(created.Posts).To(HaveLen(1))
+		Expect(created.Posts[0].Content).To(Equal("Written for pQ4yxT3SuE57"))
+		Expect(created.Posts[0].Piece).NotTo(BeNil())
+		Expect(created.Posts[0].Piece.OriginalPostID).To(Equal(orig.ID))
+		Expect(created.Failed).To(HaveLen(1))
+		Expect(created.Failed[0].Code).To(Equal("account_already_in_piece"))
+
+		rejected(call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{"targets": []fiber.Map{}, "mode": "copy", "schedule": "unscheduled"}),
+			fiber.StatusConflict, "no_targets")
+		out := rejected(call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{"targets": []fiber.Map{{"platform_id": "nope"}}, "mode": "copy", "schedule": "unscheduled"}),
+			fiber.StatusUnprocessableEntity, "invalid_platform")
+		Expect(out["target"]).To(HaveKeyWithValue("platform_id", "nope"))
+		rejected(call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{"targets": []fiber.Map{{"platform_id": "pQ4yxT3SuE57"}}, "mode": "copy", "schedule": "unscheduled"}),
+			fiber.StatusUnprocessableEntity, "account_already_in_piece")
+		rejected(call("POST", "/api/posts/nope/adapt", fiber.Map{"targets": []fiber.Map{{"platform_id": "pQ4yxT3SuE57"}}, "mode": "copy", "schedule": "unscheduled"}),
+			fiber.StatusNotFound, "post_not_found")
 	})
 })

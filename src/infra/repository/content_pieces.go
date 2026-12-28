@@ -59,14 +59,19 @@ func (r *pieceRepository) MemberIDs(ctx context.Context, pieceID string) ([]stri
 
 // pieceMemberRow is one member post of a set, with the set's original.
 type pieceMemberRow struct {
-	PieceID         string            `bun:"piece_id"`
-	OriginalPostID  string            `bun:"original_post_id"`
-	PostID          string            `bun:"id"`
-	PlatformID      string            `bun:"platform_id"`
-	SocialAccountID string            `bun:"social_account_id"`
-	PostType        string            `bun:"platform_post_type"`
-	Status          models.PostStatus `bun:"status"`
-	ScheduledAt     *time.Time        `bun:"scheduled_at"`
+	PieceID        string `bun:"piece_id"`
+	OriginalPostID string `bun:"original_post_id"`
+	// Behind reports that the post is behind the original (see
+	// models.Post.BehindOriginal); OriginalChangedAt is when the original's
+	// text last changed.
+	Behind            bool              `bun:"behind"`
+	OriginalChangedAt time.Time         `bun:"original_changed_at"`
+	PostID            string            `bun:"id"`
+	PlatformID        string            `bun:"platform_id"`
+	SocialAccountID   string            `bun:"social_account_id"`
+	PostType          string            `bun:"platform_post_type"`
+	Status            models.PostStatus `bun:"status"`
+	ScheduledAt       *time.Time        `bun:"scheduled_at"`
 }
 
 // pieceMembers returns the members of each of pieceIDs in member order:
@@ -79,9 +84,16 @@ func pieceMembers(ctx context.Context, db bun.IDB, pieceIDs []string) (map[strin
 		return out, nil
 	}
 	var rows []pieceMemberRow
+	// An adaptation is behind when it isn't published and the version of
+	// the original it was made from no longer holds the original's text. A
+	// post with no version, or one of another post, is not tracked.
 	err := db.NewSelect().Model((*models.Post)(nil)).
 		ColumnExpr("po.piece_id, pc.original_post_id, po.id, po.platform_id, po.social_account_id, po.platform_post_type, po.status, po.scheduled_at").
+		ColumnExpr(`(po.id <> o.id AND po.status <> ? AND v.id IS NOT NULL AND v.content IS DISTINCT FROM o.content) AS behind`, models.PostStatusPublished).
+		ColumnExpr("o.content_changed_at AS original_changed_at").
 		Join("JOIN content_pieces AS pc ON pc.id = po.piece_id AND pc.tenant_id = po.tenant_id").
+		Join("JOIN posts AS o ON o.id = pc.original_post_id AND o.tenant_id = po.tenant_id").
+		Join("LEFT JOIN post_versions AS v ON v.id = po.adapted_from_version_id AND v.post_id = o.id AND v.tenant_id = po.tenant_id").
 		Where("po.piece_id IN (?)", bun.List(pieceIDs)).
 		OrderExpr("po.scheduled_at ASC NULLS LAST, po.created_at ASC, po.id ASC").
 		Scan(ctx, &rows)

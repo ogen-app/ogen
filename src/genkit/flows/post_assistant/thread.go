@@ -51,15 +51,6 @@ func (st *requestState) platformByID(id string) *models.Platform {
 	return nil
 }
 
-// takesThreads reports whether p publishes thread posts.
-func takesThreads(p *models.Platform) bool {
-	if p == nil {
-		return false
-	}
-	_, ok := p.PostTypes[models.PostTypeThread]
-	return ok && update.ThreadLimitOf(p) > 0
-}
-
 // threadOf is the thread the post is, or nil when it is a single post.
 func (st *requestState) threadOf(post *models.Post) *threadTarget {
 	if !post.IsThread() {
@@ -117,7 +108,7 @@ func rewriteAsThread(ctx context.Context, st *requestState, instruction, note st
 		return nil, assistantkit.Refused("this post is already a thread; call editPost in edit mode with the change, and its breaks are kept")
 	}
 	p := st.platformByID(post.PlatformID)
-	if !takesThreads(p) {
+	if !threadsplit.TakesThreads(p) {
 		return nil, assistantkit.Refused("this post's platform doesn't publish threads; clone it to X or Threads to make a thread there")
 	}
 	t := &threadTarget{platform: p.Name, limit: update.ThreadLimitOf(p)}
@@ -243,21 +234,6 @@ func splitToolError(err error) error {
 	return err
 }
 
-// adaptsAsThread reports whether cloning src to p should make a thread: p
-// publishes threads, src is a single post, and its text is longer than one
-// post of the type the clone would have on p.
-func adaptsAsThread(src *models.Post, p *models.Platform) bool {
-	if src.IsThread() || !takesThreads(p) {
-		return false
-	}
-	postType := src.PlatformPostType
-	if _, ok := p.PostTypes[postType]; !ok {
-		postType = "text-post"
-	}
-	limit := p.TextConstraints.ContentLimitFor(postType)
-	return limit > 0 && platforms.VisibleLen(src.Content) > limit
-}
-
 // singlePost reports whether body, split as the server splits a thread with
 // posts of at most limit characters, holds only one post, and returns that
 // post. A divider line around it would fail a single post's publish check,
@@ -291,10 +267,10 @@ const (
 func cloneShape(src *models.Post, p *models.Platform, targetType string) (adaptShape, int) {
 	switch {
 	case targetType == models.PostTypeThread || targetType == "" && src.IsThread():
-		if takesThreads(p) {
+		if threadsplit.TakesThreads(p) {
 			return shapeThread, update.ThreadLimitOf(p)
 		}
-	case targetType == "" && adaptsAsThread(src, p):
+	case targetType == "" && threadsplit.SplitsOnCopy(src, p):
 		return shapeThread, update.ThreadLimitOf(p)
 	}
 	if !src.IsThread() {

@@ -30,6 +30,10 @@ var ErrPostNotFound = errors.New("post not found")
 // ErrNotInPiece is returned when the post is in no set.
 var ErrNotInPiece = errors.New("post is not in a set")
 
+// ErrAccountInPiece is returned when a copy that may not share an account
+// with its set would.
+var ErrAccountInPiece = errors.New("the account already has a post in the set")
+
 // ErrSourceChanged is returned when the post a copy was built from changed
 // (its text, link, type or campaign) before the copy could join its set. The
 // copy would hold other text, or sit in another campaign, than the set
@@ -119,6 +123,25 @@ func (s *Service) Get(ctx context.Context, postID string) (*models.ContentPiece,
 	return piece, ids, nil
 }
 
+// JoinOptions shape how a linked copy joins its set.
+type JoinOptions struct {
+	// RefuseAccount, when set, fails the join with ErrAccountInPiece when a
+	// post of the set already goes out through it (see AccountKey).
+	RefuseAccount string
+	// VersionID is the version of the original the copy is made from, when
+	// the caller has snapshotted it already; empty snapshots it here.
+	VersionID string
+}
+
+// AccountKey is what a set is keyed by for a post: its account, or its
+// platform when it names none.
+func AccountKey(socialAccountID, platformID string) string {
+	if socialAccountID != "" {
+		return "account:" + socialAccountID
+	}
+	return "platform:" + platformID
+}
+
 // Joined is the set a linked copy joins.
 type Joined struct {
 	PieceID string
@@ -138,7 +161,7 @@ type Joined struct {
 // A source in a set brings the copy into that set, its original staying the
 // original even when the source is an adaptation. A source in no set becomes
 // the original of a new one.
-func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Post, actor string) (*Joined, error) {
+func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Post, actor string, opts JoinOptions) (*Joined, error) {
 	set, err := lockSet(ctx, tx, built.ID, nil)
 	if err != nil {
 		return nil, err
@@ -147,6 +170,18 @@ func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Pos
 	if source.Content != built.Content || source.CTAUrl != built.CTAUrl ||
 		source.PlatformPostType != built.PlatformPostType || source.CampaignID != built.CampaignID {
 		return nil, ErrSourceChanged
+	}
+	if opts.RefuseAccount != "" {
+		// The set's posts, or the source alone before it has a set.
+		members := set.members
+		if set.piece == nil {
+			members = []models.Post{*source}
+		}
+		if slices.ContainsFunc(members, func(m models.Post) bool {
+			return AccountKey(m.SocialAccountID, m.PlatformID) == opts.RefuseAccount
+		}) {
+			return nil, ErrAccountInPiece
+		}
 	}
 	piece := set.piece
 	if piece == nil {
@@ -157,13 +192,44 @@ func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Pos
 	if err != nil {
 		return nil, err
 	}
-	versionID, err := Snapshot(ctx, tx, piece.OriginalPostID, actor)
-	if err != nil {
-		return nil, err
+	versionID := opts.VersionID
+	if versionID == "" {
+		if versionID, err = Snapshot(ctx, tx, piece.OriginalPostID, actor); err != nil {
+			return nil, err
+		}
 	}
 	notify := append(memberIDs(set.members), source.ID, piece.OriginalPostID)
 	slices.Sort(notify)
 	return &Joined{PieceID: piece.ID, VersionID: versionID, Notify: slices.Compact(notify)}, nil
+}
+
+// ErrNotOriginal is returned by EnsureSnapshot for a post that is an
+// adaptation in its set.
+var ErrNotOriginal = errors.New("the post is an adaptation, not its set's original")
+
+// EnsureSnapshot makes originalID the original of a new set when it is in
+// none, and returns its set and a version holding its current text (see
+// Snapshot), for copies about to be made from it.
+func (s *Service) EnsureSnapshot(ctx context.Context, originalID, actor string) (pieceID, versionID string, err error) {
+	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		set, err := lockSet(ctx, tx, originalID, nil)
+		if err != nil {
+			return err
+		}
+		piece := set.piece
+		switch {
+		case piece == nil:
+			if piece, err = ensure(ctx, tx, set.post); err != nil {
+				return err
+			}
+		case piece.OriginalPostID != originalID:
+			return ErrNotOriginal
+		}
+		pieceID = piece.ID
+		versionID, err = Snapshot(ctx, tx, originalID, actor)
+		return err
+	})
+	return pieceID, versionID, err
 }
 
 // Snapshot returns a version of post originalID holding its current text:
@@ -174,7 +240,7 @@ func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Pos
 func Snapshot(ctx context.Context, tx bun.Tx, originalID, actor string) (string, error) {
 	var post models.Post
 	err := tx.NewSelect().Model(&post).
-		Column("po.id", "po.content", "po.cta_url", "po.platform_post_type").
+		Column("po.id", "po.content").
 		Where("po.id = ?", originalID).
 		For("UPDATE").
 		Scan(ctx)
@@ -192,9 +258,9 @@ func Snapshot(ctx context.Context, tx bun.Tx, originalID, actor string) (string,
 	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return "", fmt.Errorf("read the original's latest version: %w", err)
-	case latest.Content == post.Content || latest.Content == post.SnapshotContent():
-		// A submit or publish snapshot holds the link a link post went out
-		// with; it is the same text.
+	case latest.Content == post.Content:
+		// The exact text: a submit snapshot that appended a link post's URL
+		// holds other text, and would read as behind.
 		return latest.ID, nil
 	}
 	id, err := models.NewID()
@@ -237,6 +303,27 @@ func RebaseToOriginal(ctx context.Context, tx bun.Tx, pieceID, actor string) err
 		return fmt.Errorf("bring the set's posts in step: %w", err)
 	}
 	return nil
+}
+
+// Locked is a post locked for a write about its set, with its set and the
+// set's posts locked before it.
+type Locked struct {
+	// Piece is the post's set; nil when it is in none.
+	Piece *models.ContentPiece
+	Post  *models.Post
+	// Members are the set's posts in member order; nil without a set.
+	Members []models.Post
+}
+
+// LockPost takes the set's lock order for a write about postID in tx: its
+// set's row, then the set's posts and postID, in id order. A missing post
+// fails with ErrPostNotFound.
+func LockPost(ctx context.Context, tx bun.Tx, postID string) (*Locked, error) {
+	set, err := lockSet(ctx, tx, postID, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &Locked{Piece: set.piece, Post: set.post, Members: set.members}, nil
 }
 
 // lockedSet is what a write locked: the post it is about, its set and the

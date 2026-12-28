@@ -80,6 +80,43 @@ Content-Type: application/json
   "tz": "Europe/Kyiv"
 }
 
+### Adapt to several platforms — dry run, copied as it is (free)  [protected]
+# Proposes a draft per target and creates nothing. mode=rewrite writes each
+# for its platform (spends AI credits, also on a dry run).
+POST {{baseUrl}}/api/posts/{{postId}}/adapt
+Content-Type: application/json
+
+{
+  "targets": [{"platform_id": "pQ4yxT3SuE57"}, {"platform_id": "81mUCmc2xsKd"}],
+  "mode": "copy",
+  "schedule": "spread",
+  "dry_run": true
+}
+
+### Adapt to several platforms — create  [protected]
+POST {{baseUrl}}/api/posts/{{postId}}/adapt
+Content-Type: application/json
+
+{
+  "targets": [{"platform_id": "pQ4yxT3SuE57"}, {"platform_id": "81mUCmc2xsKd"}],
+  "mode": "rewrite",
+  "schedule": "spread"
+}
+
+### What changed in the original  [protected]
+# 409 not_behind while the adaptation is in step.
+GET {{baseUrl}}/api/posts/{{adaptationId}}/original-diff
+Accept: application/json
+
+### Carry the change over (a proposal, not saved)  [protected]
+# @name carryOver
+POST {{baseUrl}}/api/posts/{{adaptationId}}/carry-over
+
+> {% client.global.set("toVersionId", response.body.to_version_id) %}
+
+### Keep the adaptation as it is  [protected]
+POST {{baseUrl}}/api/posts/{{adaptationId}}/keep
+
 ### Only originals  [protected]
 # adaptations=any|in_set|originals|adaptations|none
 GET {{baseUrl}}/api/posts?adaptations=originals

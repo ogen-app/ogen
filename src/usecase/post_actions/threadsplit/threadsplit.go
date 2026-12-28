@@ -394,3 +394,27 @@ func (s *Service) audit(ctx context.Context, tx bun.Tx, post *models.Post, statu
 	transition.FromStatus, transition.ToStatus = &status, &to
 	return s.logs.AppendTx(ctx, tx, transition)
 }
+
+// TakesThreads reports whether p publishes thread posts.
+func TakesThreads(p *models.Platform) bool {
+	if p == nil {
+		return false
+	}
+	_, ok := p.PostTypes[models.PostTypeThread]
+	return ok && update.ThreadLimitOf(p) > 0
+}
+
+// SplitsOnCopy reports whether a copy of src to p should be a thread: p
+// publishes threads, src is a single post, and its text is longer than one
+// post of the type the copy would have on p.
+func SplitsOnCopy(src *models.Post, p *models.Platform) bool {
+	if src.IsThread() || !TakesThreads(p) {
+		return false
+	}
+	postType := src.PlatformPostType
+	if _, ok := p.PostTypes[postType]; !ok {
+		postType = "text-post"
+	}
+	limit := p.TextConstraints.ContentLimitFor(postType)
+	return limit > 0 && platforms.VisibleLen(src.Content) > limit
+}
