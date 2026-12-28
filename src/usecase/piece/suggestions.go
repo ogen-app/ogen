@@ -207,7 +207,7 @@ func reasonsFor(a, b gist, sameIdea bool) []string {
 // normalizeTitle lowercases a title, strips its Markdown, the " (<platform>)"
 // an unlinked copy for another platform is given, and extra spaces.
 func normalizeTitle(title string, suffixes []string) string {
-	t := strings.ToLower(textgist.Clean(title))
+	t := strings.ToLower(textgist.Plain(title))
 	for _, suffix := range suffixes {
 		if cut, ok := strings.CutSuffix(t, suffix); ok {
 			t = cut
@@ -230,7 +230,7 @@ func opening(c candidate) string {
 			break
 		}
 	}
-	text := textgist.Clean(body)
+	text := textgist.Plain(body)
 	if i := strings.IndexAny(text, ".!?"); i >= 0 {
 		text = text[:i]
 	}

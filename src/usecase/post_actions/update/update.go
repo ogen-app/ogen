@@ -212,11 +212,13 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 
 // detachOnMove is how an edit moving post postID to another campaign takes it
 // out of its set first: a step for the write's transaction, and what to do
-// once it committed. Both are no-ops for an edit that keeps the campaign, a
-// post in no set, or a Service without a Detacher.
+// once it committed. Both are no-ops for an edit that keeps the campaign or a
+// Service without a Detacher. Whether the post is in a set is read under the
+// transaction's lock, not from the post as loaded: a link landing after the
+// load would otherwise keep it in its set and fail the move.
 func (s *Service) detachOnMove(postID string, in Input) (func(context.Context, bun.Tx) error, func()) {
 	after := func() {}
-	if s.Detacher == nil || s.DB == nil || in.Post.PieceID == nil || in.CampaignID == "" || in.CampaignID == in.Post.CampaignID {
+	if s.Detacher == nil || s.DB == nil || in.CampaignID == "" || in.CampaignID == in.Post.CampaignID {
 		return nil, after
 	}
 	return func(ctx context.Context, tx bun.Tx) error {

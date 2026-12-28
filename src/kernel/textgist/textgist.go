@@ -34,9 +34,13 @@ var abbreviations = map[string]bool{
 // Clean strips Markdown emphasis, links and code marks, collapses whitespace
 // and caps the result at MaxRunes, cutting at a word boundary with an ellipsis.
 func Clean(s string) string {
-	s = stripMarkdown(s)
-	s = strings.Join(strings.Fields(s), " ")
-	return capRunes(s, MaxRunes)
+	return capRunes(Plain(s), MaxRunes)
+}
+
+// Plain strips Markdown emphasis, links and code marks and collapses
+// whitespace, keeping the whole text.
+func Plain(s string) string {
+	return strings.Join(strings.Fields(stripMarkdown(s)), " ")
 }
 
 // FromSummary derives a gist from a Markdown summary: the first sentence of
