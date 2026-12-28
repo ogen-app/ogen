@@ -420,15 +420,20 @@ func (r *postRepository) GetRowByID(ctx context.Context, id string) (*models.Pos
 // membership write path, so a whole-record PUT that omits it must leave the
 // stored value untouched at the DB — not restate the hydrated (pre-read) value,
 // which would clobber a concurrent AddUsedAssetIDs/RemoveUsedAssetID that landed
-// after the caller's GetByID.
+// after the caller's GetByID. The set columns (models.PostMembershipColumns)
+// are always left out, for the same reason.
 func (r *postRepository) Update(ctx context.Context, post *models.Post, excludeColumns ...string) error {
 	post.MarkEdited(ctx)
-	q := r.db.NewUpdate().Model(post).WherePK()
-	if len(excludeColumns) > 0 {
-		q = q.ExcludeColumn(excludeColumns...)
-	}
-	_, err := q.Exec(ctx)
+	_, err := r.db.NewUpdate().Model(post).WherePK().
+		ExcludeColumn(wholeRowExcludes(excludeColumns)...).
+		Exec(ctx)
 	return err
+}
+
+// wholeRowExcludes is excludeColumns plus the set columns, which a whole-row
+// post write never restates.
+func wholeRowExcludes(excludeColumns []string) []string {
+	return slices.Concat(models.PostMembershipColumns, excludeColumns)
 }
 
 // PostSubmittedError reports that a CON-233 source-membership write was refused
@@ -818,6 +823,11 @@ func (r *postRepository) hydrateRelations(ctx context.Context, posts []models.Po
 		return err
 	}
 
+	pieces, err := r.pieceSummaries(ctx, posts)
+	if err != nil {
+		return err
+	}
+
 	for i, p := range posts {
 		posts[i].Campaign = campaignByID[p.CampaignID]
 		posts[i].Platform = platformByID[p.PlatformID]
@@ -831,6 +841,7 @@ func (r *postRepository) hydrateRelations(ctx context.Context, posts []models.Po
 			posts[i].CampaignTypePhase = phaseByID[*p.CampaignTypePhaseID]
 		}
 		posts[i].IdeaCount = ideaCounts[p.ID]
+		posts[i].Piece = pieces[p.ID]
 	}
 	return nil
 }

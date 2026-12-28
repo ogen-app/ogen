@@ -27042,6 +27042,60 @@ const docTemplate = `{
                 }
             }
         },
+        "models.PieceMember": {
+            "type": "object",
+            "properties": {
+                "platform_id": {
+                    "description": "PlatformID is the internal platform id, as on Post.",
+                    "type": "string"
+                },
+                "post_id": {
+                    "type": "string"
+                },
+                "post_type": {
+                    "type": "string"
+                },
+                "scheduled_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "social_account_id": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.PostStatus"
+                }
+            }
+        },
+        "models.PieceSummary": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "is_original": {
+                    "description": "IsOriginal reports whether the post carrying the summary is the original.",
+                    "type": "boolean"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.PieceMember"
+                    }
+                },
+                "original_post_id": {
+                    "type": "string"
+                },
+                "ready": {
+                    "description": "Ready counts the members that are ready, scheduled or published.",
+                    "type": "integer"
+                },
+                "size": {
+                    "description": "Size counts the members, the post itself included.",
+                    "type": "integer"
+                }
+            }
+        },
         "models.PinterestOptions": {
             "type": "object",
             "properties": {
@@ -27182,6 +27236,11 @@ const docTemplate = `{
         "models.Post": {
             "type": "object",
             "properties": {
+                "adapted_from_version_id": {
+                    "description": "AdaptedFromVersionID is the version of the set's original this post was\nmade from, or last brought in step with; nil when not tracked.",
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "brand_audience_id": {
                     "type": "string"
                 },
@@ -27293,6 +27352,15 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "piece": {
+                    "description": "Piece is the post's set; null when it is in none. Read-only, loaded\nper response.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.PieceSummary"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "platform": {
                     "$ref": "#/definitions/models.Platform"

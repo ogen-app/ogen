@@ -284,7 +284,7 @@ func (s *Service) appendVersions(ctx context.Context, post *models.Post, pre mod
 		res.versionNumber = nextNum
 
 		post.MarkEdited(ctx)
-		if _, err := tx.NewUpdate().Model(post).WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(post).WherePK().ExcludeColumn(models.PostMembershipColumns...).Exec(ctx); err != nil {
 			return err
 		}
 		if !post.IsThread() {

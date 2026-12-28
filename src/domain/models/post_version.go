@@ -51,6 +51,10 @@ const (
 	// PostVersionNoteInitial marks the copy the post assistant snapshots
 	// before its first change: the post as it was, not a person's edit.
 	PostVersionNoteInitial = "Initial version"
+	// PostVersionNoteAdaptationBase marks the snapshot of an original's
+	// current text taken when an adaptation is made from it and no version
+	// holds that text yet.
+	PostVersionNoteAdaptationBase = "Adaptations made from this version"
 )
 
 // IsSystemSnapshot reports whether v is a CON-251 system-authored "what went

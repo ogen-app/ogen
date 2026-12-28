@@ -528,7 +528,7 @@ func (s *Service) checkBoard(ctx context.Context, post *models.Post, zernioPlatf
 func (s *Service) persist(ctx context.Context, post *models.Post, autoPublish bool, logs []*models.PostLog) error {
 	post.MarkEdited(ctx)
 	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if _, err := tx.NewUpdate().Model(post).WherePK().Exec(ctx); err != nil {
+		if _, err := tx.NewUpdate().Model(post).WherePK().ExcludeColumn(models.PostMembershipColumns...).Exec(ctx); err != nil {
 			return err
 		}
 		if s.logs != nil {

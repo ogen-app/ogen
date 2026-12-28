@@ -57,17 +57,16 @@ func (r *postRepository) SettleFirstComment(ctx context.Context, post *models.Po
 // UpdateWhileScheduled writes the whole record (less excludeColumns) under the
 // same condition as UpdateSubmission: the row is still scheduled and still
 // holds heldID. It backs an edit of a scheduled post, which must not restore
-// the post if a cancel or publish landed while the edit was in flight.
+// the post if a cancel or publish landed while the edit was in flight. Like
+// Update, it never writes the set columns.
 func (r *postRepository) UpdateWhileScheduled(ctx context.Context, post *models.Post, heldID string, excludeColumns ...string) (bool, error) {
 	post.MarkEdited(ctx)
-	q := r.db.NewUpdate().Model(post).
+	res, err := r.db.NewUpdate().Model(post).
 		Where("status = ?", models.PostStatusScheduled).
 		Where("COALESCE(publisher_post_id, '') = ?", heldID).
-		WherePK()
-	if len(excludeColumns) > 0 {
-		q = q.ExcludeColumn(excludeColumns...)
-	}
-	res, err := q.Exec(ctx)
+		WherePK().
+		ExcludeColumn(wholeRowExcludes(excludeColumns)...).
+		Exec(ctx)
 	if err != nil {
 		return false, err
 	}
