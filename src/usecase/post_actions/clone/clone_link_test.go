@@ -346,6 +346,48 @@ func TestLinkedCloneOfAChangedSourceIsBuiltAgain(t *testing.T) {
 	}
 }
 
+// An override written from text the source no longer holds (the post was saved
+// while the assistant's writer adapted it) is refused, not built again: the
+// override would stay an adaptation of the old text.
+func TestLinkedCloneRefusesAnOverrideOfOldText(t *testing.T) {
+	f := newLinkFixture(t)
+	orig := f.post(t, "T", "Saved while the writer ran")
+	counting := &staleOnce{PostRepository: f.posts, served: true}
+	svc := clone.New(f.db, counting, repository.NewPostVersionRepository(f.db), repository.NewPostAttachmentRepository(f.db),
+		repository.NewPlatformRepository(f.db), repository.NewPostLogRepository(f.db), nil, nil).
+		WithPieces(piece.New(f.db, f.posts, repository.NewPieceRepository(f.db)))
+
+	opts := clone.DefaultOptions("user-1", clone.TriggerAssistant)
+	opts.Link = true
+	opts.ContentOverride = new("Adapted from the old text")
+	opts.SourceContent = new("The text the writer read")
+	if _, err := svc.Clone(f.ctx, orig.ID, opts); !errors.Is(err, piece.ErrSourceChanged) {
+		t.Fatalf("err = %v, want ErrSourceChanged", err)
+	}
+	if counting.reads != 1 {
+		t.Errorf("source read %d times, want 1 (no retry)", counting.reads)
+	}
+	if p := f.get(t, orig.ID); p.PieceID != nil {
+		t.Errorf("a refused copy left the source in set %s", *p.PieceID)
+	}
+	var copies []string
+	if err := f.db.NewSelect().Model((*models.Post)(nil)).Column("po.id").Where("po.cloned_from_post_id = ?", orig.ID).Scan(f.ctx, &copies); err != nil {
+		t.Fatal(err)
+	}
+	if len(copies) != 0 {
+		t.Errorf("%d copies made, want none", len(copies))
+	}
+
+	opts.SourceContent = new("Saved while the writer ran")
+	res, err := svc.Clone(f.ctx, orig.ID, opts)
+	if err != nil {
+		t.Fatalf("clone from the current text: %v", err)
+	}
+	if p := f.get(t, res.Post.ID); p.Piece == nil || p.Content != "Adapted from the old text" {
+		t.Errorf("copy piece = %+v, content %q", p.Piece, p.Content)
+	}
+}
+
 // A copy refuses to join a set when its source no longer matches what it was
 // built from.
 func TestJoinForCloneRefusesAChangedSource(t *testing.T) {
