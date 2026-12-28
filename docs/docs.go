@@ -13891,6 +13891,15 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "409": {
+                        "description": "source_changed: the post kept changing while a linked copy was made; try again",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "422": {
                         "description": "thread_too_long: the copy would split into more posts than a thread holds",
                         "schema": {

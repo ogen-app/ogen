@@ -2,6 +2,7 @@ package clone_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -291,5 +292,104 @@ func TestConcurrentLinkedClonesMakeOneSet(t *testing.T) {
 	}
 	if n := len(f.versions(t, orig.ID)); n != 1 {
 		t.Errorf("original has %d versions, want 1", n)
+	}
+}
+
+// staleOnce serves the source as it was before an edit on the first read, as
+// if the edit landed while the copy was being built.
+type staleOnce struct {
+	repository.PostRepository
+	mu     sync.Mutex
+	served bool
+	reads  int
+}
+
+func (r *staleOnce) GetByID(ctx context.Context, id string) (*models.Post, error) {
+	p, err := r.PostRepository.GetByID(ctx, id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reads++
+	if err == nil && !r.served {
+		r.served = true
+		p.Content = "Before the edit"
+	}
+	return p, err
+}
+
+// A linked copy built from a source that changed meanwhile is built again
+// from the source as it is now, so its text and its recorded version agree.
+func TestLinkedCloneOfAChangedSourceIsBuiltAgain(t *testing.T) {
+	f := newLinkFixture(t)
+	orig := f.post(t, "T", "After the edit")
+	stale := &staleOnce{PostRepository: f.posts}
+	svc := clone.New(f.db, stale, repository.NewPostVersionRepository(f.db), repository.NewPostAttachmentRepository(f.db),
+		repository.NewPlatformRepository(f.db), repository.NewPostLogRepository(f.db), nil, nil).
+		WithPieces(piece.New(f.db, f.posts, repository.NewPieceRepository(f.db)))
+
+	opts := clone.DefaultOptions("user-1", clone.TriggerAPI)
+	opts.Link = true
+	res, err := svc.Clone(f.ctx, orig.ID, opts)
+	if err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+	if stale.reads != 2 {
+		t.Errorf("source read %d times, want 2", stale.reads)
+	}
+	copied := f.get(t, res.Post.ID)
+	vs := f.versions(t, orig.ID)
+	if copied.Content != "After the edit" || len(vs) != 1 || vs[0].Content != "After the edit" ||
+		copied.AdaptedFromVersionID == nil || *copied.AdaptedFromVersionID != vs[0].ID {
+		t.Fatalf("copy %q adapted from %v; original versions %+v", copied.Content, copied.AdaptedFromVersionID, vs)
+	}
+	if n := len(f.versions(t, copied.ID)); n != 1 {
+		t.Errorf("copy has %d versions, want its first only", n)
+	}
+}
+
+// A copy refuses to join a set when its source no longer matches what it was
+// built from.
+func TestJoinForCloneRefusesAChangedSource(t *testing.T) {
+	f := newLinkFixture(t)
+	orig := f.post(t, "T", "Body")
+	pieces := piece.New(f.db, f.posts, repository.NewPieceRepository(f.db))
+	for name, change := range map[string]func(p *models.Post){
+		"text":     func(p *models.Post) { p.Content = "Older body" },
+		"campaign": func(p *models.Post) { p.CampaignID = "camp-elsewhere" },
+		"type":     func(p *models.Post) { p.PlatformPostType = "image-post" },
+	} {
+		built := *orig
+		change(&built)
+		err := f.db.RunInTx(f.ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			_, err := pieces.JoinForClone(ctx, tx, &built, "user-1")
+			return err
+		})
+		if !errors.Is(err, piece.ErrSourceChanged) {
+			t.Errorf("%s: err = %v, want ErrSourceChanged", name, err)
+		}
+	}
+	if p := f.get(t, orig.ID); p.PieceID != nil {
+		t.Errorf("a refused copy left the source in set %s", *p.PieceID)
+	}
+}
+
+// Deleting an original while a copy of its adaptation joins the set takes the
+// set's lock first, as the copy does, so neither deadlocks.
+func TestDeletingAnOriginalWhileItsSetGrows(t *testing.T) {
+	f := newLinkFixture(t)
+	for round := range 8 {
+		orig := f.post(t, "T", "Body")
+		adaptation := f.clone(t, orig.ID, true)
+		var wg sync.WaitGroup
+		var cloneErr, deleteErr error
+		wg.Go(func() {
+			opts := clone.DefaultOptions("user-1", clone.TriggerAPI)
+			opts.Link = true
+			_, cloneErr = f.svc.Clone(f.ctx, adaptation.ID, opts)
+		})
+		wg.Go(func() { _, deleteErr = f.posts.Delete(f.ctx, orig.ID) })
+		wg.Wait()
+		if cloneErr != nil || deleteErr != nil {
+			t.Fatalf("round %d: clone err = %v, delete err = %v", round, cloneErr, deleteErr)
+		}
 	}
 }

@@ -65,52 +65,21 @@ var _ = Describe("POST /api/posts/:id/thread/split", Ordered, func() {
 	})
 
 	BeforeEach(func() {
-		app = fiber.New(fiber.Config{
-			ErrorHandler: func(c *fiber.Ctx, err error) error {
-				code := fiber.StatusInternalServerError
-				if e, ok := err.(*fiber.Error); ok {
-					code = e.Code
-				}
-				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-			},
-		})
-		userRepo := repository.NewUserRepository(db)
-		sessionRepo := repository.NewSessionRepository(db)
-		tagRepo := repository.NewTagRepository(db)
-		platformRepo := repository.NewPlatformRepository(db)
-		campaignTypeRepo := repository.NewCampaignTypeRepository(db)
-		campaignRepo := repository.NewCampaignRepository(db, tagRepo, platformRepo, campaignTypeRepo)
-		postRepo := repository.NewPostRepository(db)
-		versionRepo := repository.NewPostVersionRepository(db)
-		attRepo := repository.NewPostAttachmentRepository(db)
-		logRepo := repository.NewPostLogRepository(db)
-		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
-
-		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
-		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{}).Register(app)
-		handlers.NewPostsHandler(postRepo, versionRepo, platformRepo, attRepo, auth, handlers.PostsOptions{PostLogs: logRepo}).Register(app)
+		h := newPostsHarness(db)
+		app = h.app
+		handlers.NewPostsHandler(h.posts, h.versions, h.platforms, h.atts, h.auth, handlers.PostsOptions{PostLogs: h.logs}).Register(app)
 		hub = eventhub.New(eventhub.Config{})
-		restoreSvc := restore.New(db, postRepo, versionRepo, logRepo, nil)
-		restoreSvc.SetPlatforms(platformRepo)
-		handlers.NewPostActionsHandler(postRepo,
-			clone.New(db, postRepo, versionRepo, attRepo, platformRepo, logRepo, &stubStorage{}, nil),
+		restoreSvc := restore.New(db, h.posts, h.versions, h.logs, nil)
+		restoreSvc.SetPlatforms(h.platforms)
+		handlers.NewPostActionsHandler(h.posts,
+			clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil),
 			restoreSvc,
-			threadsplit.New(db, postRepo, platformRepo, attRepo, logRepo, hub),
-			nil, auth).WithAvatarLinks(&stubStorage{}, false).Register(app)
+			threadsplit.New(db, h.posts, h.platforms, h.atts, h.logs, hub),
+			nil, h.auth).WithAvatarLinks(&stubStorage{}, false).Register(app)
 
 		userID = seedTenantUser(db, "Splitter", "split@example.com", "split-password").ID
 		authCookie = loginCookie(app, "split@example.com", "split-password")
-
-		cBody, _ := json.Marshal(fiber.Map{"name": "Split Campaign", "campaign_type_id": "Uk"})
-		cReq := httptest.NewRequest("POST", "/api/campaigns", bytes.NewReader(cBody))
-		cReq.Header.Set("Content-Type", "application/json")
-		cReq.AddCookie(authCookie)
-		cResp, err := app.Test(cReq, -1)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cResp.StatusCode).To(Equal(fiber.StatusCreated))
-		var c models.Campaign
-		Expect(json.NewDecoder(cResp.Body).Decode(&c)).To(Succeed())
-		campaignID = c.ID
+		campaignID = h.createCampaign(authCookie, "Split Campaign")
 	})
 
 	AfterEach(func() {
