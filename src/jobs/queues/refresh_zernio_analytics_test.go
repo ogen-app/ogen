@@ -89,6 +89,10 @@ func (r *fakeAnalyticsRepo) List(context.Context, repository.PostAnalyticsListOp
 	return nil, repository.PostAnalyticsOverview{}, nil
 }
 
+func (r *fakeAnalyticsRepo) ListByPostIDs(context.Context, []string) ([]models.PostAnalytics, error) {
+	return nil, nil
+}
+
 func (r *fakeAnalyticsRepo) PublishedBetween(context.Context, time.Time, time.Time) ([]models.PostAnalytics, error) {
 	return nil, nil
 }

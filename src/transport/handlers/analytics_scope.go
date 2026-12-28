@@ -18,7 +18,7 @@ type analyticsScope = analytics.Scope
 func (h *AnalyticsHandler) Service() *analytics.Service {
 	return &analytics.Service{
 		Repo: h.repo, Followers: h.followerRepo, Posts: h.posts, Platforms: h.platforms,
-		Accounts: h.accounts, Campaigns: h.campaigns, ReachSamples: h.reachByAgeSamples,
+		Accounts: h.accounts, Campaigns: h.campaigns, Pieces: h.pieces, ReachSamples: h.reachByAgeSamples,
 		LifespanSamples: h.lifespanSamples, Zernio: h.client, ProfileID: h.profileID, InsightCache: h.insights.get,
 		AvatarURL: h.avatars.url,
 	}

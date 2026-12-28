@@ -99,6 +99,10 @@ type PostAnalyticsRepository interface {
 	// [from, to) — the analytics side of the CON-237 overview (reach/interactions
 	// attributed to publish day). Ordered by published_at. Tenant-scoped.
 	PublishedBetween(ctx context.Context, from, to time.Time) ([]models.PostAnalytics, error)
+	// ListByPostIDs returns the current-state rows of the given posts, without
+	// the platform_analytics payload. Posts with no row are absent.
+	// Tenant-scoped.
+	ListByPostIDs(ctx context.Context, ids []string) ([]models.PostAnalytics, error)
 	// ReachByAgeSamples returns per-(platform, post, age-day) metric observations
 	// for the CON-238 per-platform expected-at-age baseline curve: it joins the
 	// slim history (post_analytics_snapshots) to the current row for published_at
@@ -159,6 +163,20 @@ func NewPostAnalyticsRepository(db *bun.DB) PostAnalyticsRepository {
 // PublishedBetween returns current-state rows whose published_at falls in
 // [from, to). The TenantScoped hook adds the tenant predicate. Post counts per
 // tenant are modest, so this is a plain indexed scan of post_analytics_current.
+func (r *postAnalyticsRepository) ListByPostIDs(ctx context.Context, ids []string) ([]models.PostAnalytics, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []models.PostAnalytics
+	if err := r.db.NewSelect().Model(&rows).
+		ExcludeColumn("platform_analytics").
+		Where("pa.post_id IN (?)", bun.List(ids)).
+		Scan(ctx); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 func (r *postAnalyticsRepository) PublishedBetween(ctx context.Context, from, to time.Time) ([]models.PostAnalytics, error) {
 	var rows []models.PostAnalytics
 	if err := r.db.NewSelect().Model(&rows).

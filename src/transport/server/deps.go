@@ -371,7 +371,8 @@ func (d *deps) initServices(context.Context) error {
 		WithPieces(pieces)
 
 	d.analytics = handlers.NewAnalyticsHandler(r.postAnalyticsRepo, r.followerStatsRepo, r.postRepo, r.platformRepo, r.socialAccountRepo, r.campaignRepo, d.zernio.Integration.Client, d.zernioProfileID, d.auth).
-		WithAvatarLinks(d.store, d.cfg.StoragePublicRead)
+		WithAvatarLinks(d.store, d.cfg.StoragePublicRead).
+		WithPieces(r.contentPieceRepo)
 
 	d.svc.signupAccess = NewSignupAccessService(d.db, d.cfg, d.enqueuer)
 	d.svc.signup = signup.New(d.db, r.accountRepo, r.tenantRepo)

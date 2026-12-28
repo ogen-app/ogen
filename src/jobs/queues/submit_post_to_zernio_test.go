@@ -153,6 +153,12 @@ func (r *fakePostRepo) ListManualPublishDue(context.Context, time.Time, int) ([]
 func (r *fakePostRepo) PublishedAtsBetween(context.Context, time.Time, time.Time, []string, string) ([]time.Time, error) {
 	return nil, nil
 }
+func (r *fakePostRepo) PublishedInCampaign(context.Context, string, time.Time, time.Time) ([]repository.PieceMemberPost, error) {
+	return nil, nil
+}
+func (r *fakePostRepo) PublishedPieceMembers(context.Context, []string) ([]repository.PieceMemberPost, error) {
+	return nil, nil
+}
 func (r *fakePostRepo) ScopeKeysByID(context.Context, []string) (map[string]repository.PostScopeKey, error) {
 	return nil, nil
 }
