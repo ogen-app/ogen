@@ -25,6 +25,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/usecase/notes"
 	"github.com/ogen-app/ogen/src/usecase/notify"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/schedule"
@@ -577,6 +578,9 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 		// A refusal, not an error, so the turn goes on and the copy can be
 		// shortened.
 		return nil, assistantkit.Refused(e.Error() + "; shorten the content to clone it as a thread")
+	}
+	if errors.Is(err, piece.ErrSourceChanged) {
+		return nil, assistantkit.Refused(err.Error() + "; try cloning it again")
 	}
 	if err != nil {
 		return nil, err

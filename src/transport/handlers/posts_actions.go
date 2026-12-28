@@ -9,6 +9,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/kernel/activity"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/restore"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
@@ -108,6 +109,7 @@ type cloneRequest struct {
 // @Failure      400   {object}  map[string]string
 // @Failure      401   {object}  map[string]string
 // @Failure      404   {object}  map[string]string
+// @Failure      409   {object}  map[string]string       "source_changed: the post kept changing while a linked copy was made; try again"
 // @Failure      422   {object}  map[string]interface{}  "thread_too_long: the copy would split into more posts than a thread holds"
 // @Failure      503   {object}  map[string]string
 // @Router       /api/posts/{id}/clone [post]
@@ -145,6 +147,8 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
 		case errors.Is(err, clone.ErrLinkUnavailable):
 			return fiber.NewError(fiber.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, piece.ErrSourceChanged):
+			return rejectCode(c, fiber.StatusConflict, "source_changed", err.Error())
 		}
 		if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
 			return rejectThreadTooLong(c, e)

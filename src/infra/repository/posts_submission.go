@@ -102,6 +102,17 @@ func (r *postRepository) ListByPublisherPostIDs(ctx context.Context, ids []strin
 // Callers decide what the delete orphans from this row, not from an earlier
 // read a concurrent schedule or publish may have overtaken.
 func (r *postRepository) DeleteTx(ctx context.Context, db bun.IDB, id string) (*models.Post, error) {
+	// Set writes lock the set before its posts. Deleting an original reaches
+	// its set through the cascade, so the set is locked first here too, or a
+	// copy made into the set at the same time could deadlock with the delete.
+	var locked []string
+	if err := db.NewSelect().Model((*models.ContentPiece)(nil)).
+		Column("pc.id").
+		Where("pc.id = (SELECT p.piece_id FROM posts AS p WHERE p.id = ?)", id).
+		For("UPDATE").
+		Scan(ctx, &locked); err != nil {
+		return nil, err
+	}
 	var deleted []models.Post
 	err := db.NewDelete().Model(&deleted).
 		Where("id = ?", id).

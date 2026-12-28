@@ -1,12 +1,9 @@
 package handlers_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -33,7 +30,7 @@ type pieceResp struct {
 
 var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/piece", Ordered, func() {
 	var (
-		app        *fiber.App
+		h          *postsHarness
 		db         *bun.DB
 		authCookie *http.Cookie
 		userID     string
@@ -45,54 +42,22 @@ var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/
 	})
 
 	BeforeEach(func() {
-		app = fiber.New(fiber.Config{
-			ErrorHandler: func(c *fiber.Ctx, err error) error {
-				code := fiber.StatusInternalServerError
-				if e, ok := err.(*fiber.Error); ok {
-					code = e.Code
-				}
-				return c.Status(code).JSON(fiber.Map{"error": err.Error()})
-			},
-		})
-		userRepo := repository.NewUserRepository(db)
-		sessionRepo := repository.NewSessionRepository(db)
-		tagRepo := repository.NewTagRepository(db)
-		platformRepo := repository.NewPlatformRepository(db)
-		campaignTypeRepo := repository.NewCampaignTypeRepository(db)
-		campaignRepo := repository.NewCampaignRepository(db, tagRepo, platformRepo, campaignTypeRepo)
-		postRepo := repository.NewPostRepository(db)
-		versionRepo := repository.NewPostVersionRepository(db)
-		attRepo := repository.NewPostAttachmentRepository(db)
-		logRepo := repository.NewPostLogRepository(db)
-		auth := handlers.RequireAuth(sessionRepo, userRepo, testCookieName)
-		pieces := piece.New(db, postRepo, repository.NewPieceRepository(db))
-
-		handlers.NewSessionsHandler(userRepo, repository.NewAccountRepository(db), sessionRepo, testCookieName, false, nil).Register(app)
-		handlers.NewCampaignsHandler(campaignRepo, campaignTypeRepo, auth, nil, nil, nil, handlers.CampaignsOptions{}).Register(app)
-		handlers.NewPostsHandler(postRepo, versionRepo, platformRepo, attRepo, auth, handlers.PostsOptions{
-			PostLogs: logRepo, Storage: &stubStorage{},
-		}).WithPieces(pieces).Register(app)
-		handlers.NewPostActionsHandler(postRepo,
-			clone.New(db, postRepo, versionRepo, attRepo, platformRepo, logRepo, &stubStorage{}, nil).WithPieces(pieces),
-			nil, nil, nil, auth).Register(app)
+		h = newPostsHarness(db)
+		pieces := piece.New(db, h.posts, repository.NewPieceRepository(db))
+		handlers.NewPostsHandler(h.posts, h.versions, h.platforms, h.atts, h.auth, handlers.PostsOptions{
+			PostLogs: h.logs, Storage: &stubStorage{},
+		}).WithPieces(pieces).Register(h.app)
+		handlers.NewPostActionsHandler(h.posts,
+			clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil).WithPieces(pieces),
+			nil, nil, nil, h.auth).Register(h.app)
 
 		userID = seedTenantUser(db, "Setter", "sets@example.com", "sets-password").ID
-		authCookie = loginCookie(app, "sets@example.com", "sets-password")
-
-		cBody, _ := json.Marshal(fiber.Map{"name": "Sets Campaign", "campaign_type_id": "Uk"})
-		cReq := httptest.NewRequest("POST", "/api/campaigns", bytes.NewReader(cBody))
-		cReq.Header.Set("Content-Type", "application/json")
-		cReq.AddCookie(authCookie)
-		cResp, err := app.Test(cReq, -1)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(cResp.StatusCode).To(Equal(fiber.StatusCreated))
-		var c models.Campaign
-		Expect(json.NewDecoder(cResp.Body).Decode(&c)).To(Succeed())
-		campaignID = c.ID
+		authCookie = loginCookie(h.app, "sets@example.com", "sets-password")
+		campaignID = h.createCampaign(authCookie, "Sets Campaign")
 	})
 
 	AfterEach(func() {
-		for _, t := range []string{"post_attachments", "post_logs","post_versions", "posts", "content_pieces", "campaigns", "sessions", "users", "accounts"} {
+		for _, t := range []string{"post_attachments", "post_logs", "post_versions", "posts", "content_pieces", "campaigns", "sessions", "users", "accounts"} {
 			_, err := db.NewDelete().TableExpr(t).Where("1 = 1").Exec(tenantCtx())
 			Expect(err).NotTo(HaveOccurred())
 		}
@@ -102,17 +67,7 @@ var _ = Describe("sets: POST /api/posts/:id/clone with link, GET /api/posts/:id/
 
 	call := func(method, path string, payload any) *http.Response {
 		GinkgoHelper()
-		var body io.Reader
-		if payload != nil {
-			raw, _ := json.Marshal(payload)
-			body = bytes.NewReader(raw)
-		}
-		req := httptest.NewRequest(method, path, body)
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(authCookie)
-		resp, err := app.Test(req, -1)
-		Expect(err).NotTo(HaveOccurred())
-		return resp
+		return h.call(authCookie, method, path, payload)
 	}
 
 	decode := func(resp *http.Response, out any) {

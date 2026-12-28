@@ -29,6 +29,12 @@ var ErrPostNotFound = errors.New("post not found")
 // show (see repository.PieceRepository.MemberIDs).
 var ErrNotInPiece = errors.New("post is not in a set")
 
+// ErrSourceChanged is returned when the post a copy was built from changed
+// (its text, link, type or campaign) before the copy could join its set. The
+// copy would hold other text, or sit in another campaign, than the set
+// records; the caller builds it again.
+var ErrSourceChanged = errors.New("the post changed while it was being copied")
+
 // errPieceChanged reports that a post's set changed between reading it and
 // locking it.
 var errPieceChanged = errors.New("post's set changed while it was being locked")
@@ -89,18 +95,25 @@ type Joined struct {
 	Notify []string
 }
 
-// JoinForClone readies the set a linked copy of sourceID joins, on the
-// clone's transaction tx, before the copy is inserted.
+// JoinForClone readies the set a linked copy of source joins, on the clone's
+// transaction tx, before the copy is inserted. source is the post as the copy
+// was built from it; when the locked row differs, JoinForClone fails with
+// ErrSourceChanged.
 //
 // A source in a set brings the copy into that set, its original staying the
 // original even when the source is an adaptation. A source in no set becomes
 // the original of a new one. A source whose set lives in another campaign
 // (it moved there) is treated as in none, unless it is that set's original:
 // the set then follows it to its campaign.
-func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, sourceID, actor string) (*Joined, error) {
+func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Post, actor string) (*Joined, error) {
+	sourceID := built.ID
 	piece, source, err := lockPost(ctx, tx, sourceID)
 	if err != nil {
 		return nil, err
+	}
+	if source.Content != built.Content || source.CTAUrl != built.CTAUrl ||
+		source.PlatformPostType != built.PlatformPostType || source.CampaignID != built.CampaignID {
+		return nil, ErrSourceChanged
 	}
 	switch {
 	case piece == nil:
@@ -229,7 +242,7 @@ func lockOnce(ctx context.Context, sp bun.Tx, postID string) (*models.ContentPie
 	}
 	var rows []models.Post
 	if err := sp.NewSelect().Model(&rows).
-		Column("po.id", "po.campaign_id", "po.piece_id").
+		Column("po.id", "po.campaign_id", "po.piece_id", "po.content", "po.cta_url", "po.platform_post_type").
 		Where("po.id IN (?)", bun.List(ids)).
 		OrderExpr("po.id").
 		For("UPDATE").

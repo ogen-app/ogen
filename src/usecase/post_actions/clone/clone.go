@@ -183,14 +183,33 @@ type target struct {
 	fellBack   bool
 }
 
+// maxCloneAttempts bounds how often a linked copy is built again because its
+// source changed while it was being copied.
+const maxCloneAttempts = 3
+
 // Clone duplicates the post identified by sourceID per opts and returns
 // the new draft. The DB writes (post, attachment rows, v1 version,
 // audit entry) commit in one transaction; storage copies happen before
 // the transaction and are cleaned up if anything after them fails.
+//
+// A linked copy whose source changed before it joined the set is built
+// again from the source as it is now; one that keeps changing fails with
+// piece.ErrSourceChanged.
 func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Result, error) {
 	if opts.Link && s.pieces == nil {
 		return nil, ErrLinkUnavailable
 	}
+	for range maxCloneAttempts - 1 {
+		res, err := s.cloneOnce(ctx, sourceID, opts)
+		if !errors.Is(err, piece.ErrSourceChanged) {
+			return res, err
+		}
+	}
+	return s.cloneOnce(ctx, sourceID, opts)
+}
+
+// cloneOnce is one attempt of Clone.
+func (s *Service) cloneOnce(ctx context.Context, sourceID string, opts Options) (*Result, error) {
 	src, err := s.posts.GetByID(ctx, sourceID)
 	if err != nil {
 		return nil, postaudit.NotFound(err, ErrSourceNotFound)
@@ -285,7 +304,7 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 	if src.Status == models.PostStatusPlanned {
 		thesesFrom = src.ID
 	}
-	joined, err := s.insert(ctx, clone, newAtts, version, logFor, thesesFrom, opts)
+	joined, err := s.insert(ctx, src, clone, newAtts, version, logFor, thesesFrom, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -487,6 +506,7 @@ func truncateRunes(s string, n int) string {
 // which insert returns (nil when not linked).
 func (s *Service) insert(
 	ctx context.Context,
+	src *models.Post,
 	clone *models.Post,
 	atts []*models.PostAttachment,
 	version *models.PostVersion,
@@ -498,7 +518,7 @@ func (s *Service) insert(
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		pieceID := ""
 		if opts.Link {
-			j, err := s.pieces.JoinForClone(ctx, tx, *clone.ClonedFromPostID, opts.Actor)
+			j, err := s.pieces.JoinForClone(ctx, tx, src, opts.Actor)
 			if err != nil {
 				return err
 			}
