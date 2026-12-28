@@ -290,6 +290,13 @@ type Post struct {
 	// from. Nil for posts created directly. `nullzero` sends
 	// NULL (not "") so the lineage is a clean "has a source / does not".
 	ClonedFromPostID *string `bun:"cloned_from_post_id,nullzero" json:"cloned_from_post_id,omitempty"`
+	// PieceID is the set the post is in; nil when it is in none. Written only
+	// by the set's own targeted writes (see PostMembershipColumns); reads
+	// show it as Piece.
+	PieceID *string `bun:"piece_id" json:"-"`
+	// AdaptedFromVersionID is the version of the set's original this post was
+	// made from, or last brought in step with; nil when not tracked.
+	AdaptedFromVersionID *string `bun:"adapted_from_version_id" json:"adapted_from_version_id" extensions:"x-nullable"`
 
 	// Hydrated relations — not stored in the database.
 	Campaign          *Campaign          `bun:"-" json:"campaign"`
@@ -300,6 +307,9 @@ type Post struct {
 	// IdeaCount is how many ideas the post was made from; 0 for a post
 	// written directly. Read-only, counted per response.
 	IdeaCount int `bun:"-" json:"idea_count"`
+	// Piece is the post's set; null when it is in none. Read-only, loaded
+	// per response.
+	Piece *PieceSummary `bun:"-" json:"piece" extensions:"x-nullable"`
 	// CoverURL is the public URL of the picture a post card leads with — its
 	// first drawable attachment (see PostAttachmentRepository.CoverKeysByPostIDs).
 	// Minted per response by the posts handler and never accepted on writes, so
