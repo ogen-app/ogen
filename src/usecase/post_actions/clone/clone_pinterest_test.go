@@ -29,6 +29,13 @@ func TestCloneTitle(t *testing.T) {
 	if got != "Easy lemon pasta for busy" {
 		t.Errorf("cut at a word: %q", got)
 	}
+	// A linked copy keeps the title; a pin still cuts it.
+	if got := cloneTitle(src, li, Options{Link: true}); got != src.Title {
+		t.Errorf("linked title: %q", got)
+	}
+	if got := cloneTitle(src, pinTarget(), Options{Link: true}); got != "Easy lemon pasta for busy" {
+		t.Errorf("linked pin title: %q", got)
+	}
 	override := "Mine"
 	if got := cloneTitle(src, pinTarget(), Options{TitleOverride: &override}); got != "Mine" {
 		t.Errorf("override: %q", got)

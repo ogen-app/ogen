@@ -29,6 +29,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/infra/storage"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/internal/postaudit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/threadsplit"
@@ -46,6 +47,10 @@ var ErrInvalidPlatform = errors.New("invalid target platform")
 // copy but no object storage is configured — cloning would otherwise
 // create attachment rows pointing at blobs that were never copied.
 var ErrStorageUnavailable = errors.New("cannot clone attachments without object storage")
+
+// ErrLinkUnavailable is returned for a linked clone when the service has no
+// sets wired.
+var ErrLinkUnavailable = errors.New("linked copies are not available")
 
 // Trigger identifies which entry point initiated a clone (recorded in
 // the audit log).
@@ -76,8 +81,12 @@ type Options struct {
 	ContentOverride *string
 	// TitleOverride replaces the title when non-nil. When nil, the title
 	// convention applies (unchanged same-platform; "<title> (Platform)"
-	// cross-platform).
+	// cross-platform; unchanged when linking).
 	TitleOverride *string
+	// Link makes the copy an adaptation in the source's set (the set's when
+	// the source is an adaptation itself), creating the set with the source
+	// as original when it has none. Without it the copy is in no set.
+	Link bool
 
 	CopyMedia  bool
 	CopyAssets bool
@@ -124,6 +133,7 @@ type Service struct {
 	store       storage.Storage
 	hub         eventhub.Hub
 	access      *platformaccess.Checker
+	pieces      *piece.Service
 }
 
 // New wires a clone Service. store and hub may be nil (uploads /
@@ -133,6 +143,13 @@ type Service struct {
 // valid target.
 func (s *Service) WithAccess(access *platformaccess.Checker) *Service {
 	s.access = access
+	return s
+}
+
+// WithPieces enables linked copies (Options.Link); without it a linked clone
+// is refused.
+func (s *Service) WithPieces(pieces *piece.Service) *Service {
+	s.pieces = pieces
 	return s
 }
 
@@ -171,6 +188,9 @@ type target struct {
 // audit entry) commit in one transaction; storage copies happen before
 // the transaction and are cleaned up if anything after them fails.
 func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Result, error) {
+	if opts.Link && s.pieces == nil {
+		return nil, ErrLinkUnavailable
+	}
 	src, err := s.posts.GetByID(ctx, sourceID)
 	if err != nil {
 		return nil, postaudit.NotFound(err, ErrSourceNotFound)
@@ -249,22 +269,24 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		Creator:          postaudit.CreatorFor(opts.Trigger),
 		CreatedBy:        opts.Actor,
 	}
-	logEntry, err := postaudit.NewLog(newID, models.PostLogEventPostCloned, opts.Actor, "post cloned from #"+src.ID, map[string]any{
-		"source_post_id":  src.ID,
-		"new_post_id":     newID,
-		"target_platform": tgt.platformID,
-		"adapted":         adapted,
-		"trigger":         opts.Trigger,
-	})
-	if err != nil {
-		return nil, err
+	logFor := func(pieceID string) (*models.PostLog, error) {
+		return postaudit.NewLog(newID, models.PostLogEventPostCloned, opts.Actor, "post cloned from #"+src.ID, map[string]any{
+			"source_post_id":  src.ID,
+			"new_post_id":     newID,
+			"target_platform": tgt.platformID,
+			"adapted":         adapted,
+			"trigger":         opts.Trigger,
+			"linked":          opts.Link,
+			"piece_id":        pieceID,
+		})
 	}
 	// A planned post's theses are its brief; the copy needs them to be planned.
 	thesesFrom := ""
 	if src.Status == models.PostStatusPlanned {
 		thesesFrom = src.ID
 	}
-	if err := s.insert(ctx, clone, newAtts, version, logEntry, thesesFrom); err != nil {
+	joined, err := s.insert(ctx, clone, newAtts, version, logFor, thesesFrom, opts)
+	if err != nil {
 		return nil, err
 	}
 	committed = true
@@ -276,6 +298,7 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		"newPostId":    newID,
 		"adapted":      adapted,
 	})
+	s.publishLinked(joined, opts.Actor)
 
 	return &Result{
 		Post:             clone,
@@ -283,6 +306,21 @@ func (s *Service) Clone(ctx context.Context, sourceID string, opts Options) (*Re
 		PostTypeFellBack: tgt.fellBack,
 		ResolvedPostType: tgt.postType,
 	}, nil
+}
+
+// publishLinked tells the posts of the set a linked copy joined that the set
+// changed, so an open one redraws its list of the set's posts. joined is nil
+// for a copy in no set.
+func (s *Service) publishLinked(joined *piece.Joined, actor string) {
+	if joined == nil {
+		return
+	}
+	for _, id := range joined.Notify {
+		postaudit.Publish(s.hub, id, "post.piece_changed", actor, map[string]any{
+			"pieceId": joined.PieceID,
+			"change":  "linked",
+		})
+	}
 }
 
 // resolveTarget picks the clone's platform and post type. An unknown
@@ -411,8 +449,9 @@ func buildClone(src *models.Post, tgt target, opts Options, newID, content strin
 }
 
 // cloneTitle is the copy's title. A copy for another platform is marked with
-// that platform's name, unless the platform publishes the title (Pinterest's
-// pin title): there the source's title is kept, cut to the platform's limit.
+// that platform's name, unless it is linked (its set shows the platform) or
+// the platform publishes the title (Pinterest's pin title): there the
+// source's title is kept, cut to the platform's limit.
 func cloneTitle(src *models.Post, tgt target, opts Options) string {
 	switch {
 	case opts.TitleOverride != nil:
@@ -421,6 +460,8 @@ func cloneTitle(src *models.Post, tgt target, opts Options) string {
 		return src.Title
 	case tgt.platform.TextConstraints.RequiresTitle:
 		return truncateRunes(strings.TrimSpace(src.Title), tgt.platform.TextConstraints.MaxTitleChars)
+	case opts.Link:
+		return src.Title
 	default:
 		return src.Title + " (" + tgt.platform.Name + ")"
 	}
@@ -442,9 +483,28 @@ func truncateRunes(s string, n int) string {
 
 // insert writes the clone, its attachments, its v1 version, the
 // draft_thesis notes of post thesesFrom (none when "") and the audit entry
-// in one transaction.
-func (s *Service) insert(ctx context.Context, clone *models.Post, atts []*models.PostAttachment, version *models.PostVersion, logEntry *models.PostLog, thesesFrom string) error {
-	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+// from logFor in one transaction. A linked clone first joins its source's set,
+// which insert returns (nil when not linked).
+func (s *Service) insert(
+	ctx context.Context,
+	clone *models.Post,
+	atts []*models.PostAttachment,
+	version *models.PostVersion,
+	logFor func(pieceID string) (*models.PostLog, error),
+	thesesFrom string,
+	opts Options,
+) (*piece.Joined, error) {
+	var joined *piece.Joined
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		pieceID := ""
+		if opts.Link {
+			j, err := s.pieces.JoinForClone(ctx, tx, *clone.ClonedFromPostID, opts.Actor)
+			if err != nil {
+				return err
+			}
+			joined, pieceID = j, j.PieceID
+			clone.PieceID, clone.AdaptedFromVersionID = &j.PieceID, &j.VersionID
+		}
 		if _, err := tx.NewInsert().Model(clone).Exec(ctx); err != nil {
 			return err
 		}
@@ -467,8 +527,16 @@ func (s *Service) insert(ctx context.Context, clone *models.Post, atts []*models
 		if s.logs == nil {
 			return nil
 		}
+		logEntry, err := logFor(pieceID)
+		if err != nil {
+			return err
+		}
 		return s.logs.AppendTx(ctx, tx, logEntry)
 	})
+	if err != nil {
+		return nil, err
+	}
+	return joined, nil
 }
 
 // copyTheses copies post srcID's draft_thesis notes onto clone, keeping

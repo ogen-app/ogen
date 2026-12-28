@@ -13829,7 +13829,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Duplicates a post as a new draft in the same campaign and phase, copying\ntitle, content, media/attachments, used assets, CTA, and audience notes.\nAttachments are deep-copied in object storage so the clone is independent\nof its source. Pass target_platform_id/target_post_type to retarget the\nclone (verbatim content — the assistant path adapts content for you).\nA post that isn't a thread, cloned with target_post_type \"thread\", is split\ninto one: a divider line goes wherever a post ends, and its media goes on\nthe first post.",
+                "description": "Duplicates a post as a new draft in the same campaign and phase, copying\ntitle, content, media/attachments, used assets, CTA, and audience notes.\nAttachments are deep-copied in object storage so the clone is independent\nof its source. Pass target_platform_id/target_post_type to retarget the\nclone (verbatim content — the assistant path adapts content for you).\nA post that isn't a thread, cloned with target_post_type \"thread\", is split\ninto one: a divider line goes wherever a post ends, and its media goes on\nthe first post.\nWith link true the copy joins the source's set as an adaptation (the set's\noriginal stays the original; a source in no set becomes the original of a\nnew one), keeps the source's title and records the original's version it\nwas made from in adapted_from_version_id.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14082,6 +14082,67 @@ const docTemplate = `{
                     },
                     "502": {
                         "description": "live_edit_failed",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/posts/{id}/piece": {
+            "get": {
+                "security": [
+                    {
+                        "CookieAuth": []
+                    }
+                ],
+                "description": "Returns the set the post is in: its original and the posts adapted from\nit, as full posts in member order (scheduled first by date, then the\nunscheduled, each by creation).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "posts"
+                ],
+                "summary": "Get a post's set",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Post Sqid",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.pieceResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "post_not_found or not_in_piece",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -20290,6 +20351,10 @@ const docTemplate = `{
         "handlers.cloneRequest": {
             "type": "object",
             "properties": {
+                "link": {
+                    "description": "Link keeps the copy with its source as an adaptation, in the source's\nset. Omitted or false makes a copy in no set.",
+                    "type": "boolean"
+                },
                 "target_platform_id": {
                     "type": "string"
                 },
@@ -22254,6 +22319,38 @@ const docTemplate = `{
                         "",
                         "onboarding"
                     ]
+                }
+            }
+        },
+        "handlers.pieceRef": {
+            "type": "object",
+            "properties": {
+                "campaign_id": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "original_post_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "handlers.pieceResponse": {
+            "type": "object",
+            "properties": {
+                "piece": {
+                    "$ref": "#/definitions/handlers.pieceRef"
+                },
+                "posts": {
+                    "description": "Posts are the set's posts in member order: scheduled first by date,\nthen unscheduled, each by creation.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.Post"
+                    }
                 }
             }
         },

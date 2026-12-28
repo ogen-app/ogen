@@ -286,7 +286,7 @@ func registerPostRoutes(app *fiber.App, d *deps) {
 		Series:         d.svc.series,
 		Withdraw:       d.svc.withdraw,
 		Quality:        d.qualityAuto,
-	}).WithLiveEdit(d.liveEditService()).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
+	}).WithLiveEdit(d.liveEditService()).WithPieces(d.svc.pieces).WithAccess(platformaccess.New(r.tenantGroupRepo)).Register(app)
 	handlers.NewPostLanguageHandler(r.postRepo, postLanguageRepo(r.postRepo), gk.RevisePost, gk.IsAnthropicAvailable, d.auth).Register(app)
 	handlers.NewPostLogsHandler(r.postLogRepo, r.postRepo, d.auth).Register(app)
 	handlers.NewLinkPreviewHandler(linkpreview.New(netguard.SafeClient(linkPreviewTimeout), netguard.ResolveAllowed), d.auth).Register(app)

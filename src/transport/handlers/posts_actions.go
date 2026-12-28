@@ -79,6 +79,9 @@ type cloneRequest struct {
 	// another Telegram channel or group; "" leaves the copy without one.
 	TargetSocialAccountID string  `json:"target_social_account_id"`
 	Title                 *string `json:"title"`
+	// Link keeps the copy with its source as an adaptation, in the source's
+	// set. Omitted or false makes a copy in no set.
+	Link *bool `json:"link"`
 }
 
 // Clone godoc
@@ -91,6 +94,10 @@ type cloneRequest struct {
 // @Description  A post that isn't a thread, cloned with target_post_type "thread", is split
 // @Description  into one: a divider line goes wherever a post ends, and its media goes on
 // @Description  the first post.
+// @Description  With link true the copy joins the source's set as an adaptation (the set's
+// @Description  original stays the original; a source in no set becomes the original of a
+// @Description  new one), keeps the source's title and records the original's version it
+// @Description  was made from in adapted_from_version_id.
 // @Tags         posts
 // @Accept       json
 // @Produce      json
@@ -127,6 +134,7 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 	opts.TargetPostType = req.TargetPostType
 	opts.TargetSocialAccountID = req.TargetSocialAccountID
 	opts.TitleOverride = req.Title
+	opts.Link = req.Link != nil && *req.Link
 
 	res, err := h.cloneSvc.Clone(reqCtx(c), c.Params("id"), opts)
 	if err != nil {
@@ -135,18 +143,26 @@ func (h *PostActionsHandler) Clone(c *fiber.Ctx) error {
 			return fiber.NewError(fiber.StatusNotFound, "post not found")
 		case errors.Is(err, clone.ErrInvalidPlatform):
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
+		case errors.Is(err, clone.ErrLinkUnavailable):
+			return fiber.NewError(fiber.StatusServiceUnavailable, err.Error())
 		}
 		if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
 			return rejectThreadTooLong(c, e)
 		}
 		return err
 	}
-	h.recordActivity(c, "post_cloned",
-		activity.WithEntity("post", res.Post.ID),
-		activity.WithPayload(map[string]any{"source_post_id": c.Params("id")}),
-	)
-	h.avatars.decoratePosts(reqCtx(c), res.Post)
-	return c.Status(fiber.StatusCreated).JSON(res.Post)
+	payload := map[string]any{"source_post_id": c.Params("id"), "linked": opts.Link}
+	if res.Post.PieceID != nil {
+		payload["piece_id"] = *res.Post.PieceID
+	}
+	h.recordActivity(c, "post_cloned", activity.WithEntity("post", res.Post.ID), activity.WithPayload(payload))
+	// Re-read so the copy carries its campaign, platform and set.
+	created, err := h.repo.GetByID(reqCtx(c), res.Post.ID)
+	if err != nil {
+		return err
+	}
+	h.avatars.decoratePosts(reqCtx(c), created)
+	return c.Status(fiber.StatusCreated).JSON(created)
 }
 
 type restoreRequest struct {

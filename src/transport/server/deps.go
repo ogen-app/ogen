@@ -45,6 +45,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/notes"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/pinterestboards"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/plugins"
@@ -104,6 +105,7 @@ type services struct {
 	campaignSummaries *summaries.Service
 	activityReport    *activityreport.Service
 	clone             *clone.Service
+	pieces            *piece.Service
 	restore           *restore.Service
 	threadSplit       *threadsplit.Service
 	schedule          *schedule.Service
@@ -292,14 +294,17 @@ func (d *deps) initJobs(ctx context.Context) error {
 
 func (d *deps) initServices(context.Context) error {
 	r := d.r
+	pieces := piece.New(d.db, r.postRepo, r.contentPieceRepo)
 	d.svc = services{
+		pieces:            pieces,
 		campaignOverview:  overview.New(r.campaignRepo, r.postRepo, r.platformRepo).WithProblems(r.postIdeaRepo, r.dismissalRepo),
 		campaignSummaries: summaries.New(r.postRepo),
 		activityReport:    activityreport.New(r.postRepo, r.postLogRepo, r.campaignRepo, d.activity.events),
 		// Deep-copies attachments in object storage so a clone and its source
 		// have independent blob lifecycles.
 		clone: clone.New(d.db, r.postRepo, r.postVersionRepo, r.postAttachmentRepo, r.platformRepo, r.postLogRepo, d.store, d.hub).
-			WithAccess(platformaccess.New(r.tenantGroupRepo)),
+			WithAccess(platformaccess.New(r.tenantGroupRepo)).
+			WithPieces(pieces),
 		restore: restore.New(d.db, r.postRepo, r.postVersionRepo, r.postLogRepo, d.hub),
 		// Breaks a long post into a thread; the post as it was is kept as a
 		// version with its type, so a restore undoes it.
