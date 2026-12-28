@@ -173,17 +173,12 @@ func (h *PostsHandler) CarryOver(c *fiber.Ctx) error {
 	return c.JSON(carryOverResponse{Content: p.Content, ThreadSegments: p.ThreadSegments, FromVersionID: p.FromVersionID, ToVersionID: p.ToVersionID})
 }
 
-// checkCaughtUp validates a PUT's caught_up_to_version_id; done reports a
-// response already written.
-func (h *PostsHandler) checkCaughtUp(c *fiber.Ctx, postID string, versionID *string) (bool, error) {
-	if versionID == nil {
-		return false, nil
-	}
-	if h.drift == nil {
+// checkCaughtUp refuses a PUT's caught_up_to_version_id without drift; the
+// version itself is checked under the set's lock in the edit's transaction.
+// done reports a response already written.
+func (h *PostsHandler) checkCaughtUp(c *fiber.Ctx, _ string, versionID *string) (bool, error) {
+	if versionID != nil && h.drift == nil {
 		return true, fiber.NewError(fiber.StatusServiceUnavailable, "sets are not available")
-	}
-	if err := h.drift.ValidateCaughtUp(reqCtx(c), postID, *versionID); err != nil {
-		return true, rejectDrift(c, err)
 	}
 	return false, nil
 }

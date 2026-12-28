@@ -179,6 +179,8 @@ type Service struct {
 	// canWrite reports whether the writer is configured now; nil is always.
 	canWrite func() bool
 	now      func() time.Time
+	// beforeCreate, in tests, runs before each copy is created.
+	beforeCreate func()
 }
 
 // WithWriterCheck makes a rewrite unavailable while canWrite reports no
@@ -213,17 +215,18 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 	if err != nil {
 		return nil, err
 	}
-	jobs, err := s.validate(ctx, in)
+	all, err := s.validate(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Posts: []*models.Post{}, Drafts: []Draft{}, Failed: []Failure{}}
-	jobs = s.skipInPiece(original, jobs, in, res)
+	// Each target's outcome, in request order.
+	outcomes := make([]TargetResult, len(all))
+	jobs := s.skipInPiece(original, all, in, outcomes)
 	if len(jobs) == 0 {
 		return nil, refuse(CodeAccountInPiece, nil, "every target already has a post in the set")
 	}
 	rewrite := len(in.Drafts) == 0 && in.Mode == ModeRewrite
-	if rewrite {
+	if rewrite && needsWriter(original, jobs) {
 		if s.writer == nil || s.canWrite != nil && !s.canWrite() {
 			return nil, ErrWriterUnavailable
 		}
@@ -236,16 +239,60 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 			return nil, err
 		}
 	}
-	var versionID string
+	var snap *piece.Snapshotted
 	if !in.DryRun {
-		if _, versionID, err = s.pieces.EnsureSnapshot(ctx, original.ID, in.Actor); err != nil {
+		if snap, err = s.pieces.EnsureSnapshot(ctx, original.ID, in.Actor); err != nil {
 			return nil, fmt.Errorf("ready the set: %w", err)
 		}
 	}
-	for _, o := range s.run(ctx, original, jobs, in, rewrite, versionID) {
+	for k, r := range s.run(ctx, original, jobs, in, rewrite, snap) {
+		outcomes[jobs[k].index] = r
+	}
+	res := &Result{Posts: []*models.Post{}, Drafts: []Draft{}, Failed: []Failure{}}
+	if snap != nil {
+		if err := s.finish(ctx, snap, outcomes, in.Actor); err != nil {
+			return nil, err
+		}
+	}
+	for _, o := range outcomes {
 		res.add(o)
 	}
 	return res, nil
+}
+
+// needsWriter reports whether any job is written for another platform than
+// the original's; a copy for its own platform is free.
+func needsWriter(original *models.Post, jobs []job) bool {
+	return slices.ContainsFunc(jobs, func(j job) bool { return j.draft == nil && j.target.PlatformID != original.PlatformID })
+}
+
+// finish reads the created posts again once all are made, so each shows the
+// whole set, and dissolves a set made for this request that no copy joined.
+func (s *Service) finish(ctx context.Context, snap *piece.Snapshotted, outcomes []TargetResult, actor string) error {
+	var ids []string
+	for _, o := range outcomes {
+		if o.Post != nil {
+			ids = append(ids, o.Post.ID)
+		}
+	}
+	if len(ids) == 0 {
+		if snap.Created {
+			return s.pieces.DissolveIfAlone(ctx, snap.PieceID, actor)
+		}
+		return nil
+	}
+	posts, err := s.posts.Query(ctx, models.PostQuery{IDs: ids})
+	if err != nil {
+		return err
+	}
+	for i := range outcomes {
+		if o := outcomes[i].Post; o != nil {
+			if k := slices.IndexFunc(posts, func(p models.Post) bool { return p.ID == o.ID }); k >= 0 {
+				outcomes[i].Post = &posts[k]
+			}
+		}
+	}
+	return nil
 }
 
 // source is the set's original of postID: postID itself when it is the
@@ -363,31 +410,33 @@ func (s *Service) checkTarget(ctx context.Context, t Target) (*models.Platform, 
 	return p, nil
 }
 
-// skipInPiece lists the jobs whose account already has a post in the
-// original's set as failed, and returns the others. The original's own
-// account is always in it.
-func (s *Service) skipInPiece(original *models.Post, jobs []job, in Input, res *Result) []job {
+// skipInPiece records the jobs whose account already has a post in the
+// original's set as failed in outcomes, and returns the others. The
+// original's own account is always in it.
+func (s *Service) skipInPiece(original *models.Post, all []job, in Input, outcomes []TargetResult) []job {
 	taken := map[string]bool{piece.AccountKey(original.SocialAccountID, original.PlatformID): true}
 	if original.Piece != nil {
 		for _, m := range original.Piece.Members {
 			taken[piece.AccountKey(m.SocialAccountID, m.PlatformID)] = true
 		}
 	}
-	return slices.DeleteFunc(jobs, func(j job) bool {
+	var jobs []job
+	for _, j := range all {
 		if !taken[j.target.key()] {
-			return false
+			jobs = append(jobs, j)
+			continue
 		}
-		res.Failed = append(res.Failed, Failure{Target: j.target, Code: CodeAccountInPiece})
+		outcomes[j.index] = TargetResult{Target: j.target, Code: CodeAccountInPiece}
 		if in.Progress != nil {
-			in.Progress(TargetResult{Target: j.target, Code: CodeAccountInPiece})
+			in.Progress(outcomes[j.index])
 		}
-		return true
-	})
+	}
+	return jobs
 }
 
 // run writes (or copies) each job's copy, three at a time, and creates it
 // unless dryRun; the outcomes come back in request order.
-func (s *Service) run(ctx context.Context, original *models.Post, jobs []job, in Input, rewrite bool, versionID string) []TargetResult {
+func (s *Service) run(ctx context.Context, original *models.Post, jobs []job, in Input, rewrite bool, snap *piece.Snapshotted) []TargetResult {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	out := make([]TargetResult, len(jobs))
@@ -395,7 +444,7 @@ func (s *Service) run(ctx context.Context, original *models.Post, jobs []job, in
 	g.SetLimit(maxParallel)
 	for i, j := range jobs {
 		g.Go(func() error {
-			r := s.one(ctx, original, j, in, rewrite, versionID)
+			r := s.one(ctx, original, j, in, rewrite, snap)
 			out[i] = r
 			if in.Progress != nil {
 				in.Progress(r)
@@ -408,7 +457,7 @@ func (s *Service) run(ctx context.Context, original *models.Post, jobs []job, in
 }
 
 // one makes one job's copy.
-func (s *Service) one(ctx context.Context, original *models.Post, j job, in Input, rewrite bool, versionID string) TargetResult {
+func (s *Service) one(ctx context.Context, original *models.Post, j job, in Input, rewrite bool, snap *piece.Snapshotted) TargetResult {
 	r := TargetResult{Target: j.target}
 	if ctx.Err() != nil {
 		r.Code = CodeTimeout
@@ -434,21 +483,23 @@ func (s *Service) one(ctx context.Context, original *models.Post, j job, in Inpu
 	}
 	opts := clone.DefaultOptions(in.Actor, clone.TriggerAPI)
 	opts.TargetPlatformID, opts.TargetPostType, opts.TargetSocialAccountID = j.target.PlatformID, postType, j.target.SocialAccountID
-	opts.Link, opts.RefuseAccountInPiece, opts.AdaptedFromVersionID = true, true, versionID
+	opts.Link, opts.RefuseAccountInPiece, opts.AdaptedFromVersionID = true, true, snap.VersionID
 	opts.ScheduledAt = j.at
+	// Every copy records the snapshot as its base, so it may only be made
+	// while the original still holds the snapshot's text.
+	opts.SourceContent = &snap.Content
 	if written {
-		// The copy was written from the original's text as read: it may only
-		// join while the original still holds it.
-		opts.ContentOverride, opts.SourceContent = &content, &original.Content
+		opts.ContentOverride = &content
+	}
+	if s.beforeCreate != nil {
+		s.beforeCreate()
 	}
 	cr, err := s.clone.Clone(ctx, original.ID, opts)
 	if err != nil {
 		r.Code = failureCode(ctx, err)
 		return r
 	}
-	if r.Post, err = s.posts.GetByID(ctx, cr.Post.ID); err != nil {
-		r.Post = cr.Post
-	}
+	r.Post = cr.Post
 	return r
 }
 

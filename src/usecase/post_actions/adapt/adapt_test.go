@@ -413,3 +413,83 @@ func TestLinkedCloneMayShareAnAccount(t *testing.T) {
 		t.Errorf("members = %v", members)
 	}
 }
+
+// A copy is made only while the original still holds the text its base
+// records; one changed meanwhile is source_changed, and a set made for the
+// request that nothing joined is gone again.
+func TestAdaptPinsEveryCopyToItsBase(t *testing.T) {
+	h := newHarness(t)
+	orig := h.Post(t, piecetest.Opts{Content: "As snapshotted"})
+	h.svc.SetBeforeCreate(func() {
+		if _, err := h.DB.ExecContext(h.Ctx, `UPDATE posts SET content = 'Edited meanwhile' WHERE id = ?`, orig.ID); err != nil {
+			t.Error(err)
+		}
+	})
+	res := h.adapt(t, orig.ID, adapt.Input{Targets: targets(piecetest.Threads), Mode: adapt.ModeCopy, Schedule: adapt.ScheduleUnscheduled})
+	if len(res.Posts) != 0 || len(res.Failed) != 1 || res.Failed[0].Code != adapt.CodeSourceChanged {
+		t.Fatalf("result = posts %d, failed %+v; want source_changed", len(res.Posts), res.Failed)
+	}
+	if p := h.Get(t, orig.ID); p.PieceID != nil || h.PieceCount(t) != 0 {
+		t.Errorf("the set made for the request is left: %v, %d sets", p.PieceID, h.PieceCount(t))
+	}
+}
+
+// A request whose every copy failed leaves no set of one behind; a set that
+// existed before stays.
+func TestFailedAdaptLeavesNoNewSet(t *testing.T) {
+	h := newHarness(t)
+	h.writer.fail = map[string]error{piecetest.Threads: errors.New("model down")}
+	orig := h.Post(t, piecetest.Opts{})
+	res := h.adapt(t, orig.ID, adapt.Input{Targets: targets(piecetest.Threads), Mode: adapt.ModeRewrite, Schedule: adapt.ScheduleUnscheduled})
+	if len(res.Failed) != 1 || h.PieceCount(t) != 0 || h.Get(t, orig.ID).PieceID != nil {
+		t.Fatalf("failed %+v, %d sets", res.Failed, h.PieceCount(t))
+	}
+	other := h.Post(t, piecetest.Opts{Platform: xPlatform})
+	h.Link(t, orig.ID, other.ID)
+	h.adapt(t, orig.ID, adapt.Input{Targets: targets(piecetest.Threads), Mode: adapt.ModeRewrite, Schedule: adapt.ScheduleUnscheduled})
+	if _, members := h.Members(t, orig.ID); len(members) != 2 {
+		t.Errorf("the existing set = %v", members)
+	}
+}
+
+// A rewrite whose targets are all on the original's own platform copies them
+// for free: it needs neither a writer nor credits.
+func TestAdaptRewriteOnTheOwnPlatformIsFree(t *testing.T) {
+	h := newHarness(t)
+	h.svc.WithWriterCheck(func() bool { return false })
+	h.spend = &usage.LimitExceededError{}
+	h.account(t, "acc-li-2", "linkedin")
+	orig := h.Post(t, piecetest.Opts{})
+	res := h.adapt(t, orig.ID, adapt.Input{
+		Targets: []adapt.Target{{PlatformID: piecetest.LinkedIn, SocialAccountID: "acc-li-2"}},
+		Mode:    adapt.ModeRewrite, Schedule: adapt.ScheduleUnscheduled,
+	})
+	if len(res.Posts) != 1 || h.writer.calls.Load() != 0 {
+		t.Fatalf("posts %d, writer calls %d", len(res.Posts), h.writer.calls.Load())
+	}
+}
+
+// Failures and posts come back in request order, and each post shows the
+// whole set as it ended up.
+func TestAdaptResultsInRequestOrder(t *testing.T) {
+	h := newHarness(t)
+	h.writer.fail = map[string]error{xPlatform: errors.New("model down")}
+	orig := h.Post(t, piecetest.Opts{})
+	inSet := h.Post(t, piecetest.Opts{Platform: "zBU1zqVICGfk"})
+	h.Link(t, orig.ID, inSet.ID)
+	res := h.adapt(t, orig.ID, adapt.Input{
+		Targets: targets(xPlatform, "zBU1zqVICGfk", piecetest.Threads, "rzgpTkARLH0L"),
+		Mode:    adapt.ModeRewrite, Schedule: adapt.ScheduleUnscheduled,
+	})
+	if len(res.Failed) != 2 || res.Failed[0].Target.PlatformID != xPlatform || res.Failed[1].Target.PlatformID != "zBU1zqVICGfk" {
+		t.Fatalf("failed = %+v, want X then Facebook", res.Failed)
+	}
+	if len(res.Posts) != 2 || res.Posts[0].PlatformID != piecetest.Threads || res.Posts[1].PlatformID != "rzgpTkARLH0L" {
+		t.Fatalf("posts = %d", len(res.Posts))
+	}
+	for _, p := range res.Posts {
+		if p.Piece == nil || p.Piece.Size != 4 {
+			t.Errorf("post %s shows a set of %v, want all 4", p.ID, p.Piece)
+		}
+	}
+}

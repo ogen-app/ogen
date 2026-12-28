@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/uptrace/bun"
 
@@ -121,6 +122,58 @@ func read(ctx context.Context, db bun.IDB, postID string) (*state, error) {
 		}
 	}
 	return st, nil
+}
+
+// lockState locks postID's set in tx (see piece.LockPost) and reads its drift
+// state from the locked rows.
+func lockState(ctx context.Context, tx bun.Tx, postID string) (*state, error) {
+	set, err := piece.LockPost(ctx, tx, postID)
+	if err != nil {
+		return nil, err
+	}
+	if set.Piece == nil {
+		return nil, ErrNotInPiece
+	}
+	i := slices.IndexFunc(set.Members, func(m models.Post) bool { return m.ID == set.Piece.OriginalPostID })
+	if i < 0 {
+		return nil, ErrNotInPiece
+	}
+	st := &state{post: set.Post, original: &set.Members[i]}
+	if st.post.AdaptedFromVersionID != nil {
+		if st.from, err = versionOf(ctx, tx, *st.post.AdaptedFromVersionID, st.original.ID); err != nil {
+			return nil, err
+		}
+	}
+	return st, nil
+}
+
+// RecordCaughtUpTx records adaptation postID in step with versionID of its
+// original, in an edit's transaction tx: under its set's lock, so a change of
+// original landing first is seen, versionID must be a version of the
+// current original (any of them, so an undo can put an earlier base back).
+func (s *Service) RecordCaughtUpTx(ctx context.Context, tx bun.Tx, postID, versionID string) error {
+	st, err := lockState(ctx, tx, postID)
+	if errors.Is(err, ErrNotInPiece) {
+		return ErrVersionNotOfOriginal
+	}
+	if err != nil {
+		return err
+	}
+	if st.post.ID == st.original.ID {
+		return ErrVersionNotOfOriginal
+	}
+	v, err := versionOf(ctx, tx, versionID, st.original.ID)
+	if err != nil {
+		return err
+	}
+	if v == nil {
+		return ErrVersionNotOfOriginal
+	}
+	_, err = tx.NewUpdate().Model((*models.Post)(nil)).
+		Set("adapted_from_version_id = ?", versionID).
+		Where("po.id = ?", postID).
+		Exec(ctx)
+	return err
 }
 
 // versionOf is version id when it is one of post postID's; nil otherwise.
@@ -241,25 +294,29 @@ type Proposal struct {
 // saves only the version of the original's text the proposal is in step
 // with, never the post.
 func (s *Service) CarryOver(ctx context.Context, postID, actor string) (*Proposal, error) {
-	st, err := read(ctx, s.db, postID)
-	if err != nil {
-		return nil, err
-	}
-	switch {
-	case st.post.Status == models.PostStatusPublished:
-		return nil, ErrPublished
-	case st.post.Status == models.PostStatusScheduled:
-		return nil, ErrScheduled
-	case !st.behind():
-		return nil, ErrNotBehind
-	case s.carrier == nil:
-		return nil, ErrCarrierUnavailable
-	}
+	// The original's text, the version saved of it and the change the writer
+	// is given are read under the set's lock, so they are the same text.
+	var st *state
 	var toVersionID string
-	if err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		var err error
+		if st, err = lockState(ctx, tx, postID); err != nil {
+			return err
+		}
+		switch {
+		case st.post.Status == models.PostStatusPublished:
+			return ErrPublished
+		case st.post.Status == models.PostStatusScheduled:
+			return ErrScheduled
+		case !st.behind():
+			return ErrNotBehind
+		case s.carrier == nil:
+			return ErrCarrierUnavailable
+		}
 		toVersionID, err = piece.Snapshot(ctx, tx, st.original.ID, actor)
 		return err
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
 	}
 	content, err := s.carrier(ctx, postID, textdiff.Lines(st.from.Content, st.original.Content))

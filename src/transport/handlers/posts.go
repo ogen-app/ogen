@@ -155,9 +155,14 @@ func (h *PostsHandler) updater() *update.Service {
 	if h.pieces != nil {
 		detacher = h.pieces
 	}
+	var caughtUp update.CaughtUpRecorder
+	if h.drift != nil {
+		caughtUp = h.drift
+	}
 	return &update.Service{
 		DB:          h.db,
 		Detacher:    detacher,
+		CaughtUp:    caughtUp,
 		Posts:       h.repo,
 		Platforms:   h.platformRepo,
 		Attachments: h.attachmentRepo,
@@ -1526,6 +1531,9 @@ func (h *PostsHandler) Update(c *fiber.Ctx) error {
 	})
 	if res.AutoPublishDecision != "" {
 		c.Set("X-Auto-Publish-Decision", res.AutoPublishDecision)
+	}
+	if errors.Is(err, drift.ErrVersionNotOfOriginal) {
+		return rejectDrift(c, err)
 	}
 	if err != nil {
 		return postUpdateError(c, err)

@@ -30,6 +30,7 @@ func newHarness(t *testing.T) *harness {
 			h.carried = changes
 			return "Adapted:\nnew middle\nend", nil
 		})
+	h.upd.CaughtUp = h.drift
 	return h
 }
 
@@ -215,6 +216,36 @@ func TestCaughtUpOnPut(t *testing.T) {
 	})
 	if err == nil || h.Version(t, a.ID) != first {
 		t.Errorf("a refused PUT = %v, base %s; want the base kept", err, h.Version(t, a.ID))
+	}
+}
+
+// A caught-up version is checked under the set's lock: once the set has a
+// new original, a version of the old one is refused, not recorded.
+func TestCaughtUpAfterAChangeOfOriginal(t *testing.T) {
+	h := newHarness(t)
+	orig, a := h.set(t, piecetest.Opts{})
+	b := h.Post(t, piecetest.Opts{})
+	h.Link(t, orig.ID, b.ID)
+	h.edit(t, orig.ID, "start\nnew middle\nend")
+	p, err := h.drift.CarryOver(h.Ctx, a.ID, "user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Svc.MakeOriginal(h.Ctx, b.ID, "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	base := h.Version(t, a.ID)
+	post := h.Get(t, a.ID)
+	_, err = h.upd.Update(h.Ctx, update.Input{
+		Post: post, Status: post.Status, Apply: func(p *models.Post) { p.Content = "Carried" },
+		CampaignID: post.CampaignID, PlatformID: post.PlatformID, PlatformPostType: post.PlatformPostType,
+		Content: "Carried", CaughtUpToVersionID: &p.ToVersionID, Actor: "user-1",
+	})
+	if !errors.Is(err, drift.ErrVersionNotOfOriginal) {
+		t.Fatalf("err = %v, want ErrVersionNotOfOriginal", err)
+	}
+	if got := h.Get(t, a.ID); got.Content == "Carried" || h.Version(t, a.ID) != base {
+		t.Errorf("a refused save wrote content %q, base %s", got.Content, h.Version(t, a.ID))
 	}
 }
 

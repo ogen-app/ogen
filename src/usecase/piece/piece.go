@@ -207,11 +207,23 @@ func (s *Service) JoinForClone(ctx context.Context, tx bun.Tx, built *models.Pos
 // adaptation in its set.
 var ErrNotOriginal = errors.New("the post is an adaptation, not its set's original")
 
+// Snapshotted is the set copies are about to join and the version of its
+// original they are made from.
+type Snapshotted struct {
+	PieceID   string
+	VersionID string
+	// Content is the original's text the version holds.
+	Content string
+	// Created reports that the set was made for these copies.
+	Created bool
+}
+
 // EnsureSnapshot makes originalID the original of a new set when it is in
 // none, and returns its set and a version holding its current text (see
 // Snapshot), for copies about to be made from it.
-func (s *Service) EnsureSnapshot(ctx context.Context, originalID, actor string) (pieceID, versionID string, err error) {
-	err = s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+func (s *Service) EnsureSnapshot(ctx context.Context, originalID, actor string) (*Snapshotted, error) {
+	out := &Snapshotted{}
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		set, err := lockSet(ctx, tx, originalID, nil)
 		if err != nil {
 			return err
@@ -222,14 +234,34 @@ func (s *Service) EnsureSnapshot(ctx context.Context, originalID, actor string) 
 			if piece, err = ensure(ctx, tx, set.post); err != nil {
 				return err
 			}
+			out.Created = true
 		case piece.OriginalPostID != originalID:
 			return ErrNotOriginal
 		}
-		pieceID = piece.ID
-		versionID, err = Snapshot(ctx, tx, originalID, actor)
+		out.PieceID, out.Content = piece.ID, set.post.Content
+		out.VersionID, err = Snapshot(ctx, tx, originalID, actor)
 		return err
 	})
-	return pieceID, versionID, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// DissolveIfAlone deletes set pieceID when it holds fewer than two posts,
+// taking its post out of it: what is left when no copy joined a set made
+// for copies.
+func (s *Service) DissolveIfAlone(ctx context.Context, pieceID, actor string) error {
+	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+		_, members, err := lockPiece(ctx, tx, pieceID)
+		if errors.Is(err, ErrPieceNotFound) || err == nil && len(members) >= 2 {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return s.dissolve(ctx, tx, pieceID, memberIDs(members), actor)
+	})
 }
 
 // Snapshot returns a version of post originalID holding its current text:
