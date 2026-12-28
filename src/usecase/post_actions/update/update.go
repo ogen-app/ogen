@@ -69,6 +69,13 @@ func (e *ValidationError) Error() string { return e.Msg }
 // the date was left as it was.
 var ErrDateChanged = errors.New("the post changed while its date was being moved; reload it and try again")
 
+// CaughtUpRecorder records an adaptation in step with a version of its
+// original inside an edit's transaction, checking under its set's lock that
+// the version is one of its current original's.
+type CaughtUpRecorder interface {
+	RecordCaughtUpTx(ctx context.Context, tx bun.Tx, postID, versionID string) error
+}
+
 // Detacher takes a post out of its set inside an edit's transaction, before
 // the edit moves it to another campaign. The returned func tells the set's
 // posts once the edit committed.
@@ -96,6 +103,7 @@ func (e *NotReadyError) Error() string { return "post is not ready for publish" 
 type Service struct {
 	DB          *bun.DB
 	Detacher    Detacher
+	CaughtUp    CaughtUpRecorder
 	Posts       repository.PostRepository
 	Platforms   repository.PlatformRepository
 	Attachments repository.PostAttachmentRepository
@@ -173,7 +181,13 @@ func (s *Service) Update(ctx context.Context, in Input) (Result, error) {
 	held := post.PublisherPostID
 	// Decided on the post as loaded: Apply moves it to the new campaign.
 	detach, detached := s.detachOnMove(post.ID, in)
-	before := chainSteps(s.caughtUp(post.ID, in), detach)
+	// A move to another campaign takes the post out of its set, so a
+	// caught-up version would be dropped with it.
+	var caughtUp func(context.Context, bun.Tx) error
+	if detach == nil {
+		caughtUp = s.caughtUp(post.ID, in)
+	}
+	before := chainSteps(caughtUp, detach)
 	in.Apply(post)
 	post.Status = in.Status
 	s.DeriveThreadSegments(ctx, post)
@@ -245,11 +259,10 @@ func (s *Service) caughtUp(postID string, in Input) func(context.Context, bun.Tx
 	}
 	versionID := *in.CaughtUpToVersionID
 	return func(ctx context.Context, tx bun.Tx) error {
-		_, err := tx.NewUpdate().Model((*models.Post)(nil)).
-			Set("adapted_from_version_id = ?", versionID).
-			Where("po.id = ?", postID).
-			Exec(ctx)
-		return err
+		if s.CaughtUp == nil {
+			return errors.New("update: recording a caught-up version is not available")
+		}
+		return s.CaughtUp.RecordCaughtUpTx(ctx, tx, postID, versionID)
 	}
 }
 

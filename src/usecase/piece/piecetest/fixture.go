@@ -76,7 +76,7 @@ func New(t *testing.T) *Fixture {
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := tenantctx.With(context.Background(), models.DefaultTenantID)
 	now := time.Now().UTC()
-	if _, err := db.NewInsert().Model(&models.Tenant{ID: OtherTenant, Name: "Other", Slug: "pieces-other", TierID: models.DefaultTierID, CreatedAt: now, UpdatedAt: now}).Exec(context.Background()); err != nil {
+	if _, err := db.NewInsert().Model(&models.Tenant{ID: OtherTenant, Name: "Other", Slug: "pieces-other", TierID: models.DefaultTierID, CreatedAt: now, UpdatedAt: now}).Exec(ctx); err != nil {
 		t.Fatalf("seed tenant: %v", err)
 	}
 	for _, q := range []string{
@@ -130,7 +130,7 @@ func (f *Fixture) Post(t *testing.T, o Opts) *models.Post {
 	}
 	ctx := f.Ctx
 	if o.Tenant != "" {
-		ctx = tenantctx.With(context.Background(), o.Tenant)
+		ctx = tenantctx.With(ctx, o.Tenant)
 	}
 	if err := f.Posts.Create(ctx, p); err != nil {
 		t.Fatalf("create post: %v", err)

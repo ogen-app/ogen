@@ -5,7 +5,7 @@
 -- edit, undo). Title, media and schedule changes leave it alone.
 ALTER TABLE posts ADD COLUMN content_changed_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
-UPDATE posts SET content_changed_at = updated_at;
+UPDATE posts SET content_changed_at = updated_at WHERE content_changed_at IS DISTINCT FROM updated_at;
 
 -- clock_timestamp(), not now(): a long transaction must not stamp a change
 -- with its start time.
