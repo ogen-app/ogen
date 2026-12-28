@@ -23,6 +23,7 @@ import (
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/liveedit"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/logs"
@@ -88,6 +89,8 @@ type PostsHandler struct {
 	scheduleSvc *schedule.Service
 	// liveEdit edits and deletes live Telegram posts; nil answers 503.
 	liveEdit *liveedit.Service
+	// pieces reads a post's set; nil answers 503.
+	pieces *piece.Service
 	// access refuses posts moved onto a platform the workspace can't use;
 	// nil skips the check.
 	access *platformaccess.Checker
@@ -777,6 +780,7 @@ func (h *PostsHandler) Register(app *fiber.App) {
 	app.Get("/api/social-accounts/:id/telegram-topics", h.auth, h.TelegramTopics)
 	g := app.Group("/api/posts")
 	h.registerLiveEdit(g)
+	h.registerPieces(g)
 	g.Get("/", h.auth, h.List)
 	g.Post("/", h.auth, h.Create)
 	// Static route registered before "/:id/..." so it isn't shadowed by

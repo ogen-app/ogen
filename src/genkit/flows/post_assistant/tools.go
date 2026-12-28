@@ -403,8 +403,8 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 			assistantkit.Wrap(func(ctx context.Context, _ struct{}) (string, error) { return toolGetCurrentContent(ctx) }), ai.WithStrictSchema(false)), assistantkit.TierRead,
 			`Call this to re-read the post's content when it may have changed since <post> was read — e.g. after an edit earlier in this message.`),
 		spec(genkit.DefineTool(g, "clonePost",
-			"Duplicates the post as a new draft in the same campaign. "+
-				"For a cross-platform clone, set targetPlatform and OMIT content — the server's writer "+
+			"Duplicates the post as a new draft in the same campaign, kept with this post as an "+
+				"adaptation: the post and its copies show together. For a cross-platform clone, set targetPlatform and OMIT content — the server's writer "+
 				"adapts the copy to the target platform (pass an optional instruction to steer it). "+
 				"content is an explicit override only. Returns the new draft's id.",
 			assistantkit.Wrap(toolClonePost), ai.WithStrictSchema(false)), assistantkit.TierReversible,
@@ -538,6 +538,8 @@ func toolClonePost(ctx context.Context, in ClonePostInput) (*ClonePostOutput, er
 	}
 
 	opts := clone.DefaultOptions(st.actor, clone.TriggerAssistant)
+	// The assistant's copy is an adaptation, kept with this post.
+	opts.Link = true
 	if in.TargetPlatform != "" {
 		id, err := resolvePlatform(st.platforms, in.TargetPlatform)
 		if err != nil {

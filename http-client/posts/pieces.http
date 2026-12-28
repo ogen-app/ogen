@@ -1,0 +1,48 @@
+@baseUrl = http://localhost:9001
+
+# Sets: an original post and the posts adapted from it for other platforms or
+# accounts, in one campaign. The API calls a set a piece. Every post read
+# carries its set as `piece` (null when it is in none) and
+# `adapted_from_version_id`.
+#
+# All endpoints require authentication.
+# Run "Login" from sessions/sessions.http first — the HTTP client stores and
+# sends the cookie automatically on subsequent requests to the same host.
+#
+# Prerequisites:
+#   - A post ID stored in {{postId}} (run posts/posts.http → createPost)
+
+### Clone as an adaptation (link)  [protected]
+# The copy joins the post's set (the set's original stays the original); a
+# post in no set becomes the original of a new one. The copy keeps the title.
+# @name cloneLinked
+POST {{baseUrl}}/api/posts/{{postId}}/clone
+Content-Type: application/json
+
+{
+  "target_platform_id": "pQ4yxT3SuE57",
+  "link": true
+}
+
+> {% client.global.set("adaptationId", response.body.id) %}
+
+### Clone without linking  [protected]
+# Omitted or false: a copy in no set, titled "<title> (Threads)".
+POST {{baseUrl}}/api/posts/{{postId}}/clone
+Content-Type: application/json
+
+{
+  "target_platform_id": "pQ4yxT3SuE57"
+}
+
+### Get the post's set  [protected]
+# The set and its posts, full, in member order: scheduled first by date, then
+# the unscheduled, each by creation.
+GET {{baseUrl}}/api/posts/{{adaptationId}}/piece
+Accept: application/json
+
+### Get the set of a post in none → 404 not_in_piece  [protected]
+# Run "Clone without linking" against a fresh post first, or use any post
+# that was never cloned with link.
+GET {{baseUrl}}/api/posts/{{postId}}/piece
+Accept: application/json
