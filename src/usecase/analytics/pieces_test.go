@@ -34,18 +34,6 @@ func (r setAnalytics) ListByPostIDs(_ context.Context, ids []string) ([]models.P
 	return out, nil
 }
 
-func (r setAnalytics) PublishedBetween(_ context.Context, from, to time.Time) ([]models.PostAnalytics, error) {
-	r.calls["analytics.PublishedBetween"]++
-	var out []models.PostAnalytics
-	for _, row := range r.rows {
-		if !row.PublishedAt.Before(from) && row.PublishedAt.Before(to) {
-			out = append(out, row)
-		}
-	}
-	slices.SortFunc(out, func(a, b models.PostAnalytics) int { return a.PublishedAt.Compare(*b.PublishedAt) })
-	return out, nil
-}
-
 func (r setAnalytics) ReachByAgeSamples(context.Context) ([]repository.ReachAgeSample, error) {
 	r.calls["analytics.ReachByAgeSamples"]++
 	return nil, nil
@@ -90,27 +78,12 @@ func (r setPosts) PublishedPieceMembers(_ context.Context, pieceIDs []string) ([
 	return out, nil
 }
 
-func (r setPosts) PublishedInCampaign(_ context.Context, campaignID string, from, to time.Time) ([]repository.PieceMemberPost, error) {
-	r.calls["posts.PublishedInCampaign"]++
+func (r setPosts) PublishedInWindow(_ context.Context, from, to time.Time, campaignID string) ([]repository.PieceMemberPost, error) {
+	r.calls["posts.PublishedInWindow"]++
 	var out []repository.PieceMemberPost
 	for _, p := range r.posts {
-		if p.CampaignID == campaignID && p.Status == models.PostStatusPublished && !p.PublishedAt.Before(from) && p.PublishedAt.Before(to) {
+		if (campaignID == "" || p.CampaignID == campaignID) && p.Status == models.PostStatusPublished && !p.PublishedAt.Before(from) && p.PublishedAt.Before(to) {
 			out = append(out, r.member(p))
-		}
-	}
-	return out, nil
-}
-
-func (r setPosts) ScopeKeysByID(_ context.Context, ids []string) (map[string]repository.PostScopeKey, error) {
-	r.calls["posts.ScopeKeysByID"]++
-	out := map[string]repository.PostScopeKey{}
-	for _, id := range ids {
-		if p := r.find(id); p != nil {
-			k := repository.PostScopeKey{PlatformID: p.PlatformID, CampaignID: p.CampaignID}
-			if p.PieceID != nil {
-				k.PieceID = *p.PieceID
-			}
-			out[id] = k
 		}
 	}
 	return out, nil
@@ -307,6 +280,34 @@ func TestPerformersByMessage(t *testing.T) {
 	res, _, _ = f.svc.PerformersByMessage(context.Background(), window(1, 10), sc, 5)
 	if res.TotalMessages != 2 || res.Best[0].Engagements != 32 || !slices.Equal(res.Best[0].Platforms, []string{"x"}) {
 		t.Errorf("X only = %+v", res.Best)
+	}
+}
+
+// A message is found from its published posts, not its analytics rows: an
+// untracked original in the window still brings in the adaptation published
+// after it, whose check dates the board.
+func TestPerformersByMessageFindsUnmeasuredOriginals(t *testing.T) {
+	f := newSetFixture()
+	pub := models.PostStatusPublished
+	f.post("tg", "s1", "c1", "tg", pub, dec(5), "", -1)
+	f.post("li", "s1", "c1", "li", pub, dec(20), "z", 10)
+	// Nothing measured: nothing to rank.
+	f.post("quiet", "", "c1", "tg", pub, dec(6), "", -1)
+
+	res, reason, err := f.svc.PerformersByMessage(context.Background(), window(1, 10), nil, 5)
+	if err != nil || reason != "" {
+		t.Fatalf("PerformersByMessage = %v, %q", err, reason)
+	}
+	if res.TotalMessages != 1 || res.Best[0].PostID != "tg" || res.Best[0].Engagements != 12 {
+		t.Fatalf("board = %+v, want s1 dated by its Telegram original", res.Best)
+	}
+	if !res.UpdatedAt.Equal(dec(20).Add(time.Hour)) {
+		t.Errorf("updated_at = %v, want the adaptation's check", res.UpdatedAt)
+	}
+	// Telegram alone counts no figures.
+	sc := &Scope{ids: map[string]bool{"tg": true}, slugs: map[string]bool{"telegram": true}}
+	if _, reason, _ := f.svc.PerformersByMessage(context.Background(), window(1, 10), sc, 5); reason != ReasonNoData {
+		t.Errorf("Telegram only = %q, want no data", reason)
 	}
 }
 

@@ -160,9 +160,10 @@ type PostRepository interface {
 	// each set's in member order (scheduled_at, undated last, then
 	// created_at), with their set's original. One query.
 	PublishedPieceMembers(ctx context.Context, pieceIDs []string) ([]PieceMemberPost, error)
-	// PublishedInCampaign returns the campaign's posts published in
-	// [from, to), each with its set and the set's original when it is in one.
-	PublishedInCampaign(ctx context.Context, campaignID string, from, to time.Time) ([]PieceMemberPost, error)
+	// PublishedInWindow returns the tenant's posts published in [from, to),
+	// each with its set and the set's original when it is in one. A
+	// non-empty campaignID narrows to that campaign.
+	PublishedInWindow(ctx context.Context, from, to time.Time, campaignID string) ([]PieceMemberPost, error)
 	// ListPublishedSince returns the tenant's Zernio-published posts with
 	// published_at >= since (zero since = all-time), ascending, WITHOUT relation
 	// hydration and with only id, platform_id, platform_post_type, content,
@@ -260,8 +261,6 @@ func (r *postRepository) ListPublishedSince(ctx context.Context, since time.Time
 type PostScopeKey struct {
 	PlatformID string
 	CampaignID string
-	// PieceID is the post's set; empty when it is in none.
-	PieceID string
 }
 
 // PieceMemberPost is a published post of a set, with what the analytics reads
@@ -296,14 +295,16 @@ func (r *postRepository) PublishedPieceMembers(ctx context.Context, pieceIDs []s
 	return rows, err
 }
 
-func (r *postRepository) PublishedInCampaign(ctx context.Context, campaignID string, from, to time.Time) ([]PieceMemberPost, error) {
+func (r *postRepository) PublishedInWindow(ctx context.Context, from, to time.Time, campaignID string) ([]PieceMemberPost, error) {
 	var rows []PieceMemberPost
-	err := pieceMemberSelect(r.db, "LEFT JOIN").
-		Where("po.campaign_id = ?", campaignID).
+	q := pieceMemberSelect(r.db, "LEFT JOIN").
 		Where("po.status = ?", models.PostStatusPublished).
 		Where("po.published_at >= ? AND po.published_at < ?", from, to).
-		OrderExpr("po.published_at, po.id").
-		Scan(ctx, &rows)
+		OrderExpr("po.published_at, po.id")
+	if campaignID != "" {
+		q = q.Where("po.campaign_id = ?", campaignID)
+	}
+	err := q.Scan(ctx, &rows)
 	return rows, err
 }
 
@@ -349,17 +350,13 @@ func (r *postRepository) ScopeKeysByID(ctx context.Context, ids []string) (map[s
 	}
 	var rows []models.Post
 	if err := r.db.NewSelect().Model(&rows).
-		Column("id", "platform_id", "campaign_id", "piece_id").
+		Column("id", "platform_id", "campaign_id").
 		Where("po.id IN (?)", bun.List(ids)).
 		Scan(ctx); err != nil {
 		return nil, err
 	}
 	for _, p := range rows {
-		k := PostScopeKey{PlatformID: p.PlatformID, CampaignID: p.CampaignID}
-		if p.PieceID != nil {
-			k.PieceID = *p.PieceID
-		}
-		out[p.ID] = k
+		out[p.ID] = PostScopeKey{PlatformID: p.PlatformID, CampaignID: p.CampaignID}
 	}
 	return out, nil
 }

@@ -90,7 +90,7 @@ func (s *Service) pieceStats(ctx context.Context, posts []repository.PieceMember
 	if len(posts) == 0 {
 		return nil, ReasonNoData, nil
 	}
-	members, err := s.members(ctx, posts, nil)
+	members, err := s.members(ctx, posts)
 	if err != nil {
 		return nil, "", err
 	}
@@ -104,24 +104,20 @@ func (s *Service) pieceStats(ctx context.Context, posts []repository.PieceMember
 	return res, "", nil
 }
 
-// members turns published posts into members with their figures and their
-// scores against their platform's usual (engagement-rate basis). have are
-// rows already read, by post id; the others are read in one query.
-func (s *Service) members(ctx context.Context, posts []repository.PieceMemberPost, have map[string]models.PostAnalytics) ([]pieces.Member, error) {
+// members turns published posts into members with their figures, read in
+// one query, and their scores against their platform's usual
+// (engagement-rate basis).
+func (s *Service) members(ctx context.Context, posts []repository.PieceMemberPost) ([]pieces.Member, error) {
 	platforms, err := s.platformsByID(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows := make(map[string]models.PostAnalytics, len(posts))
-	var missing []string
-	for _, p := range posts {
-		if r, ok := have[p.ID]; ok {
-			rows[p.ID] = r
-		} else {
-			missing = append(missing, p.ID)
-		}
+	ids := make([]string, len(posts))
+	for i, p := range posts {
+		ids[i] = p.ID
 	}
-	read, err := s.Repo.ListByPostIDs(ctx, missing)
+	rows := make(map[string]models.PostAnalytics, len(posts))
+	read, err := s.Repo.ListByPostIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +169,7 @@ func (s *Service) score(ctx context.Context, members []pieces.Member, rows map[s
 		return err
 	}
 	for k, row := range performers.Score(cands, toPerfSamples(samples), performers.ByEngagementRate) {
-		members[at[k]].AgainstTypical, members[at[k]].Baseline = row.AgainstTypical, row.Baseline
+		members[at[k]].AgainstTypical, members[at[k]].Baseline = row.Multiple(), row.Baseline
 	}
 	return nil
 }
@@ -243,6 +239,55 @@ func inWindow(t time.Time, rng timeframe.Range) bool {
 	return !t.Before(rng.From) && t.Before(rng.To)
 }
 
+// windowMessages are the messages dated in rng: the sets of the posts
+// published in rng, with every published member, and those posts in no set.
+// A non-empty campaignID narrows to that campaign's posts.
+func (s *Service) windowMessages(ctx context.Context, rng timeframe.Range, campaignID string) ([]pieces.Message, error) {
+	if s.Posts == nil {
+		return nil, nil
+	}
+	published, err := s.Posts.PublishedInWindow(ctx, rng.From, rng.To, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	var pieceIDs []string
+	var posts []repository.PieceMemberPost
+	for _, p := range published {
+		if p.PieceID == "" {
+			p.OriginalPostID = p.ID
+			posts = append(posts, p)
+		} else if !slices.Contains(pieceIDs, p.PieceID) {
+			pieceIDs = append(pieceIDs, p.PieceID)
+		}
+	}
+	set, err := s.Posts.PublishedPieceMembers(ctx, pieceIDs)
+	if err != nil {
+		return nil, err
+	}
+	posts = append(posts, set...)
+	members, err := s.members(ctx, posts)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(messagesOf(members, posts), func(m pieces.Message) bool { return !inWindow(m.Date, rng) }), nil
+}
+
+// updatedAt is when the figures of msgs' members were last checked.
+func updatedAt(msgs []pieces.Message) time.Time {
+	var at time.Time
+	for _, msg := range msgs {
+		if t := pieces.UpdatedAt(msg.Members); t.After(at) {
+			at = t
+		}
+	}
+	return at
+}
+
+// measured reports whether a member of msg has figures.
+func measured(msg pieces.Message) bool {
+	return slices.ContainsFunc(msg.Members, func(m pieces.Member) bool { return m.Metrics != nil })
+}
+
 // MessagePerformersResult is the board by message: a set is one row, ranked
 // on its summed interactions.
 type MessagePerformersResult struct {
@@ -261,16 +306,13 @@ type MessagePerformersResult struct {
 // interactions: a set's published members (those published after the window
 // too), dated by its original, and each post in no set as a message of one.
 // A campaign scope keeps or drops whole messages; a platform scope keeps the
-// messages with a member on its platforms and counts only those members.
+// messages with a member on its platforms and counts only those members. A
+// message none of whose counted members has figures is left out.
 func (s *Service) PerformersByMessage(ctx context.Context, rng timeframe.Range, sc *Scope, limit int) (*MessagePerformersResult, string, error) {
 	if s.Repo == nil {
 		return nil, ReasonNotConfigured, nil
 	}
-	cur, err := s.Repo.PublishedBetween(ctx, rng.From, rng.To)
-	if err != nil {
-		return nil, "", err
-	}
-	msgs, err := s.windowMessages(ctx, cur, rng)
+	msgs, err := s.windowMessages(ctx, rng, "")
 	if err != nil {
 		return nil, "", err
 	}
@@ -279,7 +321,7 @@ func (s *Service) PerformersByMessage(ctx context.Context, rng timeframe.Range, 
 		if !sc.AllowsCampaign(msg.CampaignID) {
 			continue
 		}
-		if msg, ok := pieces.KeepMembers(msg, func(m pieces.Member) bool { return sc.AllowsPlatformID(m.PlatformID) }); ok {
+		if msg, ok := pieces.KeepMembers(msg, func(m pieces.Member) bool { return sc.AllowsPlatformID(m.PlatformID) }); ok && measured(msg) {
 			kept = append(kept, msg)
 		}
 	}
@@ -288,56 +330,10 @@ func (s *Service) PerformersByMessage(ctx context.Context, rng timeframe.Range, 
 	}
 	b := pieces.BuildMessages(kept, limit)
 	return &MessagePerformersResult{
-		Window: Window{From: rng.FromISO(), To: rng.ToISO(), Days: rng.Days}, UpdatedAt: maxLastChecked(cur),
+		Window: Window{From: rng.FromISO(), To: rng.ToISO(), Days: rng.Days}, UpdatedAt: updatedAt(kept),
 		By: performers.ByInteractions, Group: GroupMessage, TotalPosts: b.TotalPosts, TotalMessages: b.TotalMessages,
 		Best: b.Best, Worst: b.Worst, Insights: []insights.Insight{},
 	}, "", nil
-}
-
-// windowMessages are the messages dated in rng among the sets of cur's posts
-// and cur's posts in no set.
-func (s *Service) windowMessages(ctx context.Context, cur []models.PostAnalytics, rng timeframe.Range) ([]pieces.Message, error) {
-	ids := make([]string, len(cur))
-	have := make(map[string]models.PostAnalytics, len(cur))
-	for i, r := range cur {
-		ids[i] = r.PostID
-		have[r.PostID] = r
-	}
-	keys := map[string]repository.PostScopeKey{}
-	if s.Posts != nil {
-		var err error
-		if keys, err = s.Posts.ScopeKeysByID(ctx, ids); err != nil {
-			return nil, err
-		}
-	}
-	var pieceIDs []string
-	var posts []repository.PieceMemberPost
-	for _, r := range cur {
-		k := keys[r.PostID]
-		if k.PieceID != "" {
-			if !slices.Contains(pieceIDs, k.PieceID) {
-				pieceIDs = append(pieceIDs, k.PieceID)
-			}
-			continue
-		}
-		posts = append(posts, repository.PieceMemberPost{
-			ID: r.PostID, CampaignID: k.CampaignID, PlatformID: k.PlatformID, Title: r.Title,
-			PublishedAt: r.PublishedAt, PublisherPostID: r.PublisherPostID, OriginalPostID: r.PostID,
-		})
-	}
-	if len(pieceIDs) > 0 && s.Posts != nil {
-		set, err := s.Posts.PublishedPieceMembers(ctx, pieceIDs)
-		if err != nil {
-			return nil, err
-		}
-		posts = append(posts, set...)
-	}
-	members, err := s.members(ctx, posts, have)
-	if err != nil {
-		return nil, err
-	}
-	msgs := messagesOf(members, posts)
-	return slices.DeleteFunc(msgs, func(m pieces.Message) bool { return !inWindow(m.Date, rng) }), nil
 }
 
 // MessagesResult is a campaign's message × platform grid.
@@ -363,30 +359,10 @@ func (s *Service) Messages(ctx context.Context, rng timeframe.Range, campaignID 
 	} else if err != nil {
 		return nil, "", err
 	}
-	inCampaign, err := s.Posts.PublishedInCampaign(ctx, campaignID, rng.From, rng.To)
+	msgs, err := s.windowMessages(ctx, rng, campaignID)
 	if err != nil {
 		return nil, "", err
 	}
-	var pieceIDs []string
-	var posts []repository.PieceMemberPost
-	for _, p := range inCampaign {
-		if p.PieceID == "" {
-			p.OriginalPostID = p.ID
-			posts = append(posts, p)
-		} else if !slices.Contains(pieceIDs, p.PieceID) {
-			pieceIDs = append(pieceIDs, p.PieceID)
-		}
-	}
-	set, err := s.Posts.PublishedPieceMembers(ctx, pieceIDs)
-	if err != nil {
-		return nil, "", err
-	}
-	posts = append(posts, set...)
-	members, err := s.members(ctx, posts, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	msgs := slices.DeleteFunc(messagesOf(members, posts), func(m pieces.Message) bool { return !inWindow(m.Date, rng) })
 	if len(msgs) == 0 {
 		return nil, ReasonNoData, nil
 	}
@@ -396,7 +372,7 @@ func (s *Service) Messages(ctx context.Context, rng timeframe.Range, campaignID 
 	}
 	g := pieces.BuildGrid(msgs, order)
 	return &MessagesResult{
-		Window: Window{From: rng.FromISO(), To: rng.ToISO(), Days: rng.Days}, UpdatedAt: pieces.UpdatedAt(members),
+		Window: Window{From: rng.FromISO(), To: rng.ToISO(), Days: rng.Days}, UpdatedAt: updatedAt(msgs),
 		Platforms: g.Platforms, Rows: g.Rows,
 	}, "", nil
 }

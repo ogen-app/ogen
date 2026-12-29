@@ -12,6 +12,7 @@ package pieces
 
 import (
 	"cmp"
+	"math"
 	"slices"
 	"time"
 
@@ -117,7 +118,7 @@ type Member struct {
 	// Metrics are its figures; nil without an analytics row.
 	Metrics *Metrics
 	// AgainstTypical is its engagement rate against its platform's usual at
-	// the same age; nil with Baseline saying why.
+	// the same age, unrounded; nil with Baseline saying why. Rows round it.
 	AgainstTypical *float64
 	Baseline       string
 }
@@ -181,11 +182,19 @@ func Row(m Member) PostRow {
 	if mt.Reach > 0 {
 		r.EngagementRate = new(mt.EngagementRate)
 	}
-	r.AgainstTypical, r.Direction = m.AgainstTypical, DirectionOf(m.AgainstTypical)
+	r.AgainstTypical, r.Direction = rounded(m.AgainstTypical), DirectionOf(m.AgainstTypical)
 	if m.AgainstTypical == nil && m.Baseline != "" {
 		r.Baseline = new(m.Baseline)
 	}
 	return r
+}
+
+// rounded is mult to two places; nil with it.
+func rounded(mult *float64) *float64 {
+	if mult == nil {
+		return nil
+	}
+	return new(math.Round(*mult*100) / 100)
 }
 
 // Totals are a message's summed counts. There is no audience total.

@@ -148,6 +148,9 @@ type Row struct {
 	rawMultiplier *float64
 }
 
+// Multiple is the unrounded against_typical, for comparing rows; nil with it.
+func (r Row) Multiple() *float64 { return r.rawMultiplier }
+
 // Result is the assembled board.
 type Result struct {
 	By         string             `json:"by"`

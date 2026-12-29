@@ -52,6 +52,12 @@ func TestRowAndState(t *testing.T) {
 	if r := Row(ready); *r.Direction != "above" || r.Baseline != nil {
 		t.Errorf("scored row = %+v", r)
 	}
+	// The row shows the multiple rounded but judges it unrounded: 1.196 is
+	// 1.2 on screen and still typical, as the board by post has it.
+	ready.AgainstTypical = new(1.196)
+	if r := Row(ready); *r.AgainstTypical != 1.2 || *r.Direction != "typical" {
+		t.Errorf("unrounded 1.196 = %v, %s", *r.AgainstTypical, *r.Direction)
+	}
 	dark := member("b", "li", 1, nil, 0)
 	dark.Metrics.Reach, dark.Baseline = 0, "no_reach"
 	if r := Row(dark); r.EngagementRate != nil || *r.Baseline != "no_reach" {
@@ -78,6 +84,11 @@ func TestSumAndBest(t *testing.T) {
 	}
 	if b := Best(members); b == nil || b.PostID != "high" {
 		t.Errorf("best = %v, want the highest multiple", b)
+	}
+	// Multiples that round alike are still told apart.
+	near := []Member{member("lower", "li", 1, new(1.196), 50), member("higher", "th", 2, new(1.204), 1)}
+	if b := Best(near); b.PostID != "higher" {
+		t.Errorf("best of 1.196 and 1.204 = %s, want higher", b.PostID)
 	}
 	// Without multiples: the most engagements, then the earliest.
 	noBase := []Member{member("a", "li", 2, nil, 5), member("b", "th", 1, nil, 9), member("c", "x", 3, nil, 9)}
