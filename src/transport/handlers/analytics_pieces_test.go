@@ -190,6 +190,13 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 		Expect(data["total_messages"]).To(BeEquivalentTo(1))
 		Expect(data["best"].([]any)[0].(map[string]any)["engagements"]).To(BeEquivalentTo(32))
 
+		// By message, by is ignored, even when it is no basis at all.
+		status, out = get("/api/analytics/performers?window=28d&group=message&by=bogus")
+		Expect(status).To(Equal(fiber.StatusOK))
+		Expect(out["data"].(map[string]any)["by"]).To(Equal("interactions"))
+		status, _ = get("/api/analytics/performers?window=28d&by=bogus")
+		Expect(status).To(Equal(fiber.StatusBadRequest))
+
 		status, _ = get("/api/analytics/performers?group=each")
 		Expect(status).To(Equal(fiber.StatusBadRequest))
 	})

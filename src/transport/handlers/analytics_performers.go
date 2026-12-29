@@ -50,7 +50,7 @@ func (h *AnalyticsHandler) Performers(c *fiber.Ctx) error {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid_group")
 	}
 	by := c.Query("by", performers.ByAgainstTypical)
-	if !performers.ValidBy(by) {
+	if group == analytics.GroupPost && !performers.ValidBy(by) {
 		return fiber.NewError(fiber.StatusBadRequest, "invalid_sort")
 	}
 	limit := performers.DefaultLimit
