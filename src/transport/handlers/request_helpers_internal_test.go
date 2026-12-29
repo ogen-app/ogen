@@ -15,11 +15,13 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/genkit/flows/assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/content_plan"
 	"github.com/ogen-app/ogen/src/infra/publishers"
 	"github.com/ogen-app/ogen/src/infra/publishers/zernio"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
+	"github.com/ogen-app/ogen/src/kernel/usage"
 )
 
 type testValidationError struct{ msg string }
@@ -85,6 +87,16 @@ func TestFlowError_CarriesTheValidationReason(t *testing.T) {
 	}
 	if plain := flowError[*content_plan.ValidationError, *content_plan.AIError](&content_plan.ValidationError{Msg: "x"}); plain.Reason != "" {
 		t.Fatalf("no code: reason = %q, want empty", plain.Reason)
+	}
+}
+
+// A turn stopped by the workspace's spending limit says so, as a 402 the
+// client words itself, not a bare 500.
+func TestFlowError_SpendingLimit(t *testing.T) {
+	err := fmt.Errorf("start the turn: %w", &usage.LimitExceededError{Decision: usage.Decision{Period: "day", CapMicros: 5, SpentMicros: 6}})
+	got := flowError[*assistant.ValidationError, *assistant.AIError](err)
+	if got.Code != fiber.StatusPaymentRequired || got.Reason != "usage_limit_exceeded" {
+		t.Fatalf("got %+v, want a 402 with reason usage_limit_exceeded", got)
 	}
 }
 

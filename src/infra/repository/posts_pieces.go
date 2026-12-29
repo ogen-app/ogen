@@ -48,6 +48,7 @@ func (r *postRepository) pieceSummaries(ctx context.Context, posts []models.Post
 			}
 			if row.Behind {
 				behind[row.PostID] = row.OriginalChangedAt
+				pc.members[i].BehindOriginal, pc.members[i].OriginalChangedAt = true, new(row.OriginalChangedAt)
 			}
 		}
 		pieces[id] = pc

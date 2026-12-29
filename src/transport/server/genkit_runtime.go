@@ -106,11 +106,22 @@ type genkitRuntime struct {
 	restoreSvc          *restore.Service
 	scheduleSvc         *schedule.Service
 	noteSvc             *notes.Service
+	postSets            postSets
 	recorder            *usage.Recorder
 	checker             *usage.Checker
 	notifier            *notify.Service
 	limiter             *entitlements.Limiter
 	qualityAuto         *qualityauto.Service
+}
+
+// postSets are what the post pack works across a post's platforms with:
+// adapting it, carrying its edits over, its figures everywhere, and the
+// workspace's profile, whose connected accounts it adapts for.
+type postSets struct {
+	adapt      post_assistant.Adapting
+	drift      post_assistant.CarryingOver
+	pieceStats post_assistant.PieceStatsReader
+	profileID  func(context.Context) (string, error)
 }
 
 // genkitDeps groups the runtime's static inputs: things captured at
@@ -133,6 +144,7 @@ type genkitDeps struct {
 	restoreSvc          *restore.Service
 	scheduleSvc         *schedule.Service
 	noteSvc             *notes.Service
+	postSets            postSets
 	recorder            *usage.Recorder
 	checker             *usage.Checker
 	notifier            *notify.Service
@@ -165,6 +177,7 @@ func newGenkitRuntime(ctx context.Context, deps genkitDeps, store secrets.Store)
 		restoreSvc:          deps.restoreSvc,
 		scheduleSvc:         deps.scheduleSvc,
 		noteSvc:             deps.noteSvc,
+		postSets:            deps.postSets,
 		limiter:             deps.limiter,
 		qualityAuto:         deps.qualityAuto,
 		recorder:            deps.recorder,
@@ -554,6 +567,10 @@ func (r *genkitRuntime) rebuild(ctx context.Context, store secrets.Store) error 
 		RestoreService:  r.restoreSvc,
 		ScheduleService: r.scheduleSvc,
 		NoteService:     r.noteSvc,
+		Adapt:           r.postSets.adapt,
+		Drift:           r.postSets.drift,
+		PieceStats:      r.postSets.pieceStats,
+		ProfileID:       r.postSets.profileID,
 		QualityAuto:     r.qualityAuto,
 		Notifier:        r.notifier,
 	}

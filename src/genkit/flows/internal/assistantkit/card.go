@@ -1,5 +1,7 @@
 package assistantkit
 
+import "github.com/ogen-app/ogen/src/kernel/textdiff"
+
 // Card is what an offer's card shows beyond its summary: the button that
 // confirms it, what it draws on and what it will make. Every field is
 // optional; a card without one shows the summary and a plain confirm.
@@ -70,6 +72,12 @@ const (
 	// CardActionMove moves Count posts to new dates; its move rows say
 	// which days.
 	CardActionMove = "move"
+	// CardActionAdapt creates Count drafts adapted from a post; its
+	// adaptation rows say which.
+	CardActionAdapt = "adapt"
+	// CardActionCarryOver saves an original's change into Count of its
+	// adaptations; its carry rows say which.
+	CardActionCarryOver = "carry_over"
 )
 
 // The things a card or a row counts.
@@ -143,6 +151,10 @@ const (
 	// CardRowMove is Count posts moving from the day Start to the day End;
 	// Start is empty for posts with no date yet.
 	CardRowMove = "move"
+	// CardRowAdaptation is a draft the work will create, in Adaptation.
+	CardRowAdaptation = "adaptation"
+	// CardRowCarry is an adaptation the work will change, in Carry.
+	CardRowCarry = "carry"
 )
 
 // CardRow is one detail of an offer. Kind lets the client label and lay it
@@ -183,6 +195,63 @@ type CardRow struct {
 	// made afresh because what that one was made on changed; nil on any
 	// other card, and on a row the replaced card didn't have.
 	Was *int `json:"was,omitempty"`
+	// Adaptation is an adaptation row's draft, Carry a carry row's change
+	// and Skip why a kept row is left out.
+	Adaptation *CardAdaptation `json:"adaptation,omitempty"`
+	Carry      *CardCarry      `json:"carry,omitempty"`
+	Skip       *CardSkip       `json:"skip,omitempty"`
+}
+
+// CardAdaptation is a draft an adapt offer creates: where it goes, what
+// kind of post it is, how many thread posts or slides it has (0 for a single
+// post), when it is scheduled (RFC 3339, empty when it isn't), the start of
+// its copy, and a constraint the user should know of, one of the CardNote
+// slugs.
+type CardAdaptation struct {
+	PlatformID      string `json:"platformId"`
+	SocialAccountID string `json:"socialAccountId"`
+	AccountName     string `json:"accountName"`
+	PostType        string `json:"postType"`
+	Parts           int    `json:"parts"`
+	ScheduledAt     string `json:"scheduledAt"`
+	Preview         string `json:"preview"`
+	Note            string `json:"note"`
+}
+
+// The constraints on an offered adaptation.
+const (
+	// CardNoteNeedsImage and CardNoteNeedsVideo: its post type needs media
+	// the original doesn't have.
+	CardNoteNeedsImage = "needs_image"
+	CardNoteNeedsVideo = "needs_video"
+	// CardNoteBoardRequired: a Pinterest account with no default board;
+	// it matters once the post is scheduled.
+	CardNoteBoardRequired = "board_required"
+	// CardNoteCaptionLimit: Telegram with media, kept within the caption
+	// limit.
+	CardNoteCaptionLimit = "caption_limit"
+)
+
+// CardCarry is an adaptation a carry-over offer changes: its post, where it
+// goes, its thread length (0 for a single post), the 1-based thread posts
+// whose text changes, and the runs of lines as they are and as they will be.
+type CardCarry struct {
+	PostID          string            `json:"postId"`
+	PlatformID      string            `json:"platformId"`
+	SocialAccountID string            `json:"socialAccountId"`
+	AccountName     string            `json:"accountName"`
+	ThreadPosts     int               `json:"threadPosts"`
+	ChangedPosts    []int             `json:"changedPosts"`
+	Lines           []textdiff.Change `json:"lines"`
+}
+
+// CardSkip is why a kept row is left out, by its code, and what it is about:
+// an account on a platform, or a post.
+type CardSkip struct {
+	Code            string `json:"code"`
+	PlatformID      string `json:"platformId,omitempty"`
+	SocialAccountID string `json:"socialAccountId,omitempty"`
+	PostID          string `json:"postId,omitempty"`
 }
 
 // markWas gives each of c's counted rows its count on old, the card c

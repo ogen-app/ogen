@@ -48,6 +48,9 @@ type PieceMember struct {
 	PostType        string     `json:"post_type"`
 	Status          PostStatus `json:"status"`
 	ScheduledAt     *time.Time `json:"scheduled_at" extensions:"x-nullable"`
+	// BehindOriginal and OriginalChangedAt are the member's, as on Post.
+	BehindOriginal    bool       `json:"behind_original"`
+	OriginalChangedAt *time.Time `json:"original_changed_at" extensions:"x-nullable"`
 }
 
 // PostMembershipColumns are the posts columns only the set's own writes

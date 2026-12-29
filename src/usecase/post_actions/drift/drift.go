@@ -44,6 +44,9 @@ var (
 	ErrVersionNotOfOriginal = errors.New("the version is not one of the post's original")
 	// ErrCarrierUnavailable is returned by CarryOver without a writer.
 	ErrCarrierUnavailable = errors.New("carrying a change over is not available")
+	// ErrWriterFailed marks a carry-over whose writer failed; the writer's
+	// error is wrapped with it.
+	ErrWriterFailed = errors.New("the writer failed")
 )
 
 // Carrier writes the changes of the original into adaptation postID, in its
@@ -321,7 +324,7 @@ func (s *Service) CarryOver(ctx context.Context, postID, actor string) (*Proposa
 	}
 	content, err := s.carrier(ctx, postID, textdiff.Lines(st.from.Content, st.original.Content))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrWriterFailed, err)
 	}
 	p := &Proposal{Content: content, FromVersionID: st.from.ID, ToVersionID: toVersionID}
 	if st.post.IsThread() {
@@ -351,9 +354,11 @@ func (s *Service) segments(ctx context.Context, post *models.Post, content strin
 
 // ApplyCarryOver saves a carried-over proposal: content becomes adaptation
 // postID's text, saved as a version noted PostVersionNoteCarriedOver, and
-// toVersionID its version of the original, in one transaction.
-func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersionID, actor string) error {
-	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+// toVersionID its version of the original, in one transaction. It returns
+// the number of the version saved.
+func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersionID, actor string) (int, error) {
+	var number int
+	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		set, err := piece.LockPost(ctx, tx, postID)
 		if err != nil {
 			return err
@@ -400,10 +405,15 @@ func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersion
 		if err != nil {
 			return err
 		}
+		number = latest + 1
 		_, err = tx.NewInsert().Model(&models.PostVersion{
-			ID: id, PostID: postID, VersionNumber: latest + 1, Content: content,
+			ID: id, PostID: postID, VersionNumber: number, Content: content,
 			Note: models.PostVersionNoteCarriedOver, Creator: models.PostVersionCreatorAssistant, CreatedBy: actor,
 		}).Exec(ctx)
 		return err
 	})
+	if err != nil {
+		return 0, err
+	}
+	return number, nil
 }

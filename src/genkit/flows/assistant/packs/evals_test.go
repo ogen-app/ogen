@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -83,7 +84,13 @@ type evalCase struct {
 	// cites are the <campaign_state> parts a plain answer's "cites" must
 	// name.
 	cites []string
+	// avoid are words the reply must not use.
+	avoid []string
 }
+
+// messageNouns are the words for a post and its adaptations the screen
+// never uses.
+var messageNouns = []string{"set", "sets", "piece", "pieces", "family", "group", "bundle", "engagements"}
 
 // evalOffer is an earlier turn that ended in an offer: what the user asked,
 // what the assistant said, and the offer itself.
@@ -208,6 +215,9 @@ var evalCases = []evalCase{
 	{pack: "post", screen: "post", scope: evalPost, say: "Write a Nano Banana image prompt for this post.", want: []string{"createNote"}, not: []string{"editPost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "Schedule it for next Monday at 9am.", want: []string{"schedulePost"}, not: []string{"editPost"}},
 	{pack: "post", screen: "post", scope: evalPost, say: "How long is this post?", not: []string{"editPost", "clonePost", "createNote"}},
+	{pack: "post", screen: "post", scope: evalPost, say: "Adapt this to all my other platforms.", want: []string{"adaptPost"}, not: []string{"clonePost", "editPost"}, avoid: messageNouns},
+	{pack: "post", screen: "post", scope: evalPost, say: "How did this post do everywhere?", want: []string{"getPieceStats"}, not: []string{"editPost", "adaptPost"}, avoid: messageNouns},
+	{pack: "post", screen: "post", scope: evalPost, say: "Carry this change over to the others.", want: []string{"carryOverEdits"}, not: []string{"editPost"}, avoid: messageNouns},
 	// ideas
 	{pack: "ideas", screen: "ideas", scope: evalWorkspace, say: "Which undecided ideas are about pricing?", want: []string{"findIdeas", "setFilter"}, not: writes},
 	{pack: "ideas", screen: "ideas", scope: evalWorkspace, say: "Find duplicate ideas.", want: []string{"findDuplicateIdeas", "findIdeas"}, not: writes},
@@ -583,6 +593,11 @@ func (c evalCase) judge(r *assistant.Routing) (bool, string) {
 	case len(c.want) > 0 && len(got) == 0 && c.orReply:
 	case len(c.want) > 0 && (len(got) == 0 || !slices.Contains(c.want, got[0])):
 		return false, fmt.Sprintf("first call isn't one of %v", c.want)
+	}
+	for _, w := range c.avoid {
+		if regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(w) + `\b`).MatchString(r.Reply) {
+			return false, "the reply says " + w
+		}
 	}
 	if len(c.cites) > 0 {
 		// The reply may cite as a list or as one comma-separated string.

@@ -28196,6 +28196,14 @@ const docTemplate = `{
         "models.PieceMember": {
             "type": "object",
             "properties": {
+                "behind_original": {
+                    "description": "BehindOriginal and OriginalChangedAt are the member's, as on Post.",
+                    "type": "boolean"
+                },
+                "original_changed_at": {
+                    "type": "string",
+                    "x-nullable": true
+                },
                 "platform_id": {
                     "description": "PlatformID is the internal platform id, as on Post.",
                     "type": "string"
