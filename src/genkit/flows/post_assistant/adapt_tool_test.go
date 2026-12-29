@@ -10,6 +10,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/kernel/usage"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 )
 
@@ -60,7 +61,7 @@ func TestAdaptPost_OffersEveryAccountWithoutAnAdaptation(t *testing.T) {
 	}) {
 		t.Errorf("skipped = %+v", plan.Skipped)
 	}
-	if plan.SourcePostID != "o" || plan.SourceDigest != digest("The launch.") || len(plan.Targets) != 3 {
+	if plan.SourcePostID != "o" || plan.SourceDigest != piece.TextDigest("The launch.") || len(plan.Targets) != 3 {
 		t.Fatalf("plan = %+v", plan)
 	}
 	pin := plan.Targets[2]
@@ -222,7 +223,7 @@ func TestCreateAdaptations(t *testing.T) {
 	f := adaptFixture()
 	f.adapt.fail["th1"] = adapt.CodeTimeout
 	f.adapt.fail["pi1"] = adapt.CodeAccountInPiece
-	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: digest("The launch."), Drafts: []AdaptDraft{
+	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: piece.TextDigest("The launch."), Drafts: []AdaptDraft{
 		{PlatformID: "pLI", SocialAccountID: "li2", PostType: "text-post", ScheduledAt: "2026-12-30T09:00:00Z", Content: "For LinkedIn."},
 		{PlatformID: "pTH", SocialAccountID: "th1", PostType: "text-post", Content: "For Threads."},
 		{PlatformID: "pPI", SocialAccountID: "pi1", PostType: "image-post", Content: "For Pinterest."},
@@ -232,6 +233,9 @@ func TestCreateAdaptations(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := f.adapt.calls[0].in
+	if call.Original != "o" || call.OriginalDigest != in.SourceDigest {
+		t.Errorf("the create isn't bound to its original: %q, %q", call.Original, call.OriginalDigest)
+	}
 	if call.DryRun || len(call.Targets) != 0 || len(call.Drafts) != 3 || call.Drafts[0].Content != "For LinkedIn." ||
 		!call.Drafts[0].ScheduledAt.Equal(time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)) || call.Drafts[1].ScheduledAt != nil {
 		t.Fatalf("adapt asked = %+v", call)
@@ -253,7 +257,7 @@ func TestCreateAdaptations(t *testing.T) {
 // whose account joined the set or was disconnected meanwhile is dropped.
 func TestAdaptStillHolds(t *testing.T) {
 	f := adaptFixture()
-	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: digest("The launch."), Drafts: []AdaptDraft{
+	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: piece.TextDigest("The launch."), Drafts: []AdaptDraft{
 		{PlatformID: "pLI", SocialAccountID: "li2", Content: "a"},
 		{PlatformID: "pX", SocialAccountID: "x1", Content: "b"},
 		{PlatformID: "pTG", SocialAccountID: "gone", Content: "c"},
@@ -268,5 +272,25 @@ func TestAdaptStillHolds(t *testing.T) {
 	f.posts.posts["o"].Content = "A new launch."
 	if _, _, err := adaptStillHolds(f.ctx(t, "o"), in); err == nil {
 		t.Fatal("an offer written from an older original holds")
+	}
+
+	// Another post made the original: the drafts were written from this one.
+	f.posts.posts["o"].Content = "The launch."
+	f.posts.posts["o"].Piece = nil
+	f.posts.posts["a"].Piece = &models.PieceSummary{IsOriginal: true}
+	if _, _, err := adaptStillHolds(f.ctx(t, "o"), in); err == nil {
+		t.Fatal("an offer on an original that is no longer one holds")
+	}
+}
+
+// A card made afresh keeps each draft's parts and note.
+func TestPlanOfDrafts_KeepsPartsAndNotes(t *testing.T) {
+	f := adaptFixture()
+	plan := f.ctxState(t, "o").planOfDrafts(t.Context(), CreateAdaptationsInput{Drafts: []AdaptDraft{
+		{PlatformID: "pX", SocialAccountID: "x1", PostType: "thread", Content: "One\n\n***\n\nTwo", Parts: 2},
+		{PlatformID: "pPI", SocialAccountID: "pi1", PostType: "image-post", Content: "Pin", Note: assistantkit.CardNoteNeedsImage},
+	}})
+	if plan.Targets[0].Parts != 2 || plan.Targets[1].Note != assistantkit.CardNoteNeedsImage || plan.Targets[0].AccountName != "@acme" {
+		t.Fatalf("targets = %+v", plan.Targets)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/kernel/usage"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 )
 
@@ -56,7 +57,7 @@ func TestCarryOverEdits_OffersTheBehindOnes(t *testing.T) {
 	}
 	offer := f.offers.rows[0]
 	args := offer.Args.(ApplyCarryOverInput)
-	if offer.Tool != "applyCarryOver" || args.PostID != "o" || len(args.Items) != 1 || args.Items[0].BaseDigest != digest("Ships Tuesday on X.") || args.Items[0].ToVersionID != "v8" {
+	if offer.Tool != "applyCarryOver" || args.PostID != "o" || len(args.Items) != 1 || args.Items[0].BaseDigest != piece.TextDigest("Ships Tuesday on X.") || args.Items[0].ToVersionID != "v8" {
 		t.Fatalf("offer = %+v", offer)
 	}
 	card := offer.Card
@@ -147,9 +148,9 @@ func TestCarryStillHolds(t *testing.T) {
 	f.link("o", "a", "s", "p", "in", "b")
 	f.versions.rows = []models.PostVersion{{ID: "v8", PostID: "o", Content: "Ships Thursday."}}
 	in := ApplyCarryOverInput{PostID: "o", Items: []CarryItem{
-		{PostID: "a", Content: "x", ToVersionID: "v8", BaseDigest: digest("Ships Tuesday on X.")},
-		{PostID: "b", Content: "y", ToVersionID: "v8", BaseDigest: digest("an older text")},
-		{PostID: "s", Content: "z", ToVersionID: "v8", BaseDigest: digest("Ships Tuesday on Threads.")},
+		{PostID: "a", Content: "x", ToVersionID: "v8", BaseDigest: piece.TextDigest("Ships Tuesday on X.")},
+		{PostID: "b", Content: "y", ToVersionID: "v8", BaseDigest: piece.TextDigest("an older text")},
+		{PostID: "s", Content: "z", ToVersionID: "v8", BaseDigest: piece.TextDigest("Ships Tuesday on Threads.")},
 	}}
 	fresh, changes, err := carryStillHolds(f.ctx(t, "o"), in)
 	if err != nil {
@@ -192,6 +193,36 @@ func TestApplyCarryOver(t *testing.T) {
 	}
 	if n := len(f.events[SSEEventCarryOverStarted]); n != 1 {
 		t.Errorf("started %d times", n)
+	}
+}
+
+// An adaptation edited while its change was written isn't offered: the
+// change was written into its older text. A save over an edit is left
+// alone too, and the save is given the text it was written from.
+func TestCarryOver_NeverOverAnEdit(t *testing.T) {
+	f := carryFixture()
+	f.posts.behind["in"] = true
+	f.drift.content["in"] = "Ships Thursday on Pinterest, new."
+	f.drift.editsDuring["a"] = "Edited by hand while writing."
+	plan, err := toolCarryOverEdits(f.ctx(t, "o"), CarryOverEditsInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Items) != 1 || plan.Items[0].PostID != "in" {
+		t.Fatalf("items = %+v", plan.Items)
+	}
+	if !slices.ContainsFunc(plan.Skipped, func(s CarrySkip) bool { return s.PostID == "a" && s.Reason == carrySkipEdited }) {
+		t.Errorf("skipped = %+v", plan.Skipped)
+	}
+	args := f.offers.rows[0].Args.(ApplyCarryOverInput)
+	if len(args.Items) != 1 || args.Items[0].BaseDigest != piece.TextDigest("Ships Thursday on Pinterest.") {
+		t.Fatalf("offer = %+v", args)
+	}
+	if _, err := toolApplyCarryOver(f.ctx(t, "o"), args); err != nil || !slices.Equal(f.drift.bases, []string{args.Items[0].BaseDigest}) {
+		t.Fatalf("applied with %v, %v", f.drift.bases, err)
+	}
+	if got, ok := carrySkipOf(drift.ErrEditedSince); !ok || got != carrySkipEdited {
+		t.Errorf("a save over an edit = %q", got)
 	}
 }
 

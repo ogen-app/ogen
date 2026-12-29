@@ -14,6 +14,7 @@ import (
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
 	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/kernel/usage"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
 )
@@ -27,6 +28,7 @@ const (
 	carrySkipScheduled = "scheduled"
 	carrySkipInStep    = "not_behind"
 	carrySkipRemoved   = "removed"
+	carrySkipEdited    = "edited"
 )
 
 // Why an adaptation's change wasn't written.
@@ -49,7 +51,8 @@ type ApplyCarryOverInput struct {
 }
 
 // CarryItem is one adaptation's new text, in step with the original's
-// version ToVersionID; BaseDigest is its text when the change was written.
+// version ToVersionID; BaseDigest is the digest of the adaptation's text it
+// was written from.
 type CarryItem struct {
 	PostID        string `json:"postId"`
 	Content       string `json:"content"`
@@ -103,7 +106,7 @@ func toolCarryOverEdits(ctx context.Context, in CarryOverEditsInput) (*CarryOver
 			continue
 		}
 		args.Items = append(args.Items, CarryItem{PostID: m.PostID, Content: proposals[i].Content,
-			FromVersionID: proposals[i].FromVersionID, ToVersionID: proposals[i].ToVersionID})
+			FromVersionID: proposals[i].FromVersionID, ToVersionID: proposals[i].ToVersionID, BaseDigest: piece.TextDigest(proposals[i].Base)})
 	}
 	if len(args.Items) == 0 && len(plan.Failed) > 0 && !slices.ContainsFunc(plan.Failed, func(f CarryFailure) bool { return f.Code != carryFailUsage }) {
 		return nil, assistantkit.RefusedCode(carryFailUsage, "the workspace has reached its AI spending limit, so the change couldn't be written")
@@ -112,10 +115,18 @@ func toolCarryOverEdits(ctx context.Context, in CarryOverEditsInput) (*CarryOver
 	if err != nil {
 		return nil, err
 	}
-	for i := range args.Items {
-		args.Items[i].BaseDigest = digest(views[i].current.Content)
+	// An adaptation edited while its change was written isn't offered: the
+	// change was written into its older text.
+	written, inStep := args.Items[:0:0], views[:0:0]
+	for i, it := range args.Items {
+		if v := views[i]; piece.TextDigest(v.current.Content) != it.BaseDigest {
+			plan.Skipped = append(plan.Skipped, CarrySkip{PostID: it.PostID, PlatformID: v.current.PlatformID, SocialAccountID: v.current.SocialAccountID, Reason: carrySkipEdited})
+			continue
+		}
+		written, inStep = append(written, it), append(inStep, views[i])
 		plan.Items = append(plan.Items, views[i].item)
 	}
+	args.Items, views = written, inStep
 	if len(args.Items) > 0 {
 		plan.ToVersionID = args.Items[0].ToVersionID
 		card := carryCard(views, append(skipRows(plan.Skipped), failRows(plan.Failed)...))
@@ -191,6 +202,8 @@ func carrySkipOf(err error) (string, bool) {
 		return carrySkipPublished, true
 	case errors.Is(err, drift.ErrScheduled):
 		return carrySkipScheduled, true
+	case errors.Is(err, drift.ErrEditedSince):
+		return carrySkipEdited, true
 	case errors.Is(err, drift.ErrNotInPiece), errors.Is(err, drift.ErrPostNotFound), errors.Is(err, drift.ErrIsOriginal),
 		errors.Is(err, drift.ErrVersionNotOfOriginal):
 		return carrySkipRemoved, true
@@ -230,6 +243,8 @@ func carrySkipWords(reason string) string {
 		return "is scheduled, so its text is locked; unschedule it first"
 	case carrySkipInStep:
 		return "is already in step with the original"
+	case carrySkipEdited:
+		return "was edited while the change was written; ask again to write it into the new text"
 	}
 	return "is no longer an adaptation of this original"
 }
@@ -425,7 +440,7 @@ func carryChange(posts []models.Post, i int, pieceID string, original *models.Po
 		return assistantkit.Change{Reason: it.PostID + " was published", Code: assistantkit.ChangePublished, Item: "post", Count: 1}, true
 	case p.Status == models.PostStatusScheduled:
 		return assistantkit.Change{Reason: it.PostID + " was scheduled, so its text is locked", Code: assistantkit.ChangeScheduled, Item: "post", Count: 1}, true
-	case digest(p.Content) != it.BaseDigest:
+	case piece.TextDigest(p.Content) != it.BaseDigest:
 		return assistantkit.Change{Reason: it.PostID + " was edited since the change was written", Code: assistantkit.ChangeOther, Item: "post", Count: 1}, true
 	}
 	v := slices.IndexFunc(versions, func(v models.PostVersion) bool { return v.ID == it.ToVersionID })
@@ -447,7 +462,7 @@ func toolApplyCarryOver(ctx context.Context, in ApplyCarryOverInput) (*CarriedOv
 	out := &CarriedOverPayload{Saved: []CarriedOverPost{}, Skipped: []CarrySkip{}}
 	var notSaved []assistantkit.NotMade
 	for _, it := range in.Items {
-		number, err := st.drift.ApplyCarryOver(ctx, it.PostID, it.Content, it.ToVersionID, st.actor)
+		number, err := st.drift.ApplyCarryOver(ctx, it.PostID, it.Content, it.ToVersionID, it.BaseDigest, st.actor)
 		if reason, ok := carrySkipOf(err); ok {
 			out.Skipped = append(out.Skipped, CarrySkip{PostID: it.PostID, Reason: reason})
 			continue

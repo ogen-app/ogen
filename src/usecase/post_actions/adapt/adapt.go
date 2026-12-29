@@ -147,7 +147,13 @@ type Input struct {
 	// Drafts, when set, creates exactly these, with no writer: Targets, Mode
 	// and Schedule are ignored.
 	Drafts []Draft
-	Actor  string
+	// Original and OriginalDigest, when set, are the original the drafts
+	// were written from and the piece.TextDigest of its text then. A request
+	// whose set has another original now, or whose original's text changed,
+	// is refused with CodeSourceChanged, and creates nothing.
+	Original       string
+	OriginalDigest string
+	Actor          string
 	// Progress, when set, is called as each target is written (dry run) or
 	// created, or fails.
 	Progress func(TargetResult)
@@ -215,6 +221,9 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 	if err != nil {
 		return nil, err
 	}
+	if !writtenFrom(original.ID, original.Content, in) {
+		return nil, refuse(CodeSourceChanged, nil, "the original changed since the drafts were written")
+	}
 	all, err := s.validate(ctx, in)
 	if err != nil {
 		return nil, err
@@ -226,13 +235,8 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 		return nil, refuse(CodeAccountInPiece, nil, "every target already has a post in the set")
 	}
 	rewrite := len(in.Drafts) == 0 && in.Mode == ModeRewrite
-	if rewrite && needsWriter(original, jobs) {
-		if s.writer == nil || s.canWrite != nil && !s.canWrite() {
-			return nil, ErrWriterUnavailable
-		}
-		if err := s.checkSpend(ctx); err != nil {
-			return nil, err
-		}
+	if err := s.readyWriter(ctx, rewrite && needsWriter(original, jobs)); err != nil {
+		return nil, err
 	}
 	if len(in.Drafts) == 0 {
 		if err := s.plan(ctx, original, jobs, in.Schedule); err != nil {
@@ -245,8 +249,16 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 			return nil, fmt.Errorf("ready the set: %w", err)
 		}
 	}
-	for k, r := range s.run(ctx, original, jobs, in, rewrite, snap) {
-		outcomes[jobs[k].index] = r
+	// The snapshot is the original's text the copies record as their base,
+	// read under the set's lock: drafts written from another text fail.
+	if snap != nil && !writtenFrom(original.ID, snap.Content, in) {
+		for _, j := range jobs {
+			outcomes[j.index] = TargetResult{Target: j.target, Code: CodeSourceChanged}
+		}
+	} else {
+		for k, r := range s.run(ctx, original, jobs, in, rewrite, snap) {
+			outcomes[jobs[k].index] = r
+		}
 	}
 	res := &Result{Posts: []*models.Post{}, Drafts: []Draft{}, Failed: []Failure{}}
 	if snap != nil {
@@ -258,6 +270,26 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 		res.add(o)
 	}
 	return res, nil
+}
+
+// readyWriter checks, when a request needs the writer, that it is
+// configured and the spending limit allows it.
+func (s *Service) readyWriter(ctx context.Context, needed bool) error {
+	if !needed {
+		return nil
+	}
+	if s.writer == nil || s.canWrite != nil && !s.canWrite() {
+		return ErrWriterUnavailable
+	}
+	return s.checkSpend(ctx)
+}
+
+// writtenFrom reports whether in's drafts were written from original
+// originalID holding text; true when in doesn't say what they were written
+// from.
+func writtenFrom(originalID, text string, in Input) bool {
+	return (in.Original == "" || in.Original == originalID) &&
+		(in.OriginalDigest == "" || in.OriginalDigest == piece.TextDigest(text))
 }
 
 // needsWriter reports whether any job is written for another platform than

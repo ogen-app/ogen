@@ -178,7 +178,7 @@ type CarrySkip struct {
 	PostID          string `json:"postId"`
 	PlatformID      string `json:"platformId,omitempty"`
 	SocialAccountID string `json:"socialAccountId,omitempty"`
-	Reason          string `json:"reason" enums:"published,scheduled,not_behind,removed"`
+	Reason          string `json:"reason" enums:"published,scheduled,not_behind,removed,edited"`
 }
 
 // CarryFailure is an adaptation whose change wasn't written.
@@ -278,7 +278,7 @@ var _ Adapting = (*adapt.Service)(nil)
 // it.
 type CarryingOver interface {
 	CarryOver(ctx context.Context, postID, actor string) (*drift.Proposal, error)
-	ApplyCarryOver(ctx context.Context, postID, content, toVersionID, actor string) (int, error)
+	ApplyCarryOver(ctx context.Context, postID, content, toVersionID, baseDigest, actor string) (int, error)
 }
 
 var _ CarryingOver = (*drift.Service)(nil)

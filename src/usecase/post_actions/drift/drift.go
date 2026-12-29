@@ -47,6 +47,9 @@ var (
 	// ErrWriterFailed marks a carry-over whose writer failed; the writer's
 	// error is wrapped with it.
 	ErrWriterFailed = errors.New("the writer failed")
+	// ErrEditedSince is returned when a carried-over proposal is saved over
+	// an adaptation whose text changed since the proposal was written.
+	ErrEditedSince = errors.New("the post was edited since the change was written")
 )
 
 // Carrier writes the changes of the original into adaptation postID, in its
@@ -283,8 +286,9 @@ func (s *Service) ValidateCaughtUp(ctx context.Context, postID, versionID string
 
 // Proposal is an adaptation's text with the original's change carried over,
 // not saved. Saving it with ToVersionID as the caught-up version marks the
-// post in step.
+// post in step. Base is the adaptation's text it was written from.
 type Proposal struct {
+	Base    string
 	Content string
 	// ThreadSegments are Content's posts for a thread; nil for a single post.
 	ThreadSegments models.ThreadSegments
@@ -326,7 +330,7 @@ func (s *Service) CarryOver(ctx context.Context, postID, actor string) (*Proposa
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWriterFailed, err)
 	}
-	p := &Proposal{Content: content, FromVersionID: st.from.ID, ToVersionID: toVersionID}
+	p := &Proposal{Base: st.post.Content, Content: content, FromVersionID: st.from.ID, ToVersionID: toVersionID}
 	if st.post.IsThread() {
 		if p.ThreadSegments, err = s.segments(ctx, st.post, content); err != nil {
 			return nil, err
@@ -354,9 +358,11 @@ func (s *Service) segments(ctx context.Context, post *models.Post, content strin
 
 // ApplyCarryOver saves a carried-over proposal: content becomes adaptation
 // postID's text, saved as a version noted PostVersionNoteCarriedOver, and
-// toVersionID its version of the original, in one transaction. It returns
-// the number of the version saved.
-func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersionID, actor string) (int, error) {
+// toVersionID its version of the original, in one transaction. baseDigest,
+// when set, is the piece.TextDigest of the text the proposal was written
+// from: an adaptation edited since is left alone (ErrEditedSince). It
+// returns the number of the version saved.
+func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersionID, baseDigest, actor string) (int, error) {
 	var number int
 	err := s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
 		set, err := piece.LockPost(ctx, tx, postID)
@@ -373,6 +379,8 @@ func (s *Service) ApplyCarryOver(ctx context.Context, postID, content, toVersion
 			return ErrPublished
 		case post.Status == models.PostStatusScheduled:
 			return ErrScheduled
+		case baseDigest != "" && piece.TextDigest(post.Content) != baseDigest:
+			return ErrEditedSince
 		}
 		if v, err := versionOf(ctx, tx, toVersionID, set.Piece.OriginalPostID); err != nil {
 			return err

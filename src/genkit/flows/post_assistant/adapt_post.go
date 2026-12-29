@@ -53,13 +53,16 @@ type CreateAdaptationsInput struct {
 }
 
 // AdaptDraft is one offered draft. ScheduledAt is RFC 3339, empty when it
-// isn't scheduled.
+// isn't scheduled; Parts and Note are as on its card row, so a card made
+// afresh shows them too.
 type AdaptDraft struct {
 	PlatformID      string `json:"platformId"`
 	SocialAccountID string `json:"socialAccountId"`
 	PostType        string `json:"postType"`
 	ScheduledAt     string `json:"scheduledAt,omitempty"`
 	Content         string `json:"content"`
+	Parts           int    `json:"parts,omitempty"`
+	Note            string `json:"note,omitempty"`
 }
 
 // adaptCandidate is an account, on a platform, the original could be adapted
@@ -342,7 +345,7 @@ func adaptRefusal(err error) error {
 // adaptPlanOf is the offer of res's drafts, and the call that creates them.
 // It refuses when every target failed on the spending limit.
 func (st *requestState) adaptPlanOf(ctx context.Context, source *models.Post, campaign *models.Campaign, offered []adaptCandidate, skipped []AdaptSkip, schedule string, res *adapt.Result) (*AdaptPlanPayload, CreateAdaptationsInput, error) {
-	plan := &AdaptPlanPayload{SourcePostID: source.ID, SourceDigest: digest(source.Content), Schedule: schedule,
+	plan := &AdaptPlanPayload{SourcePostID: source.ID, SourceDigest: piece.TextDigest(source.Content), Schedule: schedule,
 		Targets: []AdaptTarget{}, Skipped: skipped, Failed: []AdaptFailure{}}
 	args := CreateAdaptationsInput{PostID: st.postID, SourcePostID: source.ID, SourceDigest: plan.SourceDigest}
 	for _, f := range res.Failed {
@@ -363,7 +366,7 @@ func (st *requestState) adaptPlanOf(ctx context.Context, source *models.Post, ca
 		t := AdaptTarget{PlatformID: c.platform.ID, PlatformName: c.platform.Name, SocialAccountID: c.accountID(), AccountName: candidateAccount(c),
 			PostType: d.Target.PostType, Preview: preview(d.Content), Chars: utf8.RuneCountInString(d.Content), Parts: len(d.ThreadSegments),
 			Note: adaptNote(c, d.Target.PostType, media, campaign)}
-		draft := AdaptDraft{PlatformID: t.PlatformID, SocialAccountID: t.SocialAccountID, PostType: t.PostType, Content: d.Content}
+		draft := AdaptDraft{PlatformID: t.PlatformID, SocialAccountID: t.SocialAccountID, PostType: t.PostType, Content: d.Content, Parts: t.Parts, Note: t.Note}
 		if d.ScheduledAt != nil {
 			t.ScheduledAt = new(d.ScheduledAt.UTC().Format(time.RFC3339))
 			draft.ScheduledAt = *t.ScheduledAt
@@ -482,7 +485,7 @@ func (st *requestState) planOfDrafts(ctx context.Context, in CreateAdaptationsIn
 	plan := &AdaptPlanPayload{SourcePostID: in.SourcePostID, SourceDigest: in.SourceDigest, Targets: []AdaptTarget{}}
 	for _, d := range in.Drafts {
 		t := AdaptTarget{PlatformID: d.PlatformID, PlatformName: platformName(st.platforms, d.PlatformID), SocialAccountID: d.SocialAccountID,
-			PostType: d.PostType, Preview: preview(d.Content), Chars: utf8.RuneCountInString(d.Content)}
+			PostType: d.PostType, Preview: preview(d.Content), Chars: utf8.RuneCountInString(d.Content), Parts: d.Parts, Note: d.Note}
 		if i := slices.IndexFunc(accounts, func(a models.SocialAccount) bool { return a.ID == d.SocialAccountID }); i >= 0 {
 			t.AccountName = accountName(accounts[i])
 		}
@@ -496,14 +499,19 @@ func (st *requestState) planOfDrafts(ctx context.Context, in CreateAdaptationsIn
 
 // adaptStillHolds is in without the drafts whose account joined the
 // original's set or was disconnected since the offer, with what changed. A
-// change to the original's text refuses it all.
+// change to the original's text, or another post made the original,
+// refuses it all.
 func adaptStillHolds(ctx context.Context, in CreateAdaptationsInput) (CreateAdaptationsInput, []assistantkit.Change, error) {
 	st := getRequestState(ctx)
 	source, err := st.repos.Posts.GetByID(ctx, in.SourcePostID)
 	if err != nil {
 		return in, nil, writeErr(err, "load the original")
 	}
-	if digest(source.Content) != in.SourceDigest {
+	if source.Piece != nil && !source.Piece.IsOriginal {
+		return in, []assistantkit.Change{{Reason: "another post was made the original since these were written", Code: assistantkit.ChangeOther}},
+			assistantkit.Refused("another post was made the original since these were written; ask again to write them from it")
+	}
+	if piece.TextDigest(source.Content) != in.SourceDigest {
 		return in, []assistantkit.Change{{Reason: "the original changed since these were written", Code: assistantkit.ChangeOther}},
 			assistantkit.Refused("the original changed since these were written; ask again to write them from its new text")
 	}
@@ -559,7 +567,7 @@ func toolCreateAdaptations(ctx context.Context, in CreateAdaptationsInput) (*Ada
 	var mu sync.Mutex
 	done := 0
 	res, err := st.adaptSvc.Adapt(ctx, in.SourcePostID, adapt.Input{
-		Drafts: drafts, Actor: st.actor,
+		Drafts: drafts, Actor: st.actor, Original: in.SourcePostID, OriginalDigest: in.SourceDigest,
 		Progress: func(r adapt.TargetResult) {
 			if r.Post == nil {
 				return
