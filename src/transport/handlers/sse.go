@@ -17,6 +17,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
+	"github.com/ogen-app/ogen/src/kernel/usage"
 )
 
 // defaultHeartbeatInterval keeps idle SSE connections alive past
@@ -80,9 +81,14 @@ type flowErrorPayload struct {
 	Offer *models.AssistantOfferState `json:"offer,omitempty"`
 }
 
+// reasonUsageLimit is a flow error's reason when the workspace's AI spending
+// limit is reached.
+const reasonUsageLimit = "usage_limit_exceeded"
+
 // flowError classifies an AI-flow failure: the flow's validation error V is a
-// 400, carrying its Reason when it has one, its model-call error A a 502,
-// anything else a 500 carrying err's text.
+// 400, carrying its Reason when it has one, its model-call error A a 502, a
+// reached spending limit a 402 with reason usage_limit_exceeded, anything
+// else a 500 carrying err's text.
 func flowError[V, A error](err error) flowErrorPayload {
 	if ve, ok := errors.AsType[V](err); ok {
 		p := flowErrorPayload{Message: ve.Error(), Code: fiber.StatusBadRequest}
@@ -93,6 +99,9 @@ func flowError[V, A error](err error) flowErrorPayload {
 	}
 	if ae, ok := errors.AsType[A](err); ok {
 		return flowErrorPayload{Message: ae.Error(), Code: fiber.StatusBadGateway}
+	}
+	if le, ok := errors.AsType[*usage.LimitExceededError](err); ok {
+		return flowErrorPayload{Message: le.Error(), Code: fiber.StatusPaymentRequired, Reason: reasonUsageLimit}
 	}
 	return flowErrorPayload{Message: err.Error(), Code: fiber.StatusInternalServerError}
 }

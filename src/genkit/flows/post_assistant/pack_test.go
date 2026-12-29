@@ -97,11 +97,13 @@ func (m *memProposals) ListOpen(context.Context, models.AssistantScopeKind, stri
 	return nil, nil
 }
 
-// Only schedulePost of the post pack's offers makes no model call once
-// confirmed, so it alone is confirmable past the spend cap.
-func TestDefineTools_ScheduleIsFree(t *testing.T) {
+// The post pack's offers make no model call once confirmed: a schedule,
+// drafts already written and changes already written are confirmable past
+// the spend cap.
+func TestDefineTools_OffersAreFree(t *testing.T) {
+	free := []string{"schedulePost", "createAdaptations", "applyCarryOver"}
 	for _, s := range defineTools(genkit.Init(t.Context())) {
-		if s.Free != (s.Name == "schedulePost") {
+		if s.Free != slices.Contains(free, s.Name) {
 			t.Errorf("%s: Free = %v", s.Name, s.Free)
 		}
 	}

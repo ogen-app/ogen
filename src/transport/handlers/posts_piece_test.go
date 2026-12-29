@@ -399,6 +399,11 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		Expect(behind.BehindOriginal).To(BeTrue())
 		Expect(behind.OriginalChangedAt).NotTo(BeNil())
 		Expect(get(orig.ID).BehindOriginal).To(BeFalse())
+		// Every read of the set says which member is behind.
+		members := get(orig.ID).Piece.Members
+		Expect(members).To(ContainElement(SatisfyAll(
+			HaveField("PostID", a.ID), HaveField("BehindOriginal", true), HaveField("OriginalChangedAt", Not(BeNil())))))
+		Expect(members).To(ContainElement(SatisfyAll(HaveField("PostID", orig.ID), HaveField("BehindOriginal", false))))
 
 		resp = call("GET", "/api/posts/"+a.ID+"/original-diff", nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))

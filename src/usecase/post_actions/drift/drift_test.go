@@ -307,7 +307,8 @@ func TestApplyCarryOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.drift.ApplyCarryOver(h.Ctx, a.ID, p.Content, p.ToVersionID, "user-1"); err != nil {
+	number, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, p.Content, p.ToVersionID, "user-1")
+	if err != nil {
 		t.Fatal(err)
 	}
 	got := h.Get(t, a.ID)
@@ -316,10 +317,10 @@ func TestApplyCarryOver(t *testing.T) {
 		t.Errorf("after apply: content %q, behind %v, base %s, latest version %q", got.Content, h.behind(t, a.ID), h.Version(t, a.ID), latest)
 	}
 	v, err := repository.NewPostVersionRepository(h.DB).GetLatestByPostID(h.Ctx, a.ID)
-	if err != nil || v.Note != models.PostVersionNoteCarriedOver {
-		t.Errorf("latest version = %+v, %v", v, err)
+	if err != nil || v.Note != models.PostVersionNoteCarriedOver || v.VersionNumber != number {
+		t.Errorf("latest version = %+v, %v; apply said %d", v, err, number)
 	}
-	if err := h.drift.ApplyCarryOver(h.Ctx, a.ID, "x", h.Version(t, h.Post(t, piecetest.Opts{}).ID), "user-1"); !errors.Is(err, drift.ErrVersionNotOfOriginal) {
+	if _, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, "x", h.Version(t, h.Post(t, piecetest.Opts{}).ID), "user-1"); !errors.Is(err, drift.ErrVersionNotOfOriginal) {
 		t.Errorf("a foreign version = %v", err)
 	}
 }

@@ -466,6 +466,7 @@ func (d *deps) genkitDeps() genkitDeps {
 			Attachments: r.postAttachmentRepo,
 			Notes:       r.postNoteRepo,
 			Brands:      r.brandRepo,
+			Accounts:    r.socialAccountRepo,
 		},
 		postQualityRepos: post_quality.PostQualityRepos{
 			Posts:        r.postRepo,
@@ -566,11 +567,14 @@ func (d *deps) genkitDeps() genkitDeps {
 		restoreSvc:          d.svc.restore,
 		scheduleSvc:         d.svc.schedule,
 		noteSvc:             d.svc.notes,
-		recorder:            d.usage.recorder,
-		checker:             d.usage.checker,
-		notifier:            d.notifier,
-		limiter:             d.entitlements.limiter,
-		qualityAuto:         d.qualityAuto,
+		postSets: postSets{
+			adapt: d.svc.adapt, drift: d.svc.drift, pieceStats: d.analytics.Service(), profileID: d.zernioProfileID,
+		},
+		recorder:    d.usage.recorder,
+		checker:     d.usage.checker,
+		notifier:    d.notifier,
+		limiter:     d.entitlements.limiter,
+		qualityAuto: d.qualityAuto,
 	}
 }
 

@@ -82,7 +82,7 @@ func NewPack(g *genkit.Genkit, cfg PostAssistantFlowConfig, repos PostAssistantR
 	}
 	return assistant.Pack{
 		Name:         PackName,
-		Summary:      "edit one post's copy, add notes to it, restore its versions, clone it to another platform, schedule it, and answer from its assets",
+		Summary:      "edit one post's copy, add notes to it, restore its versions, clone it to another platform or adapt it to several, carry its edits over to its adaptations, schedule it, say how it did on every platform, and answer from its assets",
 		Scopes:       []models.AssistantScopeKind{models.AssistantScopePost},
 		Instructions: p.rules,
 		Define: func(g *genkit.Genkit) ([]assistantkit.Spec, error) {
@@ -137,6 +137,10 @@ func beginOn(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig,
 		restoreSvc:      cfg.RestoreService,
 		scheduleSvc:     cfg.ScheduleService,
 		noteSvc:         cfg.NoteService,
+		adaptSvc:        cfg.Adapt,
+		drift:           cfg.Drift,
+		pieceStats:      cfg.PieceStats,
+		profileID:       cfg.ProfileID,
 		qualityAuto:     cfg.QualityAuto,
 		hub:             cfg.Hub,
 		owner:           post.CreatedBy,
@@ -165,6 +169,9 @@ func beginOn(ctx context.Context, g *genkit.Genkit, cfg PostAssistantFlowConfig,
 		if sb := buildSchedulingContext(ctx, post, repos); sb != "" {
 			block += "\n\n" + strings.TrimSpace(sb)
 		}
+	}
+	if pb := buildPieceContext(ctx, post, repos, st.platforms); pb != "" {
+		block += "\n\n" + strings.TrimSpace(pb)
 	}
 	return withRequestState(ctx, st), block + "\n</post>\n\n", nil
 }
@@ -206,8 +213,31 @@ func end(ctx context.Context) (*assistant.PackResult, error) {
 	if len(r.NotesCreated) > 0 {
 		assistantkit.Touch(ctx, "note", "")
 	}
-	publishFinalised(st.hub, st.postID, st.owner, r.Action)
-	notifyFinalised(st.notifier, st.tenant, st.owner, st.postID, r)
+	if p := r.AdaptPlan; p != nil {
+		assistant.Emit(ctx, string(SSEEventAdaptPlanComplete), p)
+	}
+	if a := r.Adaptations; a != nil {
+		assistant.Emit(ctx, string(SSEEventAdaptComplete), a)
+		for _, p := range a.Posts {
+			assistantkit.Touch(ctx, "post", p.PostID)
+		}
+		assistantkit.Touch(ctx, "post", st.postID)
+	}
+	if p := r.CarryOverPlan; p != nil {
+		assistant.Emit(ctx, string(SSEEventCarryOverPlanDone), p)
+	}
+	if c := r.CarriedOver; c != nil {
+		assistant.Emit(ctx, string(SSEEventCarryOverComplete), c)
+		for _, p := range c.Saved {
+			assistantkit.Touch(ctx, "post", p.PostID)
+		}
+		assistantkit.Touch(ctx, "post", st.postID)
+	}
+	// Only committed work is announced: a read or an offer changed nothing.
+	if r.Action != "" {
+		publishFinalised(st.hub, st.postID, st.owner, r.Action)
+		notifyFinalised(st.notifier, st.tenant, st.owner, st.postID, r)
+	}
 	return &assistant.PackResult{Value: r, Fallback: r.Explanation}, nil
 }
 
@@ -236,8 +266,9 @@ func notifyFinalised(n *notify.Service, tenantID, ownerID, postID string, r *Pos
 }
 
 // result is what the turn's tools committed, labelled by the most telling:
-// a clone, restore or schedule over an edit, and an edit over notes. nil
-// when nothing was committed.
+// adaptations or a carry-over over a clone, restore or schedule, those over
+// an edit, and an edit over notes; with what a read or an offer found,
+// which labels nothing. nil when the turn did neither.
 func (st *requestState) result() *PostAssistantResponse {
 	r := &PostAssistantResponse{}
 	if e := st.editResult; e != nil {
@@ -281,19 +312,52 @@ func (st *requestState) result() *PostAssistantResponse {
 		r.Action, r.Explanation = actionCloned, fmt.Sprintf("Cloned this post into a new draft (#%s).", cr.Post.ID)
 		r.CloneResult = &CloneResultPayload{NewPostID: cr.Post.ID, PlatformID: cr.Post.PlatformID, PostType: cr.ResolvedPostType, Adapted: cr.Adapted}
 	}
-	if r.Action == "" {
+	st.pieceResult(r)
+	if r.Action == "" && r.AdaptPlan == nil && r.CarryOverPlan == nil && r.PieceStats == nil {
 		return nil
 	}
 	return r
 }
 
+// pieceResult adds to r what the turn's tools did across the post's
+// platforms: an adapt or carry-over offer and the figures read, then the
+// drafts created and the changes saved, which label the turn.
+func (st *requestState) pieceResult(r *PostAssistantResponse) {
+	r.PieceStats = st.pieceStatsResult
+	if p := st.adaptPlan; p != nil {
+		r.AdaptPlan = p
+		if r.Action == "" {
+			r.Explanation = "Offered " + countOf(len(p.Targets), "draft", "drafts") + " adapted from the original."
+		}
+	}
+	if p := st.carryOverPlan; p != nil {
+		r.CarryOverPlan = p
+		if r.Action == "" {
+			r.Explanation = "Offered the original's change for " + countOf(len(p.Items), "post", "posts") + "."
+		}
+	}
+	if r.Action == "" && r.PieceStats != nil && r.Explanation == "" {
+		r.Explanation = "Read how the post did on every platform."
+	}
+	if a := st.adaptations; a != nil {
+		r.Action, r.Adaptations = actionAdapted, a
+		r.Explanation = "Created " + countOf(len(a.Posts), "draft", "drafts") + " adapted from the original."
+	}
+	if c := st.carriedOver; c != nil {
+		r.Action, r.CarriedOver = actionCarriedOver, c
+		r.Explanation = "Carried the original's change over to " + countOf(len(c.Saved), "post", "posts") + "."
+	}
+}
+
 // Action values of PostAssistantResponse.Action.
 const (
-	actionEdited    = "edited"
-	actionCloned    = "cloned"
-	actionRestored  = "restored"
-	actionScheduled = "scheduled"
-	actionNoted     = "noted"
+	actionEdited      = "edited"
+	actionCloned      = "cloned"
+	actionRestored    = "restored"
+	actionScheduled   = "scheduled"
+	actionNoted       = "noted"
+	actionAdapted     = "adapted"
+	actionCarriedOver = "carried_over"
 )
 
 // publishFinalised announces committed work on the post on the shared event

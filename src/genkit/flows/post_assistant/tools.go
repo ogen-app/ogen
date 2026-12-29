@@ -99,6 +99,20 @@ type requestState struct {
 	noteSvc     *notes.Service
 	noteResults []*models.PostNote
 
+	// The post's message across platforms. adaptSvc, drift and pieceStats
+	// back the adapt, carry-over and figures tools; profileID finds the
+	// connected accounts adaptPost offers. Each tool records what it found
+	// or did for the turn's result.
+	adaptSvc         Adapting
+	drift            CarryingOver
+	pieceStats       PieceStatsReader
+	profileID        func(context.Context) (string, error)
+	adaptPlan        *AdaptPlanPayload
+	adaptations      *AdaptationsPayload
+	pieceStatsResult *PieceStatsPayload
+	carryOverPlan    *CarryOverPlanPayload
+	carriedOver      *CarriedOverPayload
+
 	// Writer support. In the hybrid path the planner loop runs on
 	// the cheap planning model and delegates all copywriting to the Sonnet
 	// writer via the editPost tool (and clonePost adaptation). g runs the
@@ -411,7 +425,7 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 				"adapts the copy to the target platform (pass an optional instruction to steer it). "+
 				"content is an explicit override only. Returns the new draft's id.",
 			assistantkit.Wrap(toolClonePost), ai.WithStrictSchema(false)), assistantkit.TierReversible,
-			`Call this for "clone this post", "duplicate this", "clone this for <platform>". Same platform: no targetPlatform, the copy is verbatim. Another platform: set targetPlatform to its name and let the server adapt the copy (pass the user's steer as instruction). An unknown platform is refused with the available ones: ask which. A post too long for one post on X or Threads is adapted there as a thread (postType thread in the result): say so. Cloning never changes this post.`),
+			`Call this for "clone this post", "duplicate this", "clone this for <platform>", "adapt this for <one platform>". Same platform: no targetPlatform, the copy is verbatim. Another platform: set targetPlatform to its name and let the server adapt the copy (pass the user's steer as instruction). An unknown platform is refused with the available ones: ask which. A post too long for one post on X or Threads is adapted there as a thread (postType thread in the result): say so. Cloning never changes this post. For several platforms, "all my other platforms" or "every account", use adaptPost; also use adaptPost when the account already has an adaptation (see "## On N platforms" in <post>), which says so instead of making a second one.`),
 		spec(genkit.DefineTool(g, "restoreVersion",
 			"Rolls the post back to an earlier saved version. Pass versionNumber "+
 				"(e.g. 2) for an explicit version, or relative:\"previous\" to undo the last change. "+
@@ -430,15 +444,52 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 				"(type note), instead of putting it in the post body. Returns the new note's id.",
 			assistantkit.Wrap(toolCreateNote), ai.WithStrictSchema(false)), assistantkit.TierReversible,
 			`Call this for "make an image prompt", "jot a note", "save this as a note" — anything that should NOT go into the post body. To change the copy AND capture a note, call both editPost and createNote.`),
+		spec(genkit.DefineTool(g, "getPieceStats",
+			"Returns how this post did on every platform it went out on: each platform's own figures with its own seen-by metric, "+
+				"the summed reactions, comments, shares, link clicks and interactions, the post that did best, and the posts not out yet. "+
+				"For a post on one platform it returns that post alone.",
+			assistantkit.Wrap(toolGetPieceStats), ai.WithStrictSchema(false)), assistantkit.TierRead,
+			`Call this for "how did this post do everywhere?", "how did it do across platforms?", "which platform worked best?". Lead with the best platform and why: its rate against that platform's usual (direction). Give the summed reactions, comments, shares, link clicks and interactions, calling the summed count "interactions", never "engagements", and each platform's seen-by figure under its own metric name. Never add up impressions, reach, views or followers, even when asked for one total: explain that each network counts views its own way (impressions on one, reach or views on another), so adding them would count the same people twice or mix different things. Engagement rate is interactions as a share of that platform's reach, never of its seen-by figure. Name the posts not out yet (notOut). Quote numbers as given.`),
+		spec(genkit.DefineTool(g, "adaptPost",
+			"Writes the original's copy for each connected account that has no adaptation yet, or for the platforms and accounts named, "+
+				"picks each one's time, and offers the drafts for the user to confirm. Accounts that already have an adaptation, need "+
+				"reconnecting or are on a platform switched off come back as skipped. Nothing is created until the user confirms.",
+			assistantkit.Wrap(toolAdaptPost), ai.WithStrictSchema(false)), assistantkit.TierRead,
+			`Call this for "adapt this to all my other platforms", "make a version for every account", "adapt this for LinkedIn and X". It always writes from the original. Omit targets to cover every connected account on the campaign's platforms that has no adaptation yet; pass targets only for the platforms, and accounts, the user named. Pass schedule same_time or unscheduled only when the user asks; spread is the default. It offers the drafts: relay the platforms, accounts, times and notes, and the skipped accounts with why, in one short message, and say they are created once the user confirms. Writing them is paid for even when the offer is dismissed, so don't call it again without a reason.`),
+		free(spec(genkit.DefineTool(g, "createAdaptations",
+			"Creates exactly the offered drafts in the original's set. Only runs once the user confirmed the offer.",
+			bindPost(func(in *CreateAdaptationsInput, id string) { in.PostID = id },
+				assistantkit.GatedRetry("createAdaptations", adaptGate, retryAdaptations, assistantkit.Wrap(toolCreateAdaptations))),
+			ai.WithStrictSchema(false)), assistantkit.TierProposal,
+			`Never call this yourself: it is what an adaptPost offer runs once confirmed.`)),
+		spec(genkit.DefineTool(g, "carryOverEdits",
+			"Writes the original's latest change into each adaptation behind it, in that post's own wording, touching only what changed, "+
+				"and offers the changes, each with its diff, for the user to confirm. Published and scheduled adaptations come back as skipped. "+
+				"Nothing is saved until the user confirms.",
+			assistantkit.Wrap(toolCarryOverEdits), ai.WithStrictSchema(false)), assistantkit.TierRead,
+			`Call this for "carry this edit over", "update the other platforms too", "bring the adaptations in step", "apply this change everywhere". Omit postIds for every adaptation behind the original; in an adaptation's own thread, when the user doesn't say everywhere or all of them, pass just that post. It offers the changes: say which posts change, that only the changed lines are touched, and that they are saved once the user confirms. Name the skipped ones with why; a scheduled one is locked, so say to unschedule it first. Never use editPost to change another post.`),
+		free(spec(genkit.DefineTool(g, "applyCarryOver",
+			"Saves the offered changes into the adaptations, each as a new version. Only runs once the user confirmed the offer.",
+			bindPost(func(in *ApplyCarryOverInput, id string) { in.PostID = id },
+				assistantkit.GatedRetry("applyCarryOver", carryGate, retryCarryOver, assistantkit.Wrap(toolApplyCarryOver))),
+			ai.WithStrictSchema(false)), assistantkit.TierProposal,
+			`Never call this yourself: it is what a carryOverEdits offer runs once confirmed.`)),
 	}
 }
 
 // bindScheduledPost names the turn's post in a schedule before it is offered,
 // whatever the model passed, so the offer stays bound to it.
 func bindScheduledPost[Out any](next ai.ToolFunc[SchedulePostInput, Out]) ai.ToolFunc[SchedulePostInput, Out] {
-	return func(ctx *ai.ToolContext, in SchedulePostInput) (Out, error) {
+	return bindPost(func(in *SchedulePostInput, id string) { in.PostID = id }, next)
+}
+
+// bindPost names the turn's post in a call, through set, before it is
+// offered, whatever the model passed, so the offer stays bound to it and a
+// card confirmed elsewhere begins on it.
+func bindPost[In, Out any](set func(*In, string), next ai.ToolFunc[In, Out]) ai.ToolFunc[In, Out] {
+	return func(ctx *ai.ToolContext, in In) (Out, error) {
 		if st, ok := requestStateFrom(ctx); ok && !assistantkit.Confirmed(ctx) {
-			in.PostID = st.postID
+			set(&in, st.postID)
 		}
 		return next(ctx, in)
 	}
