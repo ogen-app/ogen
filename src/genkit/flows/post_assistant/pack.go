@@ -313,7 +313,7 @@ func (st *requestState) result() *PostAssistantResponse {
 		r.CloneResult = &CloneResultPayload{NewPostID: cr.Post.ID, PlatformID: cr.Post.PlatformID, PostType: cr.ResolvedPostType, Adapted: cr.Adapted}
 	}
 	st.pieceResult(r)
-	if r.Action == "" && r.AdaptPlan == nil && r.CarryOverPlan == nil && r.PieceStats == nil {
+	if r.Action == "" && r.AdaptPlan == nil && r.CarryOverPlan == nil && r.PieceStats == nil && r.Adaptations == nil && r.CarriedOver == nil {
 		return nil
 	}
 	return r
@@ -339,13 +339,19 @@ func (st *requestState) pieceResult(r *PostAssistantResponse) {
 	if r.Action == "" && r.PieceStats != nil && r.Explanation == "" {
 		r.Explanation = "Read how the post did on every platform."
 	}
+	// A run labels the turn only when it made something: one where every
+	// item failed changed nothing.
 	if a := st.adaptations; a != nil {
-		r.Action, r.Adaptations = actionAdapted, a
-		r.Explanation = "Created " + countOf(len(a.Posts), "draft", "drafts") + " adapted from the original."
+		r.Adaptations, r.Explanation = a, "None of the drafts could be created."
+		if len(a.Posts) > 0 {
+			r.Action, r.Explanation = actionAdapted, "Created "+countOf(len(a.Posts), "draft", "drafts")+" adapted from the original."
+		}
 	}
 	if c := st.carriedOver; c != nil {
-		r.Action, r.CarriedOver = actionCarriedOver, c
-		r.Explanation = "Carried the original's change over to " + countOf(len(c.Saved), "post", "posts") + "."
+		r.CarriedOver, r.Explanation = c, "None of the adaptations could be saved."
+		if len(c.Saved) > 0 {
+			r.Action, r.Explanation = actionCarriedOver, "Carried the original's change over to "+countOf(len(c.Saved), "post", "posts")+"."
+		}
 	}
 }
 

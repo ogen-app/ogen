@@ -9,6 +9,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/textdiff"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/piece/piecetest"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/drift"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/update"
@@ -307,7 +308,14 @@ func TestApplyCarryOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	number, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, p.Content, p.ToVersionID, "user-1")
+	if p.Base != h.Get(t, a.ID).Content {
+		t.Fatalf("the proposal's base = %q", p.Base)
+	}
+	// An edit made while the change was written is never saved over.
+	if _, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, p.Content, p.ToVersionID, piece.TextDigest("an older text"), "user-1"); !errors.Is(err, drift.ErrEditedSince) {
+		t.Fatalf("over an edit = %v", err)
+	}
+	number, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, p.Content, p.ToVersionID, piece.TextDigest(p.Base), "user-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +328,7 @@ func TestApplyCarryOver(t *testing.T) {
 	if err != nil || v.Note != models.PostVersionNoteCarriedOver || v.VersionNumber != number {
 		t.Errorf("latest version = %+v, %v; apply said %d", v, err, number)
 	}
-	if _, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, "x", h.Version(t, h.Post(t, piecetest.Opts{}).ID), "user-1"); !errors.Is(err, drift.ErrVersionNotOfOriginal) {
+	if _, err := h.drift.ApplyCarryOver(h.Ctx, a.ID, "x", h.Version(t, h.Post(t, piecetest.Opts{}).ID), "", "user-1"); !errors.Is(err, drift.ErrVersionNotOfOriginal) {
 		t.Errorf("a foreign version = %v", err)
 	}
 }

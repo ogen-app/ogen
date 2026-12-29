@@ -13,6 +13,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/usage"
+	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/piece/piecetest"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/adapt"
 	"github.com/ogen-app/ogen/src/usecase/post_actions/clone"
@@ -306,6 +307,27 @@ func TestAdaptCreatesTheGivenDrafts(t *testing.T) {
 	}
 	if p := res.Posts[1]; p.Content != "And this" || p.ScheduledAt != nil {
 		t.Errorf("second = %q at %v", p.Content, p.ScheduledAt)
+	}
+}
+
+// Drafts written from an original are created only while it is still the
+// set's original and holds the text they were written from.
+func TestAdaptDraftsBoundToTheirOriginal(t *testing.T) {
+	h := newHarness(t)
+	orig := h.Post(t, piecetest.Opts{Content: "Written from this"})
+	other := h.Post(t, piecetest.Opts{Platform: xPlatform})
+	h.Link(t, orig.ID, other.ID)
+	drafts := []adapt.Draft{{Target: adapt.Target{PlatformID: piecetest.Threads}, Content: "For Threads"}}
+	_, err := h.svc.Adapt(h.Ctx, other.ID, adapt.Input{Drafts: drafts, Actor: "user-1", Original: other.ID})
+	refusal(t, err, adapt.CodeSourceChanged)
+	_, err = h.svc.Adapt(h.Ctx, orig.ID, adapt.Input{Drafts: drafts, Actor: "user-1", Original: orig.ID, OriginalDigest: piece.TextDigest("An older text")})
+	refusal(t, err, adapt.CodeSourceChanged)
+	if _, members := h.Members(t, orig.ID); len(members) != 2 {
+		t.Fatalf("a refused request created %v", members)
+	}
+	res := h.adapt(t, other.ID, adapt.Input{Drafts: drafts, Original: orig.ID, OriginalDigest: piece.TextDigest("Written from this")})
+	if len(res.Posts) != 1 {
+		t.Fatalf("result = %+v", res)
 	}
 }
 

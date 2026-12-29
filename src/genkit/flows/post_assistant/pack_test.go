@@ -250,6 +250,23 @@ func TestResult_ReportsTheLatestContent(t *testing.T) {
 	}
 }
 
+// A run that made nothing labels nothing, so nothing is announced; its
+// failures are still reported.
+func TestResult_FailedRunsLabelNothing(t *testing.T) {
+	st := &requestState{
+		adaptations: &AdaptationsPayload{Posts: []AdaptedPost{}, Failed: []AdaptFailure{{Code: "internal"}}},
+		carriedOver: &CarriedOverPayload{Saved: []CarriedOverPost{}, Skipped: []CarrySkip{{PostID: "a", Reason: "published"}}},
+	}
+	r := st.result()
+	if r == nil || r.Action != "" || r.Adaptations == nil || r.CarriedOver == nil {
+		t.Fatalf("result = %+v", r)
+	}
+	st.carriedOver.Saved = []CarriedOverPost{{PostID: "b", VersionNumber: 3}}
+	if r := st.result(); r.Action != actionCarriedOver {
+		t.Fatalf("a save labels the turn: %+v", r)
+	}
+}
+
 // An edit says which lines it rewrote, as they were before the turn.
 func TestResult_EditLines(t *testing.T) {
 	st := &requestState{

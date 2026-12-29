@@ -170,16 +170,20 @@ func (a *fakeAdapt) Adapt(_ context.Context, postID string, in adapt.Input) (*ad
 	return res, nil
 }
 
-// fakeDrift carries the change over by post, or fails with the post's
-// error; applying saves version 4 unless the post's apply error says
-// otherwise.
+// fakeDrift carries the change over by post, written from the post's text,
+// or fails with the post's error; editsDuring is a text the post is edited
+// to while its change is written. Applying saves version 4 unless the
+// post's apply error says otherwise.
 type fakeDrift struct {
-	mu        sync.Mutex
-	content   map[string]string
-	errs      map[string]error
-	applyErrs map[string]error
-	carried   []string
-	applied   []string
+	mu          sync.Mutex
+	posts       *setPosts
+	content     map[string]string
+	errs        map[string]error
+	applyErrs   map[string]error
+	editsDuring map[string]string
+	carried     []string
+	applied     []string
+	bases       []string
 }
 
 func (d *fakeDrift) CarryOver(_ context.Context, postID, _ string) (*drift.Proposal, error) {
@@ -189,16 +193,22 @@ func (d *fakeDrift) CarryOver(_ context.Context, postID, _ string) (*drift.Propo
 	if err := d.errs[postID]; err != nil {
 		return nil, err
 	}
-	return &drift.Proposal{Content: d.content[postID], FromVersionID: "v1", ToVersionID: "v8"}, nil
+	d.posts.mu.Lock()
+	defer d.posts.mu.Unlock()
+	base := d.posts.posts[postID].Content
+	if edit, ok := d.editsDuring[postID]; ok {
+		d.posts.posts[postID].Content = edit
+	}
+	return &drift.Proposal{Base: base, Content: d.content[postID], FromVersionID: "v1", ToVersionID: "v8"}, nil
 }
 
-func (d *fakeDrift) ApplyCarryOver(_ context.Context, postID, _, _, _ string) (int, error) {
+func (d *fakeDrift) ApplyCarryOver(_ context.Context, postID, _, _, baseDigest, _ string) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if err := d.applyErrs[postID]; err != nil {
 		return 0, err
 	}
-	d.applied = append(d.applied, postID)
+	d.applied, d.bases = append(d.applied, postID), append(d.bases, baseDigest)
 	return 4, nil
 }
 
@@ -250,8 +260,9 @@ type setFixture struct {
 }
 
 func newSetFixture() *setFixture {
+	posts := &setPosts{posts: map[string]*models.Post{}, behind: map[string]bool{}}
 	return &setFixture{
-		posts: &setPosts{posts: map[string]*models.Post{}, behind: map[string]bool{}},
+		posts: posts,
 		accounts: &setAccounts{active: []models.SocialAccount{
 			{ID: "li1", Platform: "linkedin", DisplayName: "Marta Diaz"},
 			{ID: "x1", Platform: "twitter", Username: "acme"},
@@ -260,7 +271,7 @@ func newSetFixture() *setFixture {
 		campaign: &models.Campaign{ID: "c1", Name: "Launch", TargetPlatforms: models.CampaignPlatforms{{ID: "pLI"}, {ID: "pX"}, {ID: "pTH"}, {ID: "pPI"}}},
 		versions: &memVersions{},
 		adapt:    &fakeAdapt{fail: map[string]string{}},
-		drift:    &fakeDrift{content: map[string]string{}, errs: map[string]error{}, applyErrs: map[string]error{}},
+		drift:    &fakeDrift{posts: posts, content: map[string]string{}, errs: map[string]error{}, applyErrs: map[string]error{}, editsDuring: map[string]string{}},
 		stats:    &fakeStats{},
 		offers:   &offers{},
 		events:   map[SSEEventKind][]any{},
@@ -291,6 +302,12 @@ func (f *setFixture) repos() PostAssistantRepos {
 func (f *setFixture) config() PostAssistantFlowConfig {
 	return PostAssistantFlowConfig{Adapt: f.adapt, Drift: f.drift, PieceStats: f.stats,
 		ProfileID: func(context.Context) (string, error) { return "prof", nil }}
+}
+
+// ctxState is the turn state of f.ctx.
+func (f *setFixture) ctxState(t *testing.T, postID string) *requestState {
+	t.Helper()
+	return getRequestState(f.ctx(t, postID))
 }
 
 // ctx is a turn on post postID, offering into f.offers.
