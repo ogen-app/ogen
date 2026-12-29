@@ -40,16 +40,16 @@ func TestPostAnalyticsListByPostIDs(t *testing.T) {
 	}
 }
 
-// PublishedPieceMembers and PublishedInCampaign read published posts with
-// their set's original; ScopeKeysByID names a post's set.
+// PublishedPieceMembers and PublishedInWindow read published posts with
+// their set's original.
 func TestPostRepositoryPieceAnalyticsReads(t *testing.T) {
 	db := openMigratedDB(t)
 	ctx := tenantCtx()
 	posts := repository.NewPostRepository(db)
 	day := func(d int) *time.Time { return new(time.Date(2026, 12, d, 9, 0, 0, 0, time.UTC)) }
-	seed := func(id, piece string, status models.PostStatus, published, scheduled *time.Time) {
+	seed := func(id, campaign, piece string, status models.PostStatus, published, scheduled *time.Time) {
 		t.Helper()
-		p := &models.Post{ID: id, CampaignID: "c1", PlatformID: "plat-" + id, Title: "T " + id, Content: "x",
+		p := &models.Post{ID: id, CampaignID: campaign, PlatformID: "plat-" + id, Title: "T " + id, Content: "x",
 			MediaURLs: models.StringSlice{}, UsedAssetIDs: models.StringSlice{}, Status: status, PublishedAt: published,
 			ScheduledAt: scheduled, CTAType: models.CTATypeNone, CreatedBy: "user-1", CreatedAt: *day(1), UpdatedAt: *day(1)}
 		if piece != "" {
@@ -62,11 +62,12 @@ func TestPostRepositoryPieceAnalyticsReads(t *testing.T) {
 	if _, err := db.NewInsert().Model(&models.ContentPiece{ID: "s1", CampaignID: "c1", OriginalPostID: "o"}).Exec(ctx); err != nil {
 		t.Fatal(err)
 	}
-	seed("o", "s1", models.PostStatusDraft, nil, day(9))
-	seed("late", "s1", models.PostStatusPublished, day(8), day(8))
-	seed("early", "s1", models.PostStatusPublished, day(3), day(3))
-	seed("solo", "", models.PostStatusPublished, day(4), nil)
-	seed("old", "", models.PostStatusPublished, day(1), nil)
+	seed("o", "c1", "s1", models.PostStatusDraft, nil, day(9))
+	seed("late", "c1", "s1", models.PostStatusPublished, day(8), day(8))
+	seed("early", "c1", "s1", models.PostStatusPublished, day(3), day(3))
+	seed("solo", "c1", "", models.PostStatusPublished, day(4), nil)
+	seed("old", "c1", "", models.PostStatusPublished, day(1), nil)
+	seed("other", "c2", "", models.PostStatusPublished, day(4), nil)
 
 	members, err := posts.PublishedPieceMembers(ctx, []string{"s1"})
 	if err != nil {
@@ -83,7 +84,7 @@ func TestPostRepositoryPieceAnalyticsReads(t *testing.T) {
 		t.Errorf("member = %+v", m)
 	}
 
-	inWindow, err := posts.PublishedInCampaign(ctx, "c1", *day(2), *day(5))
+	inWindow, err := posts.PublishedInWindow(ctx, *day(2), *day(5), "c1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,8 +92,15 @@ func TestPostRepositoryPieceAnalyticsReads(t *testing.T) {
 		t.Fatalf("in window = %+v", inWindow)
 	}
 
-	keys, err := posts.ScopeKeysByID(ctx, []string{"late", "solo"})
-	if err != nil || keys["late"].PieceID != "s1" || keys["solo"].PieceID != "" {
-		t.Errorf("scope keys = %+v, %v", keys, err)
+	all, err := posts.PublishedInWindow(ctx, *day(2), *day(5), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids = ids[:0]
+	for _, p := range all {
+		ids = append(ids, p.ID)
+	}
+	if !slices.Equal(ids, []string{"early", "other", "solo"}) {
+		t.Fatalf("every campaign = %v, want early, other, solo", ids)
 	}
 }

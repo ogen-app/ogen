@@ -153,7 +153,7 @@ func (r *fakePostRepo) ListManualPublishDue(context.Context, time.Time, int) ([]
 func (r *fakePostRepo) PublishedAtsBetween(context.Context, time.Time, time.Time, []string, string) ([]time.Time, error) {
 	return nil, nil
 }
-func (r *fakePostRepo) PublishedInCampaign(context.Context, string, time.Time, time.Time) ([]repository.PieceMemberPost, error) {
+func (r *fakePostRepo) PublishedInWindow(context.Context, time.Time, time.Time, string) ([]repository.PieceMemberPost, error) {
 	return nil, nil
 }
 func (r *fakePostRepo) PublishedPieceMembers(context.Context, []string) ([]repository.PieceMemberPost, error) {
