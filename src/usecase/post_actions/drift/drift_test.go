@@ -136,14 +136,24 @@ func TestDiffAndKeep(t *testing.T) {
 		t.Fatalf("diff to = %+v, %v; want %s", d, err, v.ID)
 	}
 
-	// Keep: in step without touching the text, twice over.
-	for range 2 {
-		if err := h.drift.Keep(h.Ctx, a.ID, "user-1"); err != nil {
-			t.Fatal(err)
-		}
+	// Keep: in step without touching the text; once in step, a second keep
+	// is refused and changes nothing.
+	if err := h.drift.Keep(h.Ctx, a.ID, "user-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.drift.Keep(h.Ctx, a.ID, "user-1"); !errors.Is(err, drift.ErrNotBehind) {
+		t.Errorf("keep in step = %v", err)
 	}
 	if h.behind(t, a.ID) || h.Version(t, a.ID) != v.ID || h.Get(t, a.ID).Content != a.Content {
 		t.Errorf("after keep: behind %v, base %s, content %q", h.behind(t, a.ID), h.Version(t, a.ID), h.Get(t, a.ID).Content)
+	}
+	// An untracked adaptation is never behind, so it isn't kept either.
+	if _, err := h.DB.ExecContext(h.Ctx, `UPDATE posts SET adapted_from_version_id = NULL WHERE id = ?`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.edit(t, orig.ID, "changed again")
+	if err := h.drift.Keep(h.Ctx, a.ID, "user-1"); !errors.Is(err, drift.ErrNotBehind) {
+		t.Errorf("keep of an untracked adaptation = %v", err)
 	}
 	if err := h.drift.Keep(h.Ctx, orig.ID, "user-1"); !errors.Is(err, drift.ErrIsOriginal) {
 		t.Errorf("keep of the original = %v", err)

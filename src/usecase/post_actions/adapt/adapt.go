@@ -123,19 +123,33 @@ type Draft struct {
 	ScheduledAt    *time.Time            `json:"scheduled_at"`
 }
 
-// Failure is a target that wasn't made, and why.
+// Failure is a target that wasn't made, and why. A CodeThreadTooLong
+// failure says how many posts the thread would have and how many it may.
 type Failure struct {
-	Target Target `json:"target"`
-	Code   string `json:"code"`
+	Target   Target `json:"target"`
+	Code     string `json:"code"`
+	Posts    int    `json:"posts,omitzero"`
+	MaxPosts int    `json:"max_posts,omitzero"`
 }
 
 // TargetResult is one target's outcome, as Progress reports it: its draft
-// (dry run), its post (create), or its failure code.
+// (dry run), its post (create), or its failure code, with a too-long
+// thread's posts and cap.
 type TargetResult struct {
-	Target Target
-	Draft  *Draft
-	Post   *models.Post
-	Code   string
+	Target   Target
+	Draft    *Draft
+	Post     *models.Post
+	Code     string
+	Posts    int
+	MaxPosts int
+}
+
+// fail records err as r's failure.
+func (r *TargetResult) fail(ctx context.Context, err error) {
+	r.Code = failureCode(ctx, err)
+	if e, ok := errors.AsType[*threadsplit.TooLongError](err); ok {
+		r.Posts, r.MaxPosts = e.Posts, e.Max
+	}
 }
 
 // Input is one adapt request.
@@ -344,7 +358,7 @@ func (s *Service) source(ctx context.Context, postID string) (*models.Post, erro
 func (r *Result) add(o TargetResult) {
 	switch {
 	case o.Code != "":
-		r.Failed = append(r.Failed, Failure{Target: o.Target, Code: o.Code})
+		r.Failed = append(r.Failed, Failure{Target: o.Target, Code: o.Code, Posts: o.Posts, MaxPosts: o.MaxPosts})
 	case o.Draft != nil:
 		r.Drafts = append(r.Drafts, *o.Draft)
 	case o.Post != nil:
@@ -500,14 +514,14 @@ func (s *Service) one(ctx context.Context, original *models.Post, j job, in Inpu
 
 	content, postType, written, err := s.write(ctx, original, j, rewrite)
 	if err != nil {
-		r.Code = failureCode(ctx, err)
+		r.fail(ctx, err)
 		return r
 	}
 	r.Target.PostType = postType
 	if in.DryRun {
 		d, err := draftOf(original, j, content, postType, written)
 		if err != nil {
-			r.Code = failureCode(ctx, err)
+			r.fail(ctx, err)
 			return r
 		}
 		r.Draft = d
@@ -528,7 +542,7 @@ func (s *Service) one(ctx context.Context, original *models.Post, j job, in Inpu
 	}
 	cr, err := s.clone.Clone(ctx, original.ID, opts)
 	if err != nil {
-		r.Code = failureCode(ctx, err)
+		r.fail(ctx, err)
 		return r
 	}
 	r.Post = cr.Post

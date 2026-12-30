@@ -106,14 +106,15 @@ func (h *PostsHandler) OriginalDiff(c *fiber.Ctx) error {
 // KeepAdaptation godoc
 // @Summary      Keep an adaptation as it is
 // @Description  Records that the adaptation stays as it is: it is in step with its original's
-// @Description  current text from now on. Its content is not touched.
+// @Description  current text from now on. Its content is not touched. A post that isn't
+// @Description  behind its original is refused with not_behind.
 // @Tags         posts
 // @Produce      json
 // @Security     CookieAuth
 // @Param        id   path      string  true  "Post Sqid"
 // @Success      200  {object}  models.Post
 // @Failure      404  {object}  map[string]string  "post_not_found or not_in_piece"
-// @Failure      409  {object}  map[string]string  "is_original or published"
+// @Failure      409  {object}  map[string]string  "is_original, published or not_behind"
 // @Failure      503  {object}  map[string]string
 // @Router       /api/posts/{id}/keep [post]
 func (h *PostsHandler) KeepAdaptation(c *fiber.Ctx) error {
