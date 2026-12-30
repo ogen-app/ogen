@@ -30,6 +30,9 @@ type EmailDeps struct {
 	// out only when the topic is on for them. nil skips the gate.
 	Contacts repository.EmailContactRepository
 	Topics   repository.EmailTopicRepository
+	// Journeys decides what a journey email's step does when it comes due
+	// and schedules the next one. nil sends journey emails as plain ones.
+	Journeys JourneySteps
 
 	// Bodies persists the rendered body at send so the operator Emails tab
 	// renders it even after the Resend message ages out of retention.

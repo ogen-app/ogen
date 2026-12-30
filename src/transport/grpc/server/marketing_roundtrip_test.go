@@ -14,8 +14,12 @@ import (
 
 	emailv1 "github.com/ogen-app/ogen/gen/email/v1"
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/jobs/outbox"
+	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/pgtest"
+	"github.com/ogen-app/ogen/src/usecase/journeys"
 	"github.com/ogen-app/ogen/src/usecase/marketing"
 )
 
@@ -40,6 +44,9 @@ func marketingClient(t *testing.T) (emailv1.MarketingAdminServiceClient, *sql.DB
 	audiences := repository.NewEmailAudienceRepository(db)
 	supp := repository.NewEmailSuppressionRepository(db)
 	confirms := &countedConfirms{}
+	if _, err := templates.SeedDefaults(t.Context(), repository.NewEmailTemplateRepository(db)); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := New(Deps{
 		Token:            token,
 		Tiers:            repository.NewTenantTierRepository(db),
@@ -56,6 +63,13 @@ func marketingClient(t *testing.T) (emailv1.MarketingAdminServiceClient, *sql.DB
 			Weekly:   repository.NewWeeklyReportRepository(db),
 			Prefs:    marketing.New(db, topics, contacts, supp),
 			Importer: marketing.NewImporter(db, topics, contacts, supp, audiences, confirms),
+			Journeys: journeys.New(journeys.Deps{
+				Journeys: repository.NewEmailJourneyRepository(db), Facts: repository.NewJourneyFacts(db),
+				Logs: repository.NewEmailLogRepository(db), Tenants: repository.NewTenantRepository(db),
+				Contacts: contacts, Topics: topics, Suppressions: supp, Templates: repository.NewEmailTemplateRepository(db),
+				Steps: queues.NewEnqueuer(outbox.NewWriter(db.DB)),
+			}),
+			JourneyRepo: repository.NewEmailJourneyRepository(db),
 		},
 	})
 	if err != nil {

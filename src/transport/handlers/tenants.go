@@ -30,15 +30,6 @@ type ProfileLifecycleEnqueuer interface {
 	EnqueueTeardownProfileTx(ctx context.Context, tx *sql.Tx, tenantID string) error
 }
 
-// EmailEnqueuer enqueues the CON-154 lifecycle emails (welcome + onboarding
-// drip) in the signup transaction, so they commit atomically with the new
-// tenant/user. Implemented by *queues.Enqueuer; a narrow interface here keeps
-// the handler out of the jobs package and unit-testable.
-type EmailEnqueuer interface {
-	EnqueueWelcomeEmailTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error
-	EnqueueDripTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error
-}
-
 // Signup throttle budget. POST /api/tenants is open and unauthenticated,
 // so it is throttled per client IP to blunt automated mass account creation.
 // Unlike login, every attempt is charged (a successful signup is exactly the

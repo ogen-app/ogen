@@ -17,6 +17,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
+	"github.com/ogen-app/ogen/src/usecase/journeys"
 	"github.com/ogen-app/ogen/src/usecase/marketing"
 )
 
@@ -40,6 +41,10 @@ type MarketingAdmin struct {
 	Weekly       WeeklyReportSwitch
 	Prefs        *marketing.Service
 	Importer     *marketing.Importer
+	// Journeys edits journeys and JourneyRepo reads them with their
+	// numbers. A nil Journeys leaves the journey calls Unimplemented.
+	Journeys    *journeys.Service
+	JourneyRepo repository.EmailJourneyRepository
 }
 
 // WeeklyReportSwitch turns a membership's weekly report on or off.

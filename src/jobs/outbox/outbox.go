@@ -45,6 +45,12 @@ func (w *Writer) WriteTx(ctx context.Context, tx *sql.Tx, kind string, req *jobs
 	return err
 }
 
+// WriteOnceTx is WriteTx for a job that must be queued once per dedupeKey
+// (see WriteOnce).
+func (w *Writer) WriteOnceTx(ctx context.Context, tx *sql.Tx, kind, dedupeKey string, req *jobsv1.EnqueueRequest) (bool, error) {
+	return write(ctx, tx, kind, dedupeKey, req)
+}
+
 // Write records the job in a transaction of its own, for callers that have
 // none.
 func (w *Writer) Write(ctx context.Context, kind string, req *jobsv1.EnqueueRequest) error {

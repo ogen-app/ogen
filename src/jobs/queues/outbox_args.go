@@ -75,7 +75,7 @@ func SendEmailArgs(t SendEmailTask) (*jobsv1.SendEmailArgs, error) {
 	m := &jobsv1.SendEmailArgs{
 		UserId: t.UserID, TenantId: t.TenantID, TemplateKey: t.TemplateKey, EmailKind: string(t.EmailKind),
 		IdempotencyKey: t.IdempotencyKey, ToEmail: t.ToEmail, ToName: t.ToName, Vars: t.Vars,
-		ContactId: t.ContactID, Topic: t.Topic,
+		ContactId: t.ContactID, Topic: t.Topic, JourneyId: t.JourneyID, JourneyStep: t.JourneyStep,
 	}
 	// report carries a template's rich payload as JSON, opaque to
 	// river-service: the weekly report, or a feedback email's items.
@@ -102,7 +102,7 @@ func SendEmailTaskFromArgs(a *jobsv1.SendEmailArgs) (SendEmailTask, error) {
 		UserID: a.GetUserId(), TenantID: a.GetTenantId(), TemplateKey: a.GetTemplateKey(),
 		EmailKind: models.EmailKind(a.GetEmailKind()), IdempotencyKey: a.GetIdempotencyKey(),
 		ToEmail: a.GetToEmail(), ToName: a.GetToName(), Vars: a.GetVars(),
-		ContactID: a.GetContactId(), Topic: a.GetTopic(),
+		ContactID: a.GetContactId(), Topic: a.GetTopic(), JourneyID: a.GetJourneyId(), JourneyStep: a.GetJourneyStep(),
 	}
 	if report := a.GetReport(); len(report) > 0 {
 		var err error

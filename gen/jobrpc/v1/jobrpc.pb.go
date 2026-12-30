@@ -322,6 +322,7 @@ type PrepareEmailResponse struct {
 	//
 	//	*PrepareEmailResponse_Send
 	//	*PrepareEmailResponse_Settled
+	//	*PrepareEmailResponse_Defer
 	Result        isPrepareEmailResponse_Result `protobuf_oneof:"result"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -382,6 +383,15 @@ func (x *PrepareEmailResponse) GetSettled() *EmailSettled {
 	return nil
 }
 
+func (x *PrepareEmailResponse) GetDefer() *EmailDefer {
+	if x != nil {
+		if x, ok := x.Result.(*PrepareEmailResponse_Defer); ok {
+			return x.Defer
+		}
+	}
+	return nil
+}
+
 type isPrepareEmailResponse_Result interface {
 	isPrepareEmailResponse_Result()
 }
@@ -396,9 +406,18 @@ type PrepareEmailResponse_Settled struct {
 	Settled *EmailSettled `protobuf:"bytes,2,opt,name=settled,proto3,oneof"`
 }
 
+type PrepareEmailResponse_Defer struct {
+	// Not yet: snooze the job for the given time, then prepare it again. A
+	// step of a paused journey, or one outside its send window, answers
+	// this.
+	Defer *EmailDefer `protobuf:"bytes,3,opt,name=defer,proto3,oneof"`
+}
+
 func (*PrepareEmailResponse_Send) isPrepareEmailResponse_Result() {}
 
 func (*PrepareEmailResponse_Settled) isPrepareEmailResponse_Result() {}
+
+func (*PrepareEmailResponse_Defer) isPrepareEmailResponse_Result() {}
 
 // EmailMessage is a rendered email ready for the provider.
 type EmailMessage struct {
@@ -548,6 +567,59 @@ func (x *EmailSettled) GetReason() string {
 	return ""
 }
 
+type EmailDefer struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	After *durationpb.Duration   `protobuf:"bytes,1,opt,name=after,proto3" json:"after,omitempty"`
+	// Why the send waits, for logs.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmailDefer) Reset() {
+	*x = EmailDefer{}
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmailDefer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmailDefer) ProtoMessage() {}
+
+func (x *EmailDefer) ProtoReflect() protoreflect.Message {
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmailDefer.ProtoReflect.Descriptor instead.
+func (*EmailDefer) Descriptor() ([]byte, []int) {
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *EmailDefer) GetAfter() *durationpb.Duration {
+	if x != nil {
+		return x.After
+	}
+	return nil
+}
+
+func (x *EmailDefer) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 type RecordEmailOutcomeRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	Args    *v1.SendEmailArgs      `protobuf:"bytes,1,opt,name=args,proto3" json:"args,omitempty"`
@@ -565,7 +637,7 @@ type RecordEmailOutcomeRequest struct {
 
 func (x *RecordEmailOutcomeRequest) Reset() {
 	*x = RecordEmailOutcomeRequest{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[8]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -577,7 +649,7 @@ func (x *RecordEmailOutcomeRequest) String() string {
 func (*RecordEmailOutcomeRequest) ProtoMessage() {}
 
 func (x *RecordEmailOutcomeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[8]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -590,7 +662,7 @@ func (x *RecordEmailOutcomeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordEmailOutcomeRequest.ProtoReflect.Descriptor instead.
 func (*RecordEmailOutcomeRequest) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{8}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RecordEmailOutcomeRequest) GetArgs() *v1.SendEmailArgs {
@@ -636,7 +708,7 @@ type RecordEmailOutcomeResponse struct {
 
 func (x *RecordEmailOutcomeResponse) Reset() {
 	*x = RecordEmailOutcomeResponse{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[9]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -648,7 +720,7 @@ func (x *RecordEmailOutcomeResponse) String() string {
 func (*RecordEmailOutcomeResponse) ProtoMessage() {}
 
 func (x *RecordEmailOutcomeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[9]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -661,7 +733,7 @@ func (x *RecordEmailOutcomeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordEmailOutcomeResponse.ProtoReflect.Descriptor instead.
 func (*RecordEmailOutcomeResponse) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{9}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{10}
 }
 
 type StepRequest struct {
@@ -684,7 +756,7 @@ type StepRequest struct {
 
 func (x *StepRequest) Reset() {
 	*x = StepRequest{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[10]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -696,7 +768,7 @@ func (x *StepRequest) String() string {
 func (*StepRequest) ProtoMessage() {}
 
 func (x *StepRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[10]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -709,7 +781,7 @@ func (x *StepRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepRequest.ProtoReflect.Descriptor instead.
 func (*StepRequest) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{10}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *StepRequest) GetKind() string {
@@ -773,7 +845,7 @@ type StepResponse struct {
 
 func (x *StepResponse) Reset() {
 	*x = StepResponse{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[11]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -785,7 +857,7 @@ func (x *StepResponse) String() string {
 func (*StepResponse) ProtoMessage() {}
 
 func (x *StepResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[11]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -798,7 +870,7 @@ func (x *StepResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepResponse.ProtoReflect.Descriptor instead.
 func (*StepResponse) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{11}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *StepResponse) GetState() []byte {
@@ -944,7 +1016,7 @@ type HttpCall struct {
 
 func (x *HttpCall) Reset() {
 	*x = HttpCall{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[12]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -956,7 +1028,7 @@ func (x *HttpCall) String() string {
 func (*HttpCall) ProtoMessage() {}
 
 func (x *HttpCall) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[12]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -969,7 +1041,7 @@ func (x *HttpCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HttpCall.ProtoReflect.Descriptor instead.
 func (*HttpCall) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{12}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *HttpCall) GetUpstream() string {
@@ -1031,7 +1103,7 @@ type QueryParam struct {
 
 func (x *QueryParam) Reset() {
 	*x = QueryParam{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[13]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1043,7 +1115,7 @@ func (x *QueryParam) String() string {
 func (*QueryParam) ProtoMessage() {}
 
 func (x *QueryParam) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[13]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1056,7 +1128,7 @@ func (x *QueryParam) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryParam.ProtoReflect.Descriptor instead.
 func (*QueryParam) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{13}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *QueryParam) GetKey() string {
@@ -1095,7 +1167,7 @@ type SidecarCall struct {
 
 func (x *SidecarCall) Reset() {
 	*x = SidecarCall{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[14]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1107,7 +1179,7 @@ func (x *SidecarCall) String() string {
 func (*SidecarCall) ProtoMessage() {}
 
 func (x *SidecarCall) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[14]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1120,7 +1192,7 @@ func (x *SidecarCall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SidecarCall.ProtoReflect.Descriptor instead.
 func (*SidecarCall) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{14}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SidecarCall) GetService() string {
@@ -1174,7 +1246,7 @@ type StreamSource struct {
 
 func (x *StreamSource) Reset() {
 	*x = StreamSource{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[15]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1186,7 +1258,7 @@ func (x *StreamSource) String() string {
 func (*StreamSource) ProtoMessage() {}
 
 func (x *StreamSource) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[15]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1199,7 +1271,7 @@ func (x *StreamSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamSource.ProtoReflect.Descriptor instead.
 func (*StreamSource) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{15}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StreamSource) GetSourceUrl() string {
@@ -1243,7 +1315,7 @@ type StepResult struct {
 
 func (x *StepResult) Reset() {
 	*x = StepResult{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[16]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1255,7 +1327,7 @@ func (x *StepResult) String() string {
 func (*StepResult) ProtoMessage() {}
 
 func (x *StepResult) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[16]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1268,7 +1340,7 @@ func (x *StepResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepResult.ProtoReflect.Descriptor instead.
 func (*StepResult) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{16}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *StepResult) GetStatus() int32 {
@@ -1321,7 +1393,7 @@ type StepDone struct {
 
 func (x *StepDone) Reset() {
 	*x = StepDone{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[17]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1333,7 +1405,7 @@ func (x *StepDone) String() string {
 func (*StepDone) ProtoMessage() {}
 
 func (x *StepDone) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[17]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1346,7 +1418,7 @@ func (x *StepDone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepDone.ProtoReflect.Descriptor instead.
 func (*StepDone) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{17}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *StepDone) GetOutcome() string {
@@ -1382,7 +1454,7 @@ type JobMatch struct {
 
 func (x *JobMatch) Reset() {
 	*x = JobMatch{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[18]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1394,7 +1466,7 @@ func (x *JobMatch) String() string {
 func (*JobMatch) ProtoMessage() {}
 
 func (x *JobMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[18]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1407,7 +1479,7 @@ func (x *JobMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JobMatch.ProtoReflect.Descriptor instead.
 func (*JobMatch) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{18}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *JobMatch) GetKind() string {
@@ -1436,7 +1508,7 @@ type ArgMatch struct {
 
 func (x *ArgMatch) Reset() {
 	*x = ArgMatch{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[19]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1448,7 +1520,7 @@ func (x *ArgMatch) String() string {
 func (*ArgMatch) ProtoMessage() {}
 
 func (x *ArgMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[19]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1461,7 +1533,7 @@ func (x *ArgMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArgMatch.ProtoReflect.Descriptor instead.
 func (*ArgMatch) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{19}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ArgMatch) GetKey() string {
@@ -1490,7 +1562,7 @@ type ChildJob struct {
 
 func (x *ChildJob) Reset() {
 	*x = ChildJob{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[20]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1502,7 +1574,7 @@ func (x *ChildJob) String() string {
 func (*ChildJob) ProtoMessage() {}
 
 func (x *ChildJob) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[20]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1515,7 +1587,7 @@ func (x *ChildJob) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildJob.ProtoReflect.Descriptor instead.
 func (*ChildJob) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{20}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ChildJob) GetKind() string {
@@ -1543,7 +1615,7 @@ type StepRetry struct {
 
 func (x *StepRetry) Reset() {
 	*x = StepRetry{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[21]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1555,7 +1627,7 @@ func (x *StepRetry) String() string {
 func (*StepRetry) ProtoMessage() {}
 
 func (x *StepRetry) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[21]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1568,7 +1640,7 @@ func (x *StepRetry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepRetry.ProtoReflect.Descriptor instead.
 func (*StepRetry) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{21}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *StepRetry) GetReason() string {
@@ -1602,7 +1674,7 @@ type MediaTransfer struct {
 
 func (x *MediaTransfer) Reset() {
 	*x = MediaTransfer{}
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[22]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1614,7 +1686,7 @@ func (x *MediaTransfer) String() string {
 func (*MediaTransfer) ProtoMessage() {}
 
 func (x *MediaTransfer) ProtoReflect() protoreflect.Message {
-	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[22]
+	mi := &file_jobrpc_v1_jobrpc_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1627,7 +1699,7 @@ func (x *MediaTransfer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MediaTransfer.ProtoReflect.Descriptor instead.
 func (*MediaTransfer) Descriptor() ([]byte, []int) {
-	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{22}
+	return file_jobrpc_v1_jobrpc_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *MediaTransfer) GetSourceUrl() string {
@@ -1674,10 +1746,11 @@ const file_jobrpc_v1_jobrpc_proto_rawDesc = "" +
 	"\x04task\x18\x01 \x01(\tR\x04task\"\r\n" +
 	"\vRunResponse\"A\n" +
 	"\x13PrepareEmailRequest\x12*\n" +
-	"\x04args\x18\x01 \x01(\v2\x16.jobs.v1.SendEmailArgsR\x04args\"\x84\x01\n" +
+	"\x04args\x18\x01 \x01(\v2\x16.jobs.v1.SendEmailArgsR\x04args\"\xb3\x01\n" +
 	"\x14PrepareEmailResponse\x12-\n" +
 	"\x04send\x18\x01 \x01(\v2\x17.jobrpc.v1.EmailMessageH\x00R\x04send\x123\n" +
-	"\asettled\x18\x02 \x01(\v2\x17.jobrpc.v1.EmailSettledH\x00R\asettledB\b\n" +
+	"\asettled\x18\x02 \x01(\v2\x17.jobrpc.v1.EmailSettledH\x00R\asettled\x12-\n" +
+	"\x05defer\x18\x03 \x01(\v2\x15.jobrpc.v1.EmailDeferH\x00R\x05deferB\b\n" +
 	"\x06result\"\xb4\x02\n" +
 	"\fEmailMessage\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x19\n" +
@@ -1692,7 +1765,11 @@ const file_jobrpc_v1_jobrpc_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"&\n" +
 	"\fEmailSettled\x12\x16\n" +
-	"\x06reason\x18\x01 \x01(\tR\x06reason\"\xf3\x01\n" +
+	"\x06reason\x18\x01 \x01(\tR\x06reason\"U\n" +
+	"\n" +
+	"EmailDefer\x12/\n" +
+	"\x05after\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x05after\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"\xf3\x01\n" +
 	"\x19RecordEmailOutcomeRequest\x12*\n" +
 	"\x04args\x18\x01 \x01(\v2\x16.jobs.v1.SendEmailArgsR\x04args\x121\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2\x17.jobrpc.v1.EmailOutcomeR\aoutcome\x121\n" +
@@ -1803,7 +1880,7 @@ func file_jobrpc_v1_jobrpc_proto_rawDescGZIP() []byte {
 }
 
 var file_jobrpc_v1_jobrpc_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_jobrpc_v1_jobrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_jobrpc_v1_jobrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_jobrpc_v1_jobrpc_proto_goTypes = []any{
 	(EmailOutcome)(0),                  // 0: jobrpc.v1.EmailOutcome
 	(*LeaseRequest)(nil),               // 1: jobrpc.v1.LeaseRequest
@@ -1814,66 +1891,69 @@ var file_jobrpc_v1_jobrpc_proto_goTypes = []any{
 	(*PrepareEmailResponse)(nil),       // 6: jobrpc.v1.PrepareEmailResponse
 	(*EmailMessage)(nil),               // 7: jobrpc.v1.EmailMessage
 	(*EmailSettled)(nil),               // 8: jobrpc.v1.EmailSettled
-	(*RecordEmailOutcomeRequest)(nil),  // 9: jobrpc.v1.RecordEmailOutcomeRequest
-	(*RecordEmailOutcomeResponse)(nil), // 10: jobrpc.v1.RecordEmailOutcomeResponse
-	(*StepRequest)(nil),                // 11: jobrpc.v1.StepRequest
-	(*StepResponse)(nil),               // 12: jobrpc.v1.StepResponse
-	(*HttpCall)(nil),                   // 13: jobrpc.v1.HttpCall
-	(*QueryParam)(nil),                 // 14: jobrpc.v1.QueryParam
-	(*SidecarCall)(nil),                // 15: jobrpc.v1.SidecarCall
-	(*StreamSource)(nil),               // 16: jobrpc.v1.StreamSource
-	(*StepResult)(nil),                 // 17: jobrpc.v1.StepResult
-	(*StepDone)(nil),                   // 18: jobrpc.v1.StepDone
-	(*JobMatch)(nil),                   // 19: jobrpc.v1.JobMatch
-	(*ArgMatch)(nil),                   // 20: jobrpc.v1.ArgMatch
-	(*ChildJob)(nil),                   // 21: jobrpc.v1.ChildJob
-	(*StepRetry)(nil),                  // 22: jobrpc.v1.StepRetry
-	(*MediaTransfer)(nil),              // 23: jobrpc.v1.MediaTransfer
-	nil,                                // 24: jobrpc.v1.EmailMessage.HeadersEntry
-	nil,                                // 25: jobrpc.v1.HttpCall.HeadersEntry
-	(*timestamppb.Timestamp)(nil),      // 26: google.protobuf.Timestamp
-	(*v1.SendEmailArgs)(nil),           // 27: jobs.v1.SendEmailArgs
-	(*durationpb.Duration)(nil),        // 28: google.protobuf.Duration
+	(*EmailDefer)(nil),                 // 9: jobrpc.v1.EmailDefer
+	(*RecordEmailOutcomeRequest)(nil),  // 10: jobrpc.v1.RecordEmailOutcomeRequest
+	(*RecordEmailOutcomeResponse)(nil), // 11: jobrpc.v1.RecordEmailOutcomeResponse
+	(*StepRequest)(nil),                // 12: jobrpc.v1.StepRequest
+	(*StepResponse)(nil),               // 13: jobrpc.v1.StepResponse
+	(*HttpCall)(nil),                   // 14: jobrpc.v1.HttpCall
+	(*QueryParam)(nil),                 // 15: jobrpc.v1.QueryParam
+	(*SidecarCall)(nil),                // 16: jobrpc.v1.SidecarCall
+	(*StreamSource)(nil),               // 17: jobrpc.v1.StreamSource
+	(*StepResult)(nil),                 // 18: jobrpc.v1.StepResult
+	(*StepDone)(nil),                   // 19: jobrpc.v1.StepDone
+	(*JobMatch)(nil),                   // 20: jobrpc.v1.JobMatch
+	(*ArgMatch)(nil),                   // 21: jobrpc.v1.ArgMatch
+	(*ChildJob)(nil),                   // 22: jobrpc.v1.ChildJob
+	(*StepRetry)(nil),                  // 23: jobrpc.v1.StepRetry
+	(*MediaTransfer)(nil),              // 24: jobrpc.v1.MediaTransfer
+	nil,                                // 25: jobrpc.v1.EmailMessage.HeadersEntry
+	nil,                                // 26: jobrpc.v1.HttpCall.HeadersEntry
+	(*timestamppb.Timestamp)(nil),      // 27: google.protobuf.Timestamp
+	(*v1.SendEmailArgs)(nil),           // 28: jobs.v1.SendEmailArgs
+	(*durationpb.Duration)(nil),        // 29: google.protobuf.Duration
 }
 var file_jobrpc_v1_jobrpc_proto_depIdxs = []int32{
-	26, // 0: jobrpc.v1.LeaseResponse.expires_at:type_name -> google.protobuf.Timestamp
-	27, // 1: jobrpc.v1.PrepareEmailRequest.args:type_name -> jobs.v1.SendEmailArgs
+	27, // 0: jobrpc.v1.LeaseResponse.expires_at:type_name -> google.protobuf.Timestamp
+	28, // 1: jobrpc.v1.PrepareEmailRequest.args:type_name -> jobs.v1.SendEmailArgs
 	7,  // 2: jobrpc.v1.PrepareEmailResponse.send:type_name -> jobrpc.v1.EmailMessage
 	8,  // 3: jobrpc.v1.PrepareEmailResponse.settled:type_name -> jobrpc.v1.EmailSettled
-	24, // 4: jobrpc.v1.EmailMessage.headers:type_name -> jobrpc.v1.EmailMessage.HeadersEntry
-	27, // 5: jobrpc.v1.RecordEmailOutcomeRequest.args:type_name -> jobs.v1.SendEmailArgs
-	0,  // 6: jobrpc.v1.RecordEmailOutcomeRequest.outcome:type_name -> jobrpc.v1.EmailOutcome
-	7,  // 7: jobrpc.v1.RecordEmailOutcomeRequest.message:type_name -> jobrpc.v1.EmailMessage
-	17, // 8: jobrpc.v1.StepRequest.result:type_name -> jobrpc.v1.StepResult
-	13, // 9: jobrpc.v1.StepResponse.http:type_name -> jobrpc.v1.HttpCall
-	18, // 10: jobrpc.v1.StepResponse.done:type_name -> jobrpc.v1.StepDone
-	22, // 11: jobrpc.v1.StepResponse.retry:type_name -> jobrpc.v1.StepRetry
-	23, // 12: jobrpc.v1.StepResponse.transfer:type_name -> jobrpc.v1.MediaTransfer
-	15, // 13: jobrpc.v1.StepResponse.sidecar:type_name -> jobrpc.v1.SidecarCall
-	28, // 14: jobrpc.v1.StepResponse.wait:type_name -> google.protobuf.Duration
-	14, // 15: jobrpc.v1.HttpCall.query:type_name -> jobrpc.v1.QueryParam
-	25, // 16: jobrpc.v1.HttpCall.headers:type_name -> jobrpc.v1.HttpCall.HeadersEntry
-	16, // 17: jobrpc.v1.SidecarCall.stream:type_name -> jobrpc.v1.StreamSource
-	28, // 18: jobrpc.v1.SidecarCall.timeout:type_name -> google.protobuf.Duration
-	21, // 19: jobrpc.v1.StepDone.enqueue:type_name -> jobrpc.v1.ChildJob
-	19, // 20: jobrpc.v1.StepDone.cancel:type_name -> jobrpc.v1.JobMatch
-	20, // 21: jobrpc.v1.JobMatch.args:type_name -> jobrpc.v1.ArgMatch
-	28, // 22: jobrpc.v1.StepRetry.after:type_name -> google.protobuf.Duration
-	1,  // 23: jobrpc.v1.CredentialService.Lease:input_type -> jobrpc.v1.LeaseRequest
-	3,  // 24: jobrpc.v1.MaintenanceService.Run:input_type -> jobrpc.v1.RunRequest
-	5,  // 25: jobrpc.v1.EmailJobService.PrepareEmail:input_type -> jobrpc.v1.PrepareEmailRequest
-	9,  // 26: jobrpc.v1.EmailJobService.RecordEmailOutcome:input_type -> jobrpc.v1.RecordEmailOutcomeRequest
-	11, // 27: jobrpc.v1.JobStepService.Step:input_type -> jobrpc.v1.StepRequest
-	2,  // 28: jobrpc.v1.CredentialService.Lease:output_type -> jobrpc.v1.LeaseResponse
-	4,  // 29: jobrpc.v1.MaintenanceService.Run:output_type -> jobrpc.v1.RunResponse
-	6,  // 30: jobrpc.v1.EmailJobService.PrepareEmail:output_type -> jobrpc.v1.PrepareEmailResponse
-	10, // 31: jobrpc.v1.EmailJobService.RecordEmailOutcome:output_type -> jobrpc.v1.RecordEmailOutcomeResponse
-	12, // 32: jobrpc.v1.JobStepService.Step:output_type -> jobrpc.v1.StepResponse
-	28, // [28:33] is the sub-list for method output_type
-	23, // [23:28] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	9,  // 4: jobrpc.v1.PrepareEmailResponse.defer:type_name -> jobrpc.v1.EmailDefer
+	25, // 5: jobrpc.v1.EmailMessage.headers:type_name -> jobrpc.v1.EmailMessage.HeadersEntry
+	29, // 6: jobrpc.v1.EmailDefer.after:type_name -> google.protobuf.Duration
+	28, // 7: jobrpc.v1.RecordEmailOutcomeRequest.args:type_name -> jobs.v1.SendEmailArgs
+	0,  // 8: jobrpc.v1.RecordEmailOutcomeRequest.outcome:type_name -> jobrpc.v1.EmailOutcome
+	7,  // 9: jobrpc.v1.RecordEmailOutcomeRequest.message:type_name -> jobrpc.v1.EmailMessage
+	18, // 10: jobrpc.v1.StepRequest.result:type_name -> jobrpc.v1.StepResult
+	14, // 11: jobrpc.v1.StepResponse.http:type_name -> jobrpc.v1.HttpCall
+	19, // 12: jobrpc.v1.StepResponse.done:type_name -> jobrpc.v1.StepDone
+	23, // 13: jobrpc.v1.StepResponse.retry:type_name -> jobrpc.v1.StepRetry
+	24, // 14: jobrpc.v1.StepResponse.transfer:type_name -> jobrpc.v1.MediaTransfer
+	16, // 15: jobrpc.v1.StepResponse.sidecar:type_name -> jobrpc.v1.SidecarCall
+	29, // 16: jobrpc.v1.StepResponse.wait:type_name -> google.protobuf.Duration
+	15, // 17: jobrpc.v1.HttpCall.query:type_name -> jobrpc.v1.QueryParam
+	26, // 18: jobrpc.v1.HttpCall.headers:type_name -> jobrpc.v1.HttpCall.HeadersEntry
+	17, // 19: jobrpc.v1.SidecarCall.stream:type_name -> jobrpc.v1.StreamSource
+	29, // 20: jobrpc.v1.SidecarCall.timeout:type_name -> google.protobuf.Duration
+	22, // 21: jobrpc.v1.StepDone.enqueue:type_name -> jobrpc.v1.ChildJob
+	20, // 22: jobrpc.v1.StepDone.cancel:type_name -> jobrpc.v1.JobMatch
+	21, // 23: jobrpc.v1.JobMatch.args:type_name -> jobrpc.v1.ArgMatch
+	29, // 24: jobrpc.v1.StepRetry.after:type_name -> google.protobuf.Duration
+	1,  // 25: jobrpc.v1.CredentialService.Lease:input_type -> jobrpc.v1.LeaseRequest
+	3,  // 26: jobrpc.v1.MaintenanceService.Run:input_type -> jobrpc.v1.RunRequest
+	5,  // 27: jobrpc.v1.EmailJobService.PrepareEmail:input_type -> jobrpc.v1.PrepareEmailRequest
+	10, // 28: jobrpc.v1.EmailJobService.RecordEmailOutcome:input_type -> jobrpc.v1.RecordEmailOutcomeRequest
+	12, // 29: jobrpc.v1.JobStepService.Step:input_type -> jobrpc.v1.StepRequest
+	2,  // 30: jobrpc.v1.CredentialService.Lease:output_type -> jobrpc.v1.LeaseResponse
+	4,  // 31: jobrpc.v1.MaintenanceService.Run:output_type -> jobrpc.v1.RunResponse
+	6,  // 32: jobrpc.v1.EmailJobService.PrepareEmail:output_type -> jobrpc.v1.PrepareEmailResponse
+	11, // 33: jobrpc.v1.EmailJobService.RecordEmailOutcome:output_type -> jobrpc.v1.RecordEmailOutcomeResponse
+	13, // 34: jobrpc.v1.JobStepService.Step:output_type -> jobrpc.v1.StepResponse
+	30, // [30:35] is the sub-list for method output_type
+	25, // [25:30] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_jobrpc_v1_jobrpc_proto_init() }
@@ -1884,8 +1964,9 @@ func file_jobrpc_v1_jobrpc_proto_init() {
 	file_jobrpc_v1_jobrpc_proto_msgTypes[5].OneofWrappers = []any{
 		(*PrepareEmailResponse_Send)(nil),
 		(*PrepareEmailResponse_Settled)(nil),
+		(*PrepareEmailResponse_Defer)(nil),
 	}
-	file_jobrpc_v1_jobrpc_proto_msgTypes[11].OneofWrappers = []any{
+	file_jobrpc_v1_jobrpc_proto_msgTypes[12].OneofWrappers = []any{
 		(*StepResponse_Http)(nil),
 		(*StepResponse_Done)(nil),
 		(*StepResponse_Retry)(nil),
@@ -1899,7 +1980,7 @@ func file_jobrpc_v1_jobrpc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jobrpc_v1_jobrpc_proto_rawDesc), len(file_jobrpc_v1_jobrpc_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   4,
 		},

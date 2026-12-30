@@ -3691,7 +3691,7 @@ var File_email_v1_marketing_proto protoreflect.FileDescriptor
 
 const file_email_v1_marketing_proto_rawDesc = "" +
 	"\n" +
-	"\x18email/v1/marketing.proto\x12\bemail.v1\x1a\x14email/v1/email.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"I\n" +
+	"\x18email/v1/marketing.proto\x12\bemail.v1\x1a\x14email/v1/email.proto\x1a\x17email/v1/journeys.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"I\n" +
 	"\tCondition\x12\x14\n" +
 	"\x05field\x18\x01 \x01(\tR\x05field\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x16\n" +
@@ -3978,7 +3978,7 @@ const file_email_v1_marketing_proto_rawDesc = "" +
 	"suppressed\x12\x18\n" +
 	"\ainvalid\x18\x04 \x01(\x05R\ainvalid\x12-\n" +
 	"\x12confirmations_sent\x18\x05 \x01(\x05R\x11confirmationsSent\x12\x17\n" +
-	"\alist_id\x18\x06 \x01(\tR\x06listId2\xe1\x0f\n" +
+	"\alist_id\x18\x06 \x01(\tR\x06listId2\xc9\x14\n" +
 	"\x15MarketingAdminService\x12M\n" +
 	"\fListContacts\x12\x1d.email.v1.ListContactsRequest\x1a\x1e.email.v1.ListContactsResponse\x12P\n" +
 	"\rCountContacts\x12\x1e.email.v1.CountContactsRequest\x1a\x1f.email.v1.CountContactsResponse\x12G\n" +
@@ -4004,7 +4004,15 @@ const file_email_v1_marketing_proto_rawDesc = "" +
 	"\x0fPreviewAudience\x12 .email.v1.PreviewAudienceRequest\x1a!.email.v1.PreviewAudienceResponse\x12P\n" +
 	"\rPrepareImport\x12\x1e.email.v1.PrepareImportRequest\x1a\x1f.email.v1.PrepareImportResponse\x12M\n" +
 	"\fReviewImport\x12\x1d.email.v1.ReviewImportRequest\x1a\x1e.email.v1.ReviewImportResponse\x12M\n" +
-	"\fCommitImport\x12\x1d.email.v1.CommitImportRequest\x1a\x1e.email.v1.CommitImportResponseB\x8e\x01\n" +
+	"\fCommitImport\x12\x1d.email.v1.CommitImportRequest\x1a\x1e.email.v1.CommitImportResponse\x12M\n" +
+	"\fListJourneys\x12\x1d.email.v1.ListJourneysRequest\x1a\x1e.email.v1.ListJourneysResponse\x12G\n" +
+	"\n" +
+	"GetJourney\x12\x1b.email.v1.GetJourneyRequest\x1a\x1c.email.v1.GetJourneyResponse\x12P\n" +
+	"\rCreateJourney\x12\x1e.email.v1.CreateJourneyRequest\x1a\x1f.email.v1.CreateJourneyResponse\x12_\n" +
+	"\x12SaveJourneyVersion\x12#.email.v1.SaveJourneyVersionRequest\x1a$.email.v1.SaveJourneyVersionResponse\x12Y\n" +
+	"\x10SetJourneyStatus\x12!.email.v1.SetJourneyStatusRequest\x1a\".email.v1.SetJourneyStatusResponse\x12b\n" +
+	"\x13ListJourneyVersions\x12$.email.v1.ListJourneyVersionsRequest\x1a%.email.v1.ListJourneyVersionsResponse\x12\\\n" +
+	"\x11ListJourneyPeople\x12\".email.v1.ListJourneyPeopleRequest\x1a#.email.v1.ListJourneyPeopleResponseB\x8e\x01\n" +
 	"\fcom.email.v1B\x0eMarketingProtoP\x01Z-github.com/ogen-app/ogen/gen/email/v1;emailv1\xa2\x02\x03EXX\xaa\x02\bEmail.V1\xca\x02\bEmail\\V1\xe2\x02\x14Email\\V1\\GPBMetadata\xea\x02\tEmail::V1b\x06proto3"
 
 var (
@@ -4083,6 +4091,20 @@ var file_email_v1_marketing_proto_goTypes = []any{
 	nil,                                       // 59: email.v1.UpdateContactTopicsRequest.TopicsEntry
 	(*timestamppb.Timestamp)(nil),             // 60: google.protobuf.Timestamp
 	(*EmailSummary)(nil),                      // 61: email.v1.EmailSummary
+	(*ListJourneysRequest)(nil),               // 62: email.v1.ListJourneysRequest
+	(*GetJourneyRequest)(nil),                 // 63: email.v1.GetJourneyRequest
+	(*CreateJourneyRequest)(nil),              // 64: email.v1.CreateJourneyRequest
+	(*SaveJourneyVersionRequest)(nil),         // 65: email.v1.SaveJourneyVersionRequest
+	(*SetJourneyStatusRequest)(nil),           // 66: email.v1.SetJourneyStatusRequest
+	(*ListJourneyVersionsRequest)(nil),        // 67: email.v1.ListJourneyVersionsRequest
+	(*ListJourneyPeopleRequest)(nil),          // 68: email.v1.ListJourneyPeopleRequest
+	(*ListJourneysResponse)(nil),              // 69: email.v1.ListJourneysResponse
+	(*GetJourneyResponse)(nil),                // 70: email.v1.GetJourneyResponse
+	(*CreateJourneyResponse)(nil),             // 71: email.v1.CreateJourneyResponse
+	(*SaveJourneyVersionResponse)(nil),        // 72: email.v1.SaveJourneyVersionResponse
+	(*SetJourneyStatusResponse)(nil),          // 73: email.v1.SetJourneyStatusResponse
+	(*ListJourneyVersionsResponse)(nil),       // 74: email.v1.ListJourneyVersionsResponse
+	(*ListJourneyPeopleResponse)(nil),         // 75: email.v1.ListJourneyPeopleResponse
 }
 var file_email_v1_marketing_proto_depIdxs = []int32{
 	0,  // 0: email.v1.Rules.conditions:type_name -> email.v1.Condition
@@ -4156,31 +4178,45 @@ var file_email_v1_marketing_proto_depIdxs = []int32{
 	53, // 68: email.v1.MarketingAdminService.PrepareImport:input_type -> email.v1.PrepareImportRequest
 	55, // 69: email.v1.MarketingAdminService.ReviewImport:input_type -> email.v1.ReviewImportRequest
 	57, // 70: email.v1.MarketingAdminService.CommitImport:input_type -> email.v1.CommitImportRequest
-	11, // 71: email.v1.MarketingAdminService.ListContacts:output_type -> email.v1.ListContactsResponse
-	13, // 72: email.v1.MarketingAdminService.CountContacts:output_type -> email.v1.CountContactsResponse
-	15, // 73: email.v1.MarketingAdminService.GetContact:output_type -> email.v1.GetContactResponse
-	17, // 74: email.v1.MarketingAdminService.UpdateContactTopics:output_type -> email.v1.UpdateContactTopicsResponse
-	19, // 75: email.v1.MarketingAdminService.SetContactWeeklyReport:output_type -> email.v1.SetContactWeeklyReportResponse
-	21, // 76: email.v1.MarketingAdminService.UnsubscribeContactFromAll:output_type -> email.v1.UnsubscribeContactFromAllResponse
-	23, // 77: email.v1.MarketingAdminService.AddContactsToList:output_type -> email.v1.AddContactsToListResponse
-	25, // 78: email.v1.MarketingAdminService.RemoveContactsFromList:output_type -> email.v1.RemoveContactsFromListResponse
-	27, // 79: email.v1.MarketingAdminService.ListTopics:output_type -> email.v1.ListTopicsResponse
-	29, // 80: email.v1.MarketingAdminService.CreateTopic:output_type -> email.v1.CreateTopicResponse
-	31, // 81: email.v1.MarketingAdminService.UpdateTopic:output_type -> email.v1.UpdateTopicResponse
-	33, // 82: email.v1.MarketingAdminService.ArchiveTopic:output_type -> email.v1.ArchiveTopicResponse
-	35, // 83: email.v1.MarketingAdminService.ListSuppressions:output_type -> email.v1.ListSuppressionsResponse
-	37, // 84: email.v1.MarketingAdminService.DeleteSuppression:output_type -> email.v1.DeleteSuppressionResponse
-	39, // 85: email.v1.MarketingAdminService.ListAudiences:output_type -> email.v1.ListAudiencesResponse
-	41, // 86: email.v1.MarketingAdminService.GetAudience:output_type -> email.v1.GetAudienceResponse
-	43, // 87: email.v1.MarketingAdminService.CreateAudience:output_type -> email.v1.CreateAudienceResponse
-	45, // 88: email.v1.MarketingAdminService.UpdateAudience:output_type -> email.v1.UpdateAudienceResponse
-	47, // 89: email.v1.MarketingAdminService.DeleteAudience:output_type -> email.v1.DeleteAudienceResponse
-	49, // 90: email.v1.MarketingAdminService.PreviewAudience:output_type -> email.v1.PreviewAudienceResponse
-	54, // 91: email.v1.MarketingAdminService.PrepareImport:output_type -> email.v1.PrepareImportResponse
-	56, // 92: email.v1.MarketingAdminService.ReviewImport:output_type -> email.v1.ReviewImportResponse
-	58, // 93: email.v1.MarketingAdminService.CommitImport:output_type -> email.v1.CommitImportResponse
-	71, // [71:94] is the sub-list for method output_type
-	48, // [48:71] is the sub-list for method input_type
+	62, // 71: email.v1.MarketingAdminService.ListJourneys:input_type -> email.v1.ListJourneysRequest
+	63, // 72: email.v1.MarketingAdminService.GetJourney:input_type -> email.v1.GetJourneyRequest
+	64, // 73: email.v1.MarketingAdminService.CreateJourney:input_type -> email.v1.CreateJourneyRequest
+	65, // 74: email.v1.MarketingAdminService.SaveJourneyVersion:input_type -> email.v1.SaveJourneyVersionRequest
+	66, // 75: email.v1.MarketingAdminService.SetJourneyStatus:input_type -> email.v1.SetJourneyStatusRequest
+	67, // 76: email.v1.MarketingAdminService.ListJourneyVersions:input_type -> email.v1.ListJourneyVersionsRequest
+	68, // 77: email.v1.MarketingAdminService.ListJourneyPeople:input_type -> email.v1.ListJourneyPeopleRequest
+	11, // 78: email.v1.MarketingAdminService.ListContacts:output_type -> email.v1.ListContactsResponse
+	13, // 79: email.v1.MarketingAdminService.CountContacts:output_type -> email.v1.CountContactsResponse
+	15, // 80: email.v1.MarketingAdminService.GetContact:output_type -> email.v1.GetContactResponse
+	17, // 81: email.v1.MarketingAdminService.UpdateContactTopics:output_type -> email.v1.UpdateContactTopicsResponse
+	19, // 82: email.v1.MarketingAdminService.SetContactWeeklyReport:output_type -> email.v1.SetContactWeeklyReportResponse
+	21, // 83: email.v1.MarketingAdminService.UnsubscribeContactFromAll:output_type -> email.v1.UnsubscribeContactFromAllResponse
+	23, // 84: email.v1.MarketingAdminService.AddContactsToList:output_type -> email.v1.AddContactsToListResponse
+	25, // 85: email.v1.MarketingAdminService.RemoveContactsFromList:output_type -> email.v1.RemoveContactsFromListResponse
+	27, // 86: email.v1.MarketingAdminService.ListTopics:output_type -> email.v1.ListTopicsResponse
+	29, // 87: email.v1.MarketingAdminService.CreateTopic:output_type -> email.v1.CreateTopicResponse
+	31, // 88: email.v1.MarketingAdminService.UpdateTopic:output_type -> email.v1.UpdateTopicResponse
+	33, // 89: email.v1.MarketingAdminService.ArchiveTopic:output_type -> email.v1.ArchiveTopicResponse
+	35, // 90: email.v1.MarketingAdminService.ListSuppressions:output_type -> email.v1.ListSuppressionsResponse
+	37, // 91: email.v1.MarketingAdminService.DeleteSuppression:output_type -> email.v1.DeleteSuppressionResponse
+	39, // 92: email.v1.MarketingAdminService.ListAudiences:output_type -> email.v1.ListAudiencesResponse
+	41, // 93: email.v1.MarketingAdminService.GetAudience:output_type -> email.v1.GetAudienceResponse
+	43, // 94: email.v1.MarketingAdminService.CreateAudience:output_type -> email.v1.CreateAudienceResponse
+	45, // 95: email.v1.MarketingAdminService.UpdateAudience:output_type -> email.v1.UpdateAudienceResponse
+	47, // 96: email.v1.MarketingAdminService.DeleteAudience:output_type -> email.v1.DeleteAudienceResponse
+	49, // 97: email.v1.MarketingAdminService.PreviewAudience:output_type -> email.v1.PreviewAudienceResponse
+	54, // 98: email.v1.MarketingAdminService.PrepareImport:output_type -> email.v1.PrepareImportResponse
+	56, // 99: email.v1.MarketingAdminService.ReviewImport:output_type -> email.v1.ReviewImportResponse
+	58, // 100: email.v1.MarketingAdminService.CommitImport:output_type -> email.v1.CommitImportResponse
+	69, // 101: email.v1.MarketingAdminService.ListJourneys:output_type -> email.v1.ListJourneysResponse
+	70, // 102: email.v1.MarketingAdminService.GetJourney:output_type -> email.v1.GetJourneyResponse
+	71, // 103: email.v1.MarketingAdminService.CreateJourney:output_type -> email.v1.CreateJourneyResponse
+	72, // 104: email.v1.MarketingAdminService.SaveJourneyVersion:output_type -> email.v1.SaveJourneyVersionResponse
+	73, // 105: email.v1.MarketingAdminService.SetJourneyStatus:output_type -> email.v1.SetJourneyStatusResponse
+	74, // 106: email.v1.MarketingAdminService.ListJourneyVersions:output_type -> email.v1.ListJourneyVersionsResponse
+	75, // 107: email.v1.MarketingAdminService.ListJourneyPeople:output_type -> email.v1.ListJourneyPeopleResponse
+	78, // [78:108] is the sub-list for method output_type
+	48, // [48:78] is the sub-list for method input_type
 	48, // [48:48] is the sub-list for extension type_name
 	48, // [48:48] is the sub-list for extension extendee
 	0,  // [0:48] is the sub-list for field type_name
@@ -4192,6 +4228,7 @@ func file_email_v1_marketing_proto_init() {
 		return
 	}
 	file_email_v1_email_proto_init()
+	file_email_v1_journeys_proto_init()
 	file_email_v1_marketing_proto_msgTypes[48].OneofWrappers = []any{
 		(*PreviewAudienceRequest_Rules)(nil),
 		(*PreviewAudienceRequest_AudienceId)(nil),

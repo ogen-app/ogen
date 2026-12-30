@@ -247,6 +247,8 @@ func marketingAdmin(db *bun.DB, enqueuer *queues.Enqueuer) *grpcserver.Marketing
 		Weekly:       repository.NewWeeklyReportRepository(db),
 		Prefs:        marketing.New(db, topics, contacts, suppressions),
 		Importer:     marketing.NewImporter(db, topics, contacts, suppressions, audiences, enqueuer),
+		Journeys:     server.NewJourneys(db, enqueuer),
+		JourneyRepo:  repository.NewEmailJourneyRepository(db),
 	}
 }
 

@@ -173,9 +173,18 @@ type JobArgs interface {
 }
 
 // EnqueueOpts schedules a job. The zero value runs it as soon as river-service
-// picks it up.
+// picks it up. DedupeKey queues the job once per key (see
+// outbox.Writer.WriteOnce).
 type EnqueueOpts struct {
 	ScheduledAt time.Time
+	DedupeKey   string
+}
+
+func (o *EnqueueOpts) dedupeKey() string {
+	if o == nil {
+		return ""
+	}
+	return o.DedupeKey
 }
 
 // Enqueuer is the app-facing enqueue surface: callers (the schedule service,
@@ -201,7 +210,8 @@ func (e *Enqueuer) insertTx(ctx context.Context, tx *sql.Tx, args JobArgs, opts 
 	if err != nil {
 		return err
 	}
-	return e.outbox.WriteTx(ctx, tx, args.Kind(), req)
+	_, err = e.outbox.WriteOnceTx(ctx, tx, args.Kind(), opts.dedupeKey(), req)
+	return err
 }
 
 // insert is insertTx for callers with no transaction. A nil enqueuer is a
@@ -214,7 +224,8 @@ func (e *Enqueuer) insert(ctx context.Context, args JobArgs, opts *EnqueueOpts) 
 	if err != nil {
 		return err
 	}
-	return e.outbox.Write(ctx, args.Kind(), req)
+	_, err = e.outbox.WriteOnce(ctx, args.Kind(), opts.dedupeKey(), req)
+	return err
 }
 
 // enqueue is insert for jobs whose loss matters (a follow-up of another job,
@@ -265,30 +276,34 @@ func (e *Enqueuer) EnqueueTrialTeardownTx(ctx context.Context, tx *sql.Tx, tenan
 	return e.insertTx(ctx, tx, TeardownZernioProfileTask{TenantID: tenantID, Reason: TeardownReasonTrialUnpaid}, nil)
 }
 
-// dripSchedule is the marketing onboarding drip cadence: one
-// in-code table, so rescheduling the whole sequence is a single edit. Offsets
-// are relative to signup.
-var dripSchedule = []struct {
-	Key    string
-	Offset time.Duration
-}{
-	{templates.KeyDripDay2, 2 * 24 * time.Hour},
-	{templates.KeyDripDay5, 5 * 24 * time.Hour},
-	{templates.KeyDripDay7, 7 * 24 * time.Hour},
+// EnqueueJourneyStepTx schedules one person's journey step inside tx. The
+// step's key makes it once per person: a repeated schedule of the same step
+// is dropped while the first is kept. A nil enqueuer is a no-op.
+func (e *Enqueuer) EnqueueJourneyStepTx(ctx context.Context, tx *sql.Tx, job models.JourneyStepJob) error {
+	task, opts := journeyStepTask(job)
+	return e.insertTx(ctx, tx, task, opts)
 }
 
-// EnqueueWelcomeEmailTx enqueues the transactional welcome email inside the
-// signup transaction, so the job exists iff the tenant/user do.
-// The enqueue is a local DB insert — the Resend call happens later in the
-// worker — so signup never blocks on Resend reachability. A nil enqueuer is a no-op.
-func (e *Enqueuer) EnqueueWelcomeEmailTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error {
-	return e.insertTx(ctx, tx, SendEmailTask{
-		UserID:         userID,
-		TenantID:       tenantID,
-		TemplateKey:    templates.KeyWelcome,
-		EmailKind:      models.EmailKindTransactional,
-		IdempotencyKey: "welcome:" + userID,
-	}, nil)
+// EnqueueJourneyStep is EnqueueJourneyStepTx for a step scheduled after the
+// one before it ran. With no enqueuer wired it fails, so the job that ran
+// retries rather than ending the journey.
+func (e *Enqueuer) EnqueueJourneyStep(ctx context.Context, job models.JourneyStepJob) error {
+	task, opts := journeyStepTask(job)
+	return e.enqueue(ctx, task, opts)
+}
+
+func journeyStepTask(job models.JourneyStepJob) (SendEmailTask, *EnqueueOpts) {
+	key := models.JourneyIdempotencyKey(job.JourneyID, job.Step.UID, job.UserID)
+	return SendEmailTask{
+		UserID:         job.UserID,
+		TenantID:       job.TenantID,
+		TemplateKey:    job.Step.TemplateKey,
+		EmailKind:      job.Step.Kind(),
+		Topic:          job.Step.Topic,
+		IdempotencyKey: key,
+		JourneyID:      job.JourneyID,
+		JourneyStep:    job.Step.UID,
+	}, &EnqueueOpts{ScheduledAt: job.At, DedupeKey: key}
 }
 
 // EnqueueAdminTenantRegisteredEmail enqueues one admin_tenant_registered
@@ -553,27 +568,6 @@ func (e *Enqueuer) EnqueueContactConfirmTx(ctx context.Context, tx *sql.Tx, cont
 		EmailKind:      models.EmailKindTransactional,
 		IdempotencyKey: "contact_confirm:" + contactID,
 	}, nil)
-}
-
-// EnqueueDripTx enqueues the marketing onboarding drip (day 2/5/7) as delayed
-// jobs inside the signup transaction. Each step fires at its
-// ScheduledAt; unsubscribes are honoured at send time, so no scheduled job ever
-// needs cancelling. A nil enqueuer is a no-op.
-func (e *Enqueuer) EnqueueDripTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error {
-	now := time.Now().UTC()
-	for _, step := range dripSchedule {
-		if err := e.insertTx(ctx, tx, SendEmailTask{
-			UserID:         userID,
-			TenantID:       tenantID,
-			TemplateKey:    step.Key,
-			EmailKind:      models.EmailKindMarketing,
-			Topic:          models.TopicTipsOnboarding,
-			IdempotencyKey: step.Key + ":" + userID,
-		}, &EnqueueOpts{ScheduledAt: now.Add(step.Offset)}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // EnqueueProcessPDFTx enqueues a PDF-ingestion task inside the given

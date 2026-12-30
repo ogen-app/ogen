@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/uptrace/bun"
 
+	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/jobs/outbox"
 	"github.com/ogen-app/ogen/src/jobs/queues"
 	"github.com/ogen-app/ogen/src/pgtest"
@@ -31,14 +33,14 @@ func TestEnqueuerWritesTheOutbox(t *testing.T) {
 	enq := queues.NewEnqueuer(outbox.NewWriter(db.DB))
 
 	if err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		if err := enq.EnqueueWelcomeEmailTx(ctx, tx.Tx, "u-out", "t-out"); err != nil {
+		if err := enq.EnqueueContactConfirmTx(ctx, tx.Tx, "c-out", "out@x.test", "Out"); err != nil {
 			return err
 		}
 		return enq.EnqueueSubmitTx(ctx, tx.Tx, "p-out")
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, db, `SELECT count(*) FROM job_outbox WHERE kind = 'send_email' AND payload->'sendEmail'->>'userId' = 'u-out'`); n != 1 {
+	if n := count(t, db, `SELECT count(*) FROM job_outbox WHERE kind = 'send_email' AND payload->'sendEmail'->>'contactId' = 'c-out'`); n != 1 {
 		t.Errorf("outbox send_email rows = %d, want 1", n)
 	}
 	if n := count(t, db, `SELECT count(*) FROM job_outbox WHERE kind = 'submit_post_to_zernio' AND payload->'submitPostToZernio'->>'postId' = 'p-out'`); n != 1 {
@@ -58,14 +60,26 @@ func TestEnqueuerWritesTheOutbox(t *testing.T) {
 		t.Errorf("a rolled-back enqueue left %d rows", n)
 	}
 
-	// The drip is three scheduled sends.
-	if err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		return enq.EnqueueDripTx(ctx, tx.Tx, "u-drip", "t-out")
-	}); err != nil {
-		t.Fatal(err)
+	// A journey step is scheduled, carries its journey, and is queued once
+	// per person however often it is scheduled.
+	step := models.JourneyStepJob{
+		JourneyID: "j1", UserID: "u-j", TenantID: "t-out", At: time.Now().Add(48 * time.Hour),
+		Step: models.JourneyStep{UID: "s2", TemplateKey: "drip_day2", Topic: models.TopicTipsOnboarding},
 	}
-	if n := count(t, db, `SELECT count(*) FROM job_outbox WHERE payload->'sendEmail'->>'userId' = 'u-drip' AND payload ? 'scheduledAt'`); n != 3 {
-		t.Errorf("scheduled drip rows = %d, want 3", n)
+	for range 2 {
+		if err := db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			return enq.EnqueueJourneyStepTx(ctx, tx.Tx, step)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := enq.EnqueueJourneyStep(ctx, step); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, db, `SELECT count(*) FROM job_outbox WHERE dedupe_key = 'journey:j1:s2:u-j'
+		AND payload ? 'scheduledAt' AND payload->'sendEmail'->>'journeyStep' = 's2' AND payload->'sendEmail'->>'emailKind' = 'marketing'
+		AND payload->'sendEmail'->>'idempotencyKey' = 'journey:j1:s2:u-j'`); n != 1 {
+		t.Errorf("scheduled journey step rows = %d, want 1", n)
 	}
 
 	var nilEnq *queues.Enqueuer

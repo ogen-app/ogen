@@ -6,6 +6,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	jobrpcv1 "github.com/ogen-app/ogen/gen/jobrpc/v1"
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -18,7 +19,7 @@ import (
 // *queues.SendEmailProcessor implements it.
 type EmailJobs interface {
 	Prepare(ctx context.Context, t queues.SendEmailTask) (*queues.PreparedEmail, error)
-	RecordOutcome(ctx context.Context, prep *queues.PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string)
+	RecordOutcome(ctx context.Context, prep *queues.PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) error
 }
 
 // emailJobs serves EmailJobService.
@@ -43,6 +44,11 @@ func (e *emailJobs) PrepareEmail(ctx context.Context, req *jobrpcv1.PrepareEmail
 	if prep == nil {
 		return &jobrpcv1.PrepareEmailResponse{Result: &jobrpcv1.PrepareEmailResponse_Settled{
 			Settled: &jobrpcv1.EmailSettled{Reason: "settled in ogen; see its email log"},
+		}}, nil
+	}
+	if prep.Defer > 0 {
+		return &jobrpcv1.PrepareEmailResponse{Result: &jobrpcv1.PrepareEmailResponse_Defer{
+			Defer: &jobrpcv1.EmailDefer{After: durationpb.New(prep.Defer), Reason: prep.DeferReason},
 		}}, nil
 	}
 	m := prep.Message
@@ -84,6 +90,9 @@ func (e *emailJobs) RecordEmailOutcome(ctx context.Context, req *jobrpcv1.Record
 		// outcome to log against nobody.
 		return nil, status.Error(codes.InvalidArgument, "outcome has no recipient: send the prepared message")
 	}
-	e.jobs.RecordOutcome(ctx, queues.NewPreparedEmail(t, msg), st, req.GetProviderMessageId(), req.GetError())
+	if err := e.jobs.RecordOutcome(ctx, queues.NewPreparedEmail(t, msg), st, req.GetProviderMessageId(), req.GetError()); err != nil {
+		slog.WarnContext(ctx, "record email outcome failed; river-service will retry", logging.AttrComponent, "jobrpc", logging.AttrError, err)
+		return nil, status.Error(codes.Unavailable, "record email outcome failed")
+	}
 	return &jobrpcv1.RecordEmailOutcomeResponse{}, nil
 }

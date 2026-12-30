@@ -251,9 +251,22 @@ func backoff(attempt int) time.Duration {
 	return min(d, maxBackoff)
 }
 
+// journeyStepKeep is how long a delivered journey step whose email isn't
+// logged yet is kept past retention. Such a row is a person waiting for their
+// next step, which a journey's people list reads, and a step may wait longer
+// than retention, or be held while its journey is paused.
+const journeyStepKeep = 180 * 24 * time.Hour
+
+// cleanup deletes delivered rows past retention, keeping journey steps that
+// haven't run (see journeyStepKeep).
 func (r *Relay) cleanup(ctx context.Context) {
-	if _, err := r.db.ExecContext(ctx,
-		`DELETE FROM job_outbox WHERE sent_at < now() - $1 * interval '1 second'`, int64(r.cfg.Retention.Seconds())); err != nil {
+	if _, err := r.db.ExecContext(ctx, `
+		DELETE FROM job_outbox o
+		WHERE o.sent_at < now() - $1 * interval '1 second'
+		  AND NOT (o.dedupe_key LIKE 'journey:%'
+		       AND o.sent_at > now() - $2 * interval '1 second'
+		       AND NOT EXISTS (SELECT 1 FROM email_logs l WHERE l.idempotency_key = o.dedupe_key))`,
+		int64(r.cfg.Retention.Seconds()), int64(journeyStepKeep.Seconds())); err != nil {
 		slog.WarnContext(ctx, "outbox cleanup failed", logging.AttrComponent, "outbox", logging.AttrError, err)
 	}
 }

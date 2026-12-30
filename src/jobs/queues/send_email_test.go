@@ -168,6 +168,14 @@ func (f *fakeEmailLogRepo) ExistsByIdempotencyKey(_ context.Context, key string)
 	}
 	return false, nil
 }
+func (f *fakeEmailLogRepo) GetByIdempotencyKey(_ context.Context, key string) (*models.EmailLog, error) {
+	for _, r := range f.rows {
+		if r.IdempotencyKey != "" && r.IdempotencyKey == key {
+			return r, nil
+		}
+	}
+	return nil, nil
+}
 
 // fakeEmailBodyRepo is an in-memory EmailBodyRepository. Insert is
 // last-write-wins here; the real repo is idempotent on the primary key.
@@ -566,7 +574,9 @@ func TestPrepareForARemoteSend(t *testing.T) {
 	}
 
 	remote := NewPreparedEmail(tk, prep.Message)
-	p.RecordOutcome(t.Context(), remote, models.EmailLogSent, "msg_remote", "")
+	if err := p.RecordOutcome(t.Context(), remote, models.EmailLogSent, "msg_remote", ""); err != nil {
+		t.Fatal(err)
+	}
 	if len(logs.rows) != 1 {
 		t.Fatalf("logged %d rows, want 1", len(logs.rows))
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -21,6 +22,8 @@ type fakeEmailJobs struct {
 	recorded []*queues.PreparedEmail
 	statuses []models.EmailLogStatus
 	gotTask  queues.SendEmailTask
+	// recordErr fails RecordOutcome, as scheduling a journey's next step can.
+	recordErr error
 }
 
 func (f *fakeEmailJobs) Prepare(_ context.Context, t queues.SendEmailTask) (*queues.PreparedEmail, error) {
@@ -28,9 +31,10 @@ func (f *fakeEmailJobs) Prepare(_ context.Context, t queues.SendEmailTask) (*que
 	return f.prep, f.err
 }
 
-func (f *fakeEmailJobs) RecordOutcome(_ context.Context, prep *queues.PreparedEmail, st models.EmailLogStatus, _, _ string) {
+func (f *fakeEmailJobs) RecordOutcome(_ context.Context, prep *queues.PreparedEmail, st models.EmailLogStatus, _, _ string) error {
 	f.recorded = append(f.recorded, prep)
 	f.statuses = append(f.statuses, st)
+	return f.recordErr
 }
 
 func args() *jobsv1.SendEmailArgs {
@@ -52,6 +56,12 @@ func TestPrepareEmail(t *testing.T) {
 	}
 	if jobs.gotTask.EmailKind != models.EmailKindTransactional || jobs.gotTask.TemplateKey != "welcome" {
 		t.Errorf("task = %+v", jobs.gotTask)
+	}
+
+	// A held journey step asks river-service to snooze.
+	jobs.prep = &queues.PreparedEmail{Defer: 15 * time.Minute, DeferReason: "journey paused"}
+	if res, err := c.PrepareEmail(ctx, &jobrpcv1.PrepareEmailRequest{Args: args()}); err != nil || res.GetDefer().GetAfter().AsDuration() != 15*time.Minute || res.GetDefer().GetReason() != "journey paused" {
+		t.Errorf("deferred job = %v, %v", res, err)
 	}
 
 	jobs.prep = nil
@@ -83,6 +93,14 @@ func TestRecordEmailOutcome(t *testing.T) {
 	if got := jobs.recorded[0]; got.Log.ToEmail != "a@x.test" || got.Log.IdempotencyKey != "welcome:u1" || got.Rendered.HTML != "<p>Hi</p>" {
 		t.Errorf("prepared = %+v", got)
 	}
+	// A journey's next step that couldn't be scheduled retries the outcome.
+	jobs.recordErr = errors.New("outbox down")
+	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{
+		Args: args(), Outcome: jobrpcv1.EmailOutcome_EMAIL_OUTCOME_SENT, Message: &jobrpcv1.EmailMessage{To: "a@x.test"},
+	}); status.Code(err) != codes.Unavailable {
+		t.Errorf("failed advance = %v, want Unavailable", err)
+	}
+	jobs.recordErr = nil
 	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{Args: args()}); status.Code(err) != codes.InvalidArgument {
 		t.Errorf("no outcome = %v, want InvalidArgument", err)
 	}
@@ -90,7 +108,7 @@ func TestRecordEmailOutcome(t *testing.T) {
 	// the outcome would be logged against nobody.
 	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{
 		Args: args(), Outcome: jobrpcv1.EmailOutcome_EMAIL_OUTCOME_SKIPPED_DISABLED,
-	}); status.Code(err) != codes.InvalidArgument || len(jobs.recorded) != 1 {
+	}); status.Code(err) != codes.InvalidArgument || len(jobs.recorded) != 2 {
 		t.Errorf("no recipient = %v (recorded %d), want InvalidArgument and nothing recorded", err, len(jobs.recorded))
 	}
 }
