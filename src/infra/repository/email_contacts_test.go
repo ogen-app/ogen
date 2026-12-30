@@ -54,6 +54,19 @@ func TestEmailContactRepository(t *testing.T) {
 	if pu.On || pu.EmailLogID != "el1" || !pu.At.Equal(at) || oe.On || len(got.Topics) != 2 {
 		t.Fatalf("topics after merges = %+v", got.Topics)
 	}
+	// Turning every topic on lifts an unsubscribe from everything with an
+	// empty lift; a nil lift never does.
+	if err := repository.NewEmailSuppressionRepository(db).Upsert(ctx, &models.EmailSuppression{ID: "s-all-on", Email: c.Email, Scope: models.EmailSuppressionScopeMarketing, Reason: models.EmailSuppressionReasonUnsubscribe, Source: models.EmailSuppressionSourceUser}); err != nil {
+		t.Fatal(err)
+	}
+	on := models.TopicChoice{On: true, Source: models.TopicChoiceUser, At: at}
+	if lifted, err := repo.ChooseTopics(ctx, c.ID, map[string]models.TopicChoice{models.TopicOffersEvents: on}, nil); err != nil || lifted {
+		t.Fatalf("nil lift = %v, %v", lifted, err)
+	}
+	if lifted, err := repo.ChooseTopics(ctx, c.ID, map[string]models.TopicChoice{models.TopicProductUpdates: on}, map[string]models.TopicChoice{}); err != nil || !lifted {
+		t.Fatalf("empty lift = %v, %v", lifted, err)
+	}
+
 	if _, err := repo.ChooseTopics(ctx, "nope", map[string]models.TopicChoice{"x": {}}, nil); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("choose on an unknown contact: %v", err)
 	}

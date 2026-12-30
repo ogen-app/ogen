@@ -76,7 +76,7 @@ func (m *memContacts) ChooseTopics(_ context.Context, id string, choices, lift m
 	if err != nil {
 		return false, err
 	}
-	lifted := len(lift) > 0 && m.supp.m[c.Email][models.EmailSuppressionScopeMarketing]
+	lifted := lift != nil && m.supp.m[c.Email][models.EmailSuppressionScopeMarketing]
 	if lifted {
 		delete(m.supp.m[c.Email], models.EmailSuppressionScopeMarketing)
 		maps.Copy(c.Topics, lift)
@@ -288,6 +288,12 @@ func TestMeEmailPreferences(t *testing.T) {
 	code, body = doReq(t, f.app, "PATCH", "/api/me/email-preferences", `{"topics":{"offers_events":true},"weekly_report":false}`, fiber.MIMEApplicationJSON)
 	if code != 200 || f.unsubscribedAll() || !f.on(models.TopicOffersEvents) || f.on(models.TopicProductUpdates) || f.on(models.TopicTipsOnboarding) || !f.weekly.out["u1"] {
 		t.Fatalf("patch: %d %s %+v", code, body, f.contact.Topics)
+	}
+	// Turning every topic on lifts it too, though nothing is left to turn off.
+	f.supp.m[prefsAddress][models.EmailSuppressionScopeMarketing] = true
+	all := `{"topics":{"product_updates":true,"tips_onboarding":true,"offers_events":true}}`
+	if code, body = doReq(t, f.app, "PATCH", "/api/me/email-preferences", all, fiber.MIMEApplicationJSON); code != 200 || f.unsubscribedAll() || strings.Contains(body, `"subscribed":false`) {
+		t.Fatalf("all on: %d %s", code, body)
 	}
 	if code, _ = doReq(t, f.app, "PATCH", "/api/me/email-preferences", `{"topics":{"nope":true}}`, fiber.MIMEApplicationJSON); code != 400 {
 		t.Fatalf("unknown topic: %d", code)
