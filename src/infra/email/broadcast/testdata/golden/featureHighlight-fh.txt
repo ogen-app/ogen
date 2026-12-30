@@ -1,0 +1,3 @@
+Threads
+Post a thread to X and Threads.
+Try threads: https://app.getogen.com/posts?utm_source=x

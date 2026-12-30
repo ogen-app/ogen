@@ -56,6 +56,9 @@ const (
 	// KeyContactConfirm asks an imported marketing contact to confirm they
 	// want email; they get none until they click Data.ConfirmURL.
 	KeyContactConfirm = "contact_confirm"
+	// KeyBroadcast is a marketing broadcast's email. It has no template row:
+	// the broadcast's own document is rendered into BroadcastLayout.
+	KeyBroadcast = "broadcast"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -159,6 +162,12 @@ type Data struct {
 
 //go:embed defaults/*.tmpl
 var defaultFS embed.FS
+
+// BroadcastLayout is the Maizzle-built broadcast layout (email-templates
+// emails/broadcast.vue): the root template plus one partial per block type.
+//
+//go:embed defaults/broadcast/broadcast.html.tmpl
+var BroadcastLayout string
 
 // Runtime-variable descriptions. These document each [[ .Var ]] placeholder;
 // they're stored on EmailTemplate.Variables and kept in sync by SeedDefaults.
