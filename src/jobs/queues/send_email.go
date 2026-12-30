@@ -5,8 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/mail"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -59,6 +61,12 @@ type SendEmailTask struct {
 	// out only when the topic is on for the contact, and its unsubscribe
 	// link turns off just this topic. See emailTopic for the default.
 	Topic string `json:"topic,omitempty"`
+	// JourneyID and JourneyStep name the journey and step uid a journey
+	// email is sent for. The step is resolved against the journey's current
+	// version when it comes due, and the next step is scheduled once it has
+	// run.
+	JourneyID   string `json:"journey_id,omitempty"`
+	JourneyStep string `json:"journey_step,omitempty"`
 }
 
 // Kind implements JobArgs.
@@ -86,22 +94,28 @@ func (p *SendEmailProcessor) Process(ctx context.Context, t SendEmailTask) error
 	if prep == nil {
 		return err
 	}
+	if prep.Defer > 0 {
+		return fmt.Errorf("send_email held for %s: %s", prep.Defer, prep.DeferReason)
+	}
 	ctx = tenantctx.With(ctx, t.TenantID)
 	msgID, err := p.Deps.Sender.Send(ctx, prep.Message)
 	if err != nil {
 		return p.handleSendErr(ctx, t, prep, err)
 	}
-	p.RecordOutcome(ctx, prep, models.EmailLogSent, msgID, "")
 	slog.InfoContext(ctx, "send_email sent", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "kind", string(t.EmailKind))
-	return nil
+	return p.RecordOutcome(ctx, prep, models.EmailLogSent, msgID, "")
 }
 
 // PreparedEmail is a rendered email ready for the provider, with the log row
-// its outcome is recorded against.
+// its outcome is recorded against. A PreparedEmail with Defer set has no
+// message: the send waits Defer and is prepared again.
 type PreparedEmail struct {
 	Message  email.Message
 	Rendered templates.Rendered
 	Log      models.EmailLog
+
+	Defer       time.Duration
+	DeferReason string
 }
 
 // NewPreparedEmail rebuilds the prepared email river-service sent, so its
@@ -122,14 +136,20 @@ func (p *SendEmailProcessor) Prepare(ctx context.Context, t SendEmailTask) (*Pre
 }
 
 // RecordOutcome logs a send's terminal outcome and, for a sent or failed
-// message, stores its rendered body beside the log.
-func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) {
+// message, stores its rendered body beside the log. A journey email's next
+// step is scheduled once it has run; an error there is transient, and a
+// retry records nothing twice.
+func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) error {
 	ctx = tenantctx.With(ctx, prep.Log.TenantID)
 	p.fillContact(ctx, &prep.Log)
 	id := p.writeLog(ctx, prep.Log, status, providerMsgID, errMsg)
 	if status == models.EmailLogSent || status == models.EmailLogFailed {
 		p.writeBody(ctx, id, prep.Rendered, prep.Message.From, prep.Message.ReplyTo)
 	}
+	if prep.Log.JourneyID == "" || p.Deps.Journeys == nil {
+		return nil
+	}
+	return p.Deps.Journeys.Advance(ctx, journeyRef(prep.Log))
 }
 
 func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
@@ -137,6 +157,8 @@ func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
 		ID:             emailLogID(t.IdempotencyKey),
 		ContactID:      t.ContactID,
 		Topic:          emailTopic(t),
+		JourneyID:      t.JourneyID,
+		JourneyStep:    t.JourneyStep,
 		TenantID:       t.TenantID,
 		UserID:         t.UserID,
 		TemplateID:     t.TemplateKey,
@@ -162,6 +184,9 @@ func (p *SendEmailProcessor) prepare(ctx context.Context, t SendEmailTask, skipW
 		return nil, nil
 	}
 	ctx = tenantctx.With(ctx, t.TenantID)
+	if t.JourneyID != "" && dep.Journeys != nil {
+		return p.prepareJourneyStep(ctx, t, skipWhenDisabled)
+	}
 
 	// A frozen tenant sends no mail. A DB error retries.
 	active, err := tenantIsActive(ctx, p.Tenants, t.TenantID)
@@ -176,11 +201,16 @@ func (p *SendEmailProcessor) prepare(ctx context.Context, t SendEmailTask, skipW
 	if !ok {
 		return nil, err
 	}
+	return p.prepareFor(ctx, t, rcpt, skipWhenDisabled)
+}
+
+// prepareFor is prepare once the recipient is resolved.
+func (p *SendEmailProcessor) prepareFor(ctx context.Context, t SendEmailTask, rcpt emailRecipient, skipWhenDisabled bool) (*PreparedEmail, error) {
+	dep := p.Deps
 	logBase := emailLogBase(t, rcpt.email)
 	if skipWhenDisabled && dep.Sender == nil {
-		p.writeLog(ctx, logBase, models.EmailLogSkippedDisabled, "", "")
 		slog.InfoContext(ctx, "send_email skipped: sending disabled", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey)
-		return nil, nil
+		return nil, p.RecordOutcome(ctx, &PreparedEmail{Log: logBase}, models.EmailLogSkippedDisabled, "", "")
 	}
 	return p.render(ctx, t, rcpt, logBase)
 }
@@ -427,17 +457,15 @@ func templateData(rcpt emailRecipient, appURL, unsubURL string, vars map[string]
 // what was attempted so an operator can see the body behind it.
 func (p *SendEmailProcessor) handleSendErr(ctx context.Context, t SendEmailTask, prep *PreparedEmail, err error) error {
 	if email.IsDisabled(err) {
-		p.RecordOutcome(ctx, prep, models.EmailLogSkippedDisabled, "", "")
 		slog.InfoContext(ctx, "send_email skipped: sending disabled", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey)
-		return nil
+		return p.RecordOutcome(ctx, prep, models.EmailLogSkippedDisabled, "", "")
 	}
 	if email.IsTransient(err) {
 		slog.WarnContext(ctx, "send_email transient failure; will retry", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, logging.AttrError, err)
 		return err
 	}
-	p.RecordOutcome(ctx, prep, models.EmailLogFailed, "", err.Error())
 	slog.WarnContext(ctx, "send_email terminal failure", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, logging.AttrError, err)
-	return nil // terminal
+	return p.RecordOutcome(ctx, prep, models.EmailLogFailed, "", err.Error())
 }
 
 // writeLog appends one email_logs row (best-effort). The mail decision is
@@ -542,8 +570,11 @@ func emailActivityType(status models.EmailLogStatus) string {
 		return "email_sent"
 	case models.EmailLogFailed:
 		return "email_send_failed"
-	case models.EmailLogSkippedSuppressed, models.EmailLogSkippedDisabled, models.EmailLogSkippedTopicOff, models.EmailLogSkippedUnconfirmed:
+	case models.EmailLogSkippedSuppressed, models.EmailLogSkippedDisabled, models.EmailLogSkippedTopicOff, models.EmailLogSkippedUnconfirmed,
+		models.EmailLogSkippedRule, models.EmailLogSkippedJourneyOff, models.EmailLogSkippedStepRemoved:
 		return "email_skipped"
+	case models.EmailLogLeft:
+		return "email_journey_left"
 	default:
 		// Defensive: the job only ever logs the statuses above, but keep a
 		// stable, prefixed type rather than an empty one if that changes.

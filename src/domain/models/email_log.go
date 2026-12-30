@@ -22,6 +22,16 @@ const (
 	// who hasn't confirmed yet.
 	EmailLogSkippedTopicOff    EmailLogStatus = "skipped_topic_off"
 	EmailLogSkippedUnconfirmed EmailLogStatus = "skipped_unconfirmed"
+	// Journey step outcomes. EmailLogSkippedRule is a step a skip rule
+	// matched, and the journey goes on. EmailLogLeft is a step an exit rule
+	// ended the journey at. EmailLogSkippedJourneyOff is a step of a journey
+	// that is no longer running. EmailLogSkippedStepRemoved is a step removed
+	// from the journey since it was scheduled; the step now in its place
+	// is scheduled instead.
+	EmailLogSkippedRule        EmailLogStatus = "skipped_rule"
+	EmailLogLeft               EmailLogStatus = "left"
+	EmailLogSkippedJourneyOff  EmailLogStatus = "skipped_journey_off"
+	EmailLogSkippedStepRemoved EmailLogStatus = "skipped_step_removed"
 	// EmailLogDelivered / EmailLogOpened / EmailLogClicked are the positive
 	// delivery-lifecycle states written by the Resend webhook as
 	// email.delivered / email.opened / email.clicked events arrive.
@@ -53,7 +63,8 @@ func (s EmailLogStatus) Rank() int {
 		return 4
 	case EmailLogClicked:
 		return 5
-	case EmailLogSkippedDisabled, EmailLogSkippedSuppressed, EmailLogSkippedTopicOff, EmailLogSkippedUnconfirmed:
+	case EmailLogSkippedDisabled, EmailLogSkippedSuppressed, EmailLogSkippedTopicOff, EmailLogSkippedUnconfirmed,
+		EmailLogSkippedRule, EmailLogLeft, EmailLogSkippedJourneyOff, EmailLogSkippedStepRemoved:
 		return 6
 	case EmailLogFailed:
 		return 7
@@ -90,6 +101,10 @@ type EmailLog struct {
 	// to and the topic it belongs to.
 	ContactID string `bun:"contact_id,nullzero" json:"contact_id,omitempty"`
 	Topic     string `bun:"topic,nullzero"      json:"topic,omitempty"`
+	// JourneyID and JourneyStep are set for a journey email: the journey
+	// and the step uid it was sent for.
+	JourneyID   string `bun:"journey_id,nullzero"   json:"journey_id,omitempty"`
+	JourneyStep string `bun:"journey_step,nullzero" json:"journey_step,omitempty"`
 
 	// CON-298 engagement rollup, denormalised from email_events for cheap list
 	// queries. LastEvent/LastEventAt track the most recent event of any type;

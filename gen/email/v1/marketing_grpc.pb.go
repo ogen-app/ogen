@@ -42,6 +42,13 @@ const (
 	MarketingAdminService_PrepareImport_FullMethodName             = "/email.v1.MarketingAdminService/PrepareImport"
 	MarketingAdminService_ReviewImport_FullMethodName              = "/email.v1.MarketingAdminService/ReviewImport"
 	MarketingAdminService_CommitImport_FullMethodName              = "/email.v1.MarketingAdminService/CommitImport"
+	MarketingAdminService_ListJourneys_FullMethodName              = "/email.v1.MarketingAdminService/ListJourneys"
+	MarketingAdminService_GetJourney_FullMethodName                = "/email.v1.MarketingAdminService/GetJourney"
+	MarketingAdminService_CreateJourney_FullMethodName             = "/email.v1.MarketingAdminService/CreateJourney"
+	MarketingAdminService_SaveJourneyVersion_FullMethodName        = "/email.v1.MarketingAdminService/SaveJourneyVersion"
+	MarketingAdminService_SetJourneyStatus_FullMethodName          = "/email.v1.MarketingAdminService/SetJourneyStatus"
+	MarketingAdminService_ListJourneyVersions_FullMethodName       = "/email.v1.MarketingAdminService/ListJourneyVersions"
+	MarketingAdminService_ListJourneyPeople_FullMethodName         = "/email.v1.MarketingAdminService/ListJourneyPeople"
 )
 
 // MarketingAdminServiceClient is the client API for MarketingAdminService service.
@@ -128,6 +135,26 @@ type MarketingAdminServiceClient interface {
 	// land in the same list (see new_list_name). The repeat's counts describe
 	// the repeat, not the first commit.
 	CommitImport(ctx context.Context, in *CommitImportRequest, opts ...grpc.CallOption) (*CommitImportResponse, error)
+	// Journeys: see journeys.proto.
+	//
+	// ListJourneys returns journeys newest first, each with its totals.
+	ListJourneys(ctx context.Context, in *ListJourneysRequest, opts ...grpc.CallOption) (*ListJourneysResponse, error)
+	// GetJourney returns a journey's current version with per-step numbers.
+	GetJourney(ctx context.Context, in *GetJourneyRequest, opts ...grpc.CallOption) (*GetJourneyResponse, error)
+	// CreateJourney makes a draft journey with no versions.
+	CreateJourney(ctx context.Context, in *CreateJourneyRequest, opts ...grpc.CallOption) (*CreateJourneyResponse, error)
+	// SaveJourneyVersion saves steps as the next version, which becomes
+	// current. Template keys, topics, waits, windows and rules are checked;
+	// InvalidArgument names the step at fault.
+	SaveJourneyVersion(ctx context.Context, in *SaveJourneyVersionRequest, opts ...grpc.CallOption) (*SaveJourneyVersionResponse, error)
+	// SetJourneyStatus makes a journey live, pauses it or archives it. A
+	// paused journey holds every step that comes due until it is live again;
+	// an archived one ends every scheduled step.
+	SetJourneyStatus(ctx context.Context, in *SetJourneyStatusRequest, opts ...grpc.CallOption) (*SetJourneyStatusResponse, error)
+	ListJourneyVersions(ctx context.Context, in *ListJourneyVersionsRequest, opts ...grpc.CallOption) (*ListJourneyVersionsResponse, error)
+	// ListJourneyPeople lists people in a journey at their latest step,
+	// keyset-paginated (at desc, user_id desc).
+	ListJourneyPeople(ctx context.Context, in *ListJourneyPeopleRequest, opts ...grpc.CallOption) (*ListJourneyPeopleResponse, error)
 }
 
 type marketingAdminServiceClient struct {
@@ -368,6 +395,76 @@ func (c *marketingAdminServiceClient) CommitImport(ctx context.Context, in *Comm
 	return out, nil
 }
 
+func (c *marketingAdminServiceClient) ListJourneys(ctx context.Context, in *ListJourneysRequest, opts ...grpc.CallOption) (*ListJourneysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListJourneysResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListJourneys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) GetJourney(ctx context.Context, in *GetJourneyRequest, opts ...grpc.CallOption) (*GetJourneyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetJourneyResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_GetJourney_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) CreateJourney(ctx context.Context, in *CreateJourneyRequest, opts ...grpc.CallOption) (*CreateJourneyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateJourneyResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_CreateJourney_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) SaveJourneyVersion(ctx context.Context, in *SaveJourneyVersionRequest, opts ...grpc.CallOption) (*SaveJourneyVersionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SaveJourneyVersionResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_SaveJourneyVersion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) SetJourneyStatus(ctx context.Context, in *SetJourneyStatusRequest, opts ...grpc.CallOption) (*SetJourneyStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetJourneyStatusResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_SetJourneyStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListJourneyVersions(ctx context.Context, in *ListJourneyVersionsRequest, opts ...grpc.CallOption) (*ListJourneyVersionsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListJourneyVersionsResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListJourneyVersions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListJourneyPeople(ctx context.Context, in *ListJourneyPeopleRequest, opts ...grpc.CallOption) (*ListJourneyPeopleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListJourneyPeopleResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListJourneyPeople_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MarketingAdminServiceServer is the server API for MarketingAdminService service.
 // All implementations must embed UnimplementedMarketingAdminServiceServer
 // for forward compatibility.
@@ -452,6 +549,26 @@ type MarketingAdminServiceServer interface {
 	// land in the same list (see new_list_name). The repeat's counts describe
 	// the repeat, not the first commit.
 	CommitImport(context.Context, *CommitImportRequest) (*CommitImportResponse, error)
+	// Journeys: see journeys.proto.
+	//
+	// ListJourneys returns journeys newest first, each with its totals.
+	ListJourneys(context.Context, *ListJourneysRequest) (*ListJourneysResponse, error)
+	// GetJourney returns a journey's current version with per-step numbers.
+	GetJourney(context.Context, *GetJourneyRequest) (*GetJourneyResponse, error)
+	// CreateJourney makes a draft journey with no versions.
+	CreateJourney(context.Context, *CreateJourneyRequest) (*CreateJourneyResponse, error)
+	// SaveJourneyVersion saves steps as the next version, which becomes
+	// current. Template keys, topics, waits, windows and rules are checked;
+	// InvalidArgument names the step at fault.
+	SaveJourneyVersion(context.Context, *SaveJourneyVersionRequest) (*SaveJourneyVersionResponse, error)
+	// SetJourneyStatus makes a journey live, pauses it or archives it. A
+	// paused journey holds every step that comes due until it is live again;
+	// an archived one ends every scheduled step.
+	SetJourneyStatus(context.Context, *SetJourneyStatusRequest) (*SetJourneyStatusResponse, error)
+	ListJourneyVersions(context.Context, *ListJourneyVersionsRequest) (*ListJourneyVersionsResponse, error)
+	// ListJourneyPeople lists people in a journey at their latest step,
+	// keyset-paginated (at desc, user_id desc).
+	ListJourneyPeople(context.Context, *ListJourneyPeopleRequest) (*ListJourneyPeopleResponse, error)
 	mustEmbedUnimplementedMarketingAdminServiceServer()
 }
 
@@ -530,6 +647,27 @@ func (UnimplementedMarketingAdminServiceServer) ReviewImport(context.Context, *R
 }
 func (UnimplementedMarketingAdminServiceServer) CommitImport(context.Context, *CommitImportRequest) (*CommitImportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CommitImport not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListJourneys(context.Context, *ListJourneysRequest) (*ListJourneysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListJourneys not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) GetJourney(context.Context, *GetJourneyRequest) (*GetJourneyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetJourney not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) CreateJourney(context.Context, *CreateJourneyRequest) (*CreateJourneyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateJourney not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) SaveJourneyVersion(context.Context, *SaveJourneyVersionRequest) (*SaveJourneyVersionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SaveJourneyVersion not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) SetJourneyStatus(context.Context, *SetJourneyStatusRequest) (*SetJourneyStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetJourneyStatus not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListJourneyVersions(context.Context, *ListJourneyVersionsRequest) (*ListJourneyVersionsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListJourneyVersions not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListJourneyPeople(context.Context, *ListJourneyPeopleRequest) (*ListJourneyPeopleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListJourneyPeople not implemented")
 }
 func (UnimplementedMarketingAdminServiceServer) mustEmbedUnimplementedMarketingAdminServiceServer() {}
 func (UnimplementedMarketingAdminServiceServer) testEmbeddedByValue()                               {}
@@ -966,6 +1104,132 @@ func _MarketingAdminService_CommitImport_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MarketingAdminService_ListJourneys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListJourneysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListJourneys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListJourneys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListJourneys(ctx, req.(*ListJourneysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_GetJourney_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetJourneyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).GetJourney(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_GetJourney_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).GetJourney(ctx, req.(*GetJourneyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_CreateJourney_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateJourneyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).CreateJourney(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_CreateJourney_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).CreateJourney(ctx, req.(*CreateJourneyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_SaveJourneyVersion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveJourneyVersionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).SaveJourneyVersion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_SaveJourneyVersion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).SaveJourneyVersion(ctx, req.(*SaveJourneyVersionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_SetJourneyStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetJourneyStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).SetJourneyStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_SetJourneyStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).SetJourneyStatus(ctx, req.(*SetJourneyStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListJourneyVersions_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListJourneyVersionsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListJourneyVersions(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListJourneyVersions_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListJourneyVersions(ctx, req.(*ListJourneyVersionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListJourneyPeople_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListJourneyPeopleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListJourneyPeople(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListJourneyPeople_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListJourneyPeople(ctx, req.(*ListJourneyPeopleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MarketingAdminService_ServiceDesc is the grpc.ServiceDesc for MarketingAdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1064,6 +1328,34 @@ var MarketingAdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CommitImport",
 			Handler:    _MarketingAdminService_CommitImport_Handler,
+		},
+		{
+			MethodName: "ListJourneys",
+			Handler:    _MarketingAdminService_ListJourneys_Handler,
+		},
+		{
+			MethodName: "GetJourney",
+			Handler:    _MarketingAdminService_GetJourney_Handler,
+		},
+		{
+			MethodName: "CreateJourney",
+			Handler:    _MarketingAdminService_CreateJourney_Handler,
+		},
+		{
+			MethodName: "SaveJourneyVersion",
+			Handler:    _MarketingAdminService_SaveJourneyVersion_Handler,
+		},
+		{
+			MethodName: "SetJourneyStatus",
+			Handler:    _MarketingAdminService_SetJourneyStatus_Handler,
+		},
+		{
+			MethodName: "ListJourneyVersions",
+			Handler:    _MarketingAdminService_ListJourneyVersions_Handler,
+		},
+		{
+			MethodName: "ListJourneyPeople",
+			Handler:    _MarketingAdminService_ListJourneyPeople_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -267,10 +267,11 @@ const (
 // sends the rendered message through Resend with a leased key. Templates and
 // the link-signing secret never leave ogen.
 type EmailJobServiceClient interface {
-	// PrepareEmail returns the rendered message to send, or reports that ogen
+	// PrepareEmail returns the rendered message to send, reports that ogen
 	// has already settled the job (user gone, tenant inactive, suppressed,
-	// template missing, render failure) and logged it. UNAVAILABLE means a
-	// transient lookup failure: retry later.
+	// template missing, render failure) and logged it, or asks for the job to
+	// be snoozed and prepared again later. UNAVAILABLE means a transient
+	// lookup failure: retry later.
 	PrepareEmail(ctx context.Context, in *PrepareEmailRequest, opts ...grpc.CallOption) (*PrepareEmailResponse, error)
 	// RecordEmailOutcome logs the result of a send river-service made (or
 	// skipped because no Resend key is set). Idempotent per idempotency key: a
@@ -316,10 +317,11 @@ func (c *emailJobServiceClient) RecordEmailOutcome(ctx context.Context, in *Reco
 // sends the rendered message through Resend with a leased key. Templates and
 // the link-signing secret never leave ogen.
 type EmailJobServiceServer interface {
-	// PrepareEmail returns the rendered message to send, or reports that ogen
+	// PrepareEmail returns the rendered message to send, reports that ogen
 	// has already settled the job (user gone, tenant inactive, suppressed,
-	// template missing, render failure) and logged it. UNAVAILABLE means a
-	// transient lookup failure: retry later.
+	// template missing, render failure) and logged it, or asks for the job to
+	// be snoozed and prepared again later. UNAVAILABLE means a transient
+	// lookup failure: retry later.
 	PrepareEmail(context.Context, *PrepareEmailRequest) (*PrepareEmailResponse, error)
 	// RecordEmailOutcome logs the result of a send river-service made (or
 	// skipped because no Resend key is set). Idempotent per idempotency key: a

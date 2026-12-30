@@ -1367,7 +1367,12 @@ type SendEmailArgs struct {
 	// The email topic (email.v1 MarketingAdminService) a marketing email
 	// belongs to. When set, the email is sent only if the topic is on for the
 	// contact, and its unsubscribe link turns off just this topic.
-	Topic         string `protobuf:"bytes,11,opt,name=topic,proto3" json:"topic,omitempty"`
+	Topic string `protobuf:"bytes,11,opt,name=topic,proto3" json:"topic,omitempty"`
+	// The journey (email.v1 MarketingAdminService) and the step uid a journey
+	// email is sent for. ogen reads the journey again when the step comes due,
+	// and schedules the next step once this one has run.
+	JourneyId     string `protobuf:"bytes,13,opt,name=journey_id,json=journeyId,proto3" json:"journey_id,omitempty"`
+	JourneyStep   string `protobuf:"bytes,14,opt,name=journey_step,json=journeyStep,proto3" json:"journey_step,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1475,6 +1480,20 @@ func (x *SendEmailArgs) GetContactId() string {
 func (x *SendEmailArgs) GetTopic() string {
 	if x != nil {
 		return x.Topic
+	}
+	return ""
+}
+
+func (x *SendEmailArgs) GetJourneyId() string {
+	if x != nil {
+		return x.JourneyId
+	}
+	return ""
+}
+
+func (x *SendEmailArgs) GetJourneyStep() string {
+	if x != nil {
+		return x.JourneyStep
 	}
 	return ""
 }
@@ -2458,7 +2477,7 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"#DetectExpiringConnectionsTenantArgs\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
-	"profile_id\x18\x02 \x01(\tR\tprofileId\"\xa0\x03\n" +
+	"profile_id\x18\x02 \x01(\tR\tprofileId\"\xe2\x03\n" +
 	"\rSendEmailArgs\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
@@ -2473,7 +2492,10 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\n" +
 	"contact_id\x18\n" +
 	" \x01(\tR\tcontactId\x12\x14\n" +
-	"\x05topic\x18\v \x01(\tR\x05topic\x1a7\n" +
+	"\x05topic\x18\v \x01(\tR\x05topic\x12\x1d\n" +
+	"\n" +
+	"journey_id\x18\r \x01(\tR\tjourneyId\x12!\n" +
+	"\fjourney_step\x18\x0e \x01(\tR\vjourneyStep\x1a7\n" +
 	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"?\n" +

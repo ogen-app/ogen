@@ -56,6 +56,9 @@ type EmailLogRepository interface {
 	// the provider's own idempotency-key TTL. The key is globally unique (partial
 	// unique index), so no tenant scope is needed.
 	ExistsByIdempotencyKey(ctx context.Context, key string) (bool, error)
+	// GetByIdempotencyKey returns the row carrying the key, or (nil, nil)
+	// when none does.
+	GetByIdempotencyKey(ctx context.Context, key string) (*models.EmailLog, error)
 }
 
 type emailLogRepository struct {
@@ -177,6 +180,21 @@ func (r *emailLogRepository) ExistsByIdempotencyKey(ctx context.Context, key str
 	return RowsExist(ctx, r.db.NewSelect().
 		Model((*models.EmailLog)(nil)).
 		Where("idempotency_key = ?", key))
+}
+
+func (r *emailLogRepository) GetByIdempotencyKey(ctx context.Context, key string) (*models.EmailLog, error) {
+	if key == "" {
+		return nil, nil
+	}
+	l := new(models.EmailLog)
+	err := r.db.NewSelect().Model(l).Where("idempotency_key = ?", key).Scan(ctx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 func (r *emailLogRepository) DeleteOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {

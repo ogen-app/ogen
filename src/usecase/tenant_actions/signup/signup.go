@@ -38,11 +38,11 @@ const sessionTTL = 7 * 24 * time.Hour
 // create a workspace instead.
 var ErrEmailInUse = errors.New("email already in use")
 
-// EmailEnqueuer enqueues the welcome + onboarding-drip jobs inside the
-// signup transaction. nil disables it (no lifecycle mail).
-type EmailEnqueuer interface {
-	EnqueueWelcomeEmailTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error
-	EnqueueDripTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error
+// JourneyEnroller enrols the new owner in the journeys a new workspace
+// starts (the onboarding emails) inside the signup transaction. nil disables
+// it (no lifecycle mail).
+type JourneyEnroller interface {
+	EnrolTx(ctx context.Context, tx *sql.Tx, trigger models.JourneyTrigger, userID, tenantID string) error
 }
 
 // HarborEnqueuer enqueues the "notify Harbor a new tenant registered"
@@ -119,12 +119,12 @@ type Result struct {
 }
 
 // Service performs the signup use case. Construct with New; wire the optional
-// email enqueuer with SetEmailEnqueuer.
+// journeys with SetJourneys.
 type Service struct {
 	db       *bun.DB
 	accounts repository.AccountRepository
 	tenants  repository.TenantRepository
-	emails   EmailEnqueuer
+	journeys JourneyEnroller
 	harbor   HarborEnqueuer
 	// billingRequired gates new workspaces until they check out.
 	billingRequired bool
@@ -171,8 +171,9 @@ func (s *Service) CheckAccess(ctx context.Context, inviteToken string) error {
 	return nil
 }
 
-// SetEmailEnqueuer wires the lifecycle-email enqueuer (nil-safe: no mail sent).
-func (s *Service) SetEmailEnqueuer(e EmailEnqueuer) { s.emails = e }
+// SetJourneys wires the journeys a new workspace's owner is enrolled in
+// (nil-safe: no lifecycle mail sent).
+func (s *Service) SetJourneys(j JourneyEnroller) { s.journeys = j }
 
 // SetHarborEnqueuer wires the new-tenant operator-notification enqueuer.
 // nil-safe: no webhook is enqueued.
@@ -405,16 +406,14 @@ func newTenant(id, name, slug string, now time.Time) *models.Tenant {
 	return t
 }
 
-// enqueueSideEffectsTx enqueues the welcome and onboarding-drip mails and the
-// Harbor new-tenant notification inside the signup transaction, so each job
-// exists iff the tenant commits. The enqueues are local inserts; the external
-// calls happen in the workers, so signup never blocks on Harbor reachability.
+// enqueueSideEffectsTx enrols the owner in the workspace_created journeys
+// (welcome and the onboarding emails) and enqueues the Harbor new-tenant
+// notification inside the signup transaction, so each job exists iff the
+// tenant commits. The enqueues are local inserts; the external calls happen
+// in the workers, so signup never blocks on Harbor reachability.
 func (s *Service) enqueueSideEffectsTx(ctx context.Context, tx *sql.Tx, userID, tenantID string) error {
-	if s.emails != nil {
-		if err := s.emails.EnqueueWelcomeEmailTx(ctx, tx, userID, tenantID); err != nil {
-			return err
-		}
-		if err := s.emails.EnqueueDripTx(ctx, tx, userID, tenantID); err != nil {
+	if s.journeys != nil {
+		if err := s.journeys.EnrolTx(ctx, tx, models.JourneyWorkspaceCreated, userID, tenantID); err != nil {
 			return err
 		}
 	}

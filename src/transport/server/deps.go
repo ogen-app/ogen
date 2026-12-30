@@ -42,6 +42,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/campaign_actions/summaries"
 	"github.com/ogen-app/ogen/src/usecase/connectinvite"
 	"github.com/ogen-app/ogen/src/usecase/ideas"
+	"github.com/ogen-app/ogen/src/usecase/journeys"
 	"github.com/ogen-app/ogen/src/usecase/loginsecurity"
 	"github.com/ogen-app/ogen/src/usecase/marketing"
 	"github.com/ogen-app/ogen/src/usecase/notes"
@@ -106,6 +107,8 @@ type deps struct {
 // services are the use cases shared between REST handlers and the assistant
 // tools, so both paths run the same validation and persistence.
 type services struct {
+	// journeys runs the automated email sequences a signup enrols in.
+	journeys          *journeys.Service
 	campaignOverview  *overview.Service
 	campaignSummaries *summaries.Service
 	activityReport    *activityreport.Service
@@ -282,6 +285,8 @@ func (d *deps) initJobs(ctx context.Context) error {
 	d.email.Deps.Contacts = r.emailContactRepo
 	d.email.Deps.Topics = r.emailTopicRepo
 	d.ensureEnqueuer()
+	d.svc.journeys = NewJourneys(d.db, d.enqueuer)
+	d.email.Deps.Journeys = d.svc.journeys
 	// Forwarded receipts reach Harbor through its webhook, so without a
 	// Harbor webhook URL nothing is queued.
 	if d.cfg.HarborWebhookURL != "" && d.cfg.ReceiptsInboundAddress != "" {
@@ -386,7 +391,7 @@ func (d *deps) initServices(context.Context) error {
 		TierVersions: r.tierVersionRepo,
 		Assignments:  r.tierAssignmentRepo,
 	})
-	d.svc.signup.SetEmailEnqueuer(d.enqueuer)
+	d.svc.signup.SetJourneys(d.svc.journeys)
 	d.svc.signup.SetBillingRequired(d.billing.Enabled())
 	// Without a Harbor webhook URL no registration webhook jobs are queued.
 	if d.cfg.HarborWebhookURL != "" {
