@@ -30,6 +30,8 @@ func TestEmailAudiencesMergeKeepsLists(t *testing.T) {
 		t.Fatal("a segment without rules was accepted")
 	}
 
+	// Broadcasts reference audiences, so they go first.
+	q.execFile(emailBroadcastsDown)
 	q.execFile(emailAudiencesDown)
 	q.exec(`INSERT INTO email_contacts (id, email, source, confirmed_at) VALUES ('imp2', 'ann@home.test', 'import', now())`)
 	q.exec(`UPDATE accounts SET email = 'ann@home.test' WHERE id = 'a1'`)
