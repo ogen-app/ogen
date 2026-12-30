@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/uptrace/bun"
 
@@ -35,6 +36,29 @@ type EmailContactRepository interface {
 	// lift never touches the suppression. It reports whether it lifted;
 	// sql.ErrNoRows when the contact is gone.
 	ChooseTopics(ctx context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error)
+
+	// List returns the contacts q selects with their derived columns, newest
+	// first. An unknown audience is sql.ErrNoRows; bad conditions wrap
+	// ErrInvalidCondition.
+	List(ctx context.Context, q ContactQuery) ([]ContactRow, error)
+	// GetRow is one contact with its derived columns; sql.ErrNoRows when
+	// unknown.
+	GetRow(ctx context.Context, id string) (*ContactRow, error)
+	// Count counts what q selects (paging ignored), its workspaces and its
+	// reach per active topic.
+	Count(ctx context.Context, q ContactQuery) (ContactCounts, error)
+	// Workspaces lists each account's memberships.
+	Workspaces(ctx context.Context, accountIDs []string) (map[string][]ContactWorkspace, error)
+
+	// ExistingByEmail maps each address that already is a contact to its id.
+	ExistingByEmail(ctx context.Context, emails []string) (map[string]string, error)
+	// InsertImported creates import contacts, skipping addresses that became
+	// contacts meanwhile, and returns the created ids by address.
+	InsertImported(ctx context.Context, db bun.IDB, in []ImportedContact, consent models.EmailConsent, confirmedAt *time.Time, topics map[string]models.TopicChoice) (map[string]string, error)
+	// FillTopics records choices only for topics a contact hasn't chosen.
+	FillTopics(ctx context.Context, db bun.IDB, ids []string, choices map[string]models.TopicChoice) error
+	// Confirm marks a contact confirmed; sql.ErrNoRows when it is gone.
+	Confirm(ctx context.Context, id string, at time.Time) error
 }
 
 type emailContactRepository struct {

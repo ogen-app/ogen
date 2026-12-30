@@ -541,6 +541,20 @@ func (e *Enqueuer) EnqueueTenantInviteEmailTx(ctx context.Context, tx *sql.Tx, i
 	}, nil)
 }
 
+// EnqueueContactConfirmTx enqueues the confirmation email an imported
+// contact gets, inside the import's transaction so it exists iff the contact
+// does. The link is signed at send time.
+func (e *Enqueuer) EnqueueContactConfirmTx(ctx context.Context, tx *sql.Tx, contactID, toEmail, toName string) error {
+	return e.insertTx(ctx, tx, SendEmailTask{
+		ToEmail:        toEmail,
+		ToName:         toName,
+		ContactID:      contactID,
+		TemplateKey:    templates.KeyContactConfirm,
+		EmailKind:      models.EmailKindTransactional,
+		IdempotencyKey: "contact_confirm:" + contactID,
+	}, nil)
+}
+
 // EnqueueDripTx enqueues the marketing onboarding drip (day 2/5/7) as delayed
 // jobs inside the signup transaction. Each step fires at its
 // ScheduledAt; unsubscribes are honoured at send time, so no scheduled job ever

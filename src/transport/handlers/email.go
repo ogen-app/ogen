@@ -32,6 +32,7 @@ type MarketingPrefs interface {
 	ContactByEmail(ctx context.Context, email string) (*models.EmailContact, error)
 	ContactForAccount(ctx context.Context, accountID string) (*models.EmailContact, error)
 	Topic(ctx context.Context, key string) (*models.EmailTopic, error)
+	ConfirmContact(ctx context.Context, id string) (*models.EmailContact, error)
 }
 
 // EmailHandler serves the public unsubscribe surface linked from marketing
@@ -60,6 +61,71 @@ func (h *EmailHandler) Register(app *fiber.App) {
 	app.Post("/api/email/unsubscribe/confirm", h.UnsubscribeConfirm)
 	app.Post("/api/email/unsubscribe", h.UnsubscribeOneClick)
 	app.Post("/api/email/resubscribe", h.Resubscribe)
+	app.Get("/api/email/confirm", h.ConfirmPage)
+	app.Post("/api/email/confirm", h.Confirm)
+}
+
+// ConfirmPage godoc
+// @Summary      Confirm an imported contact (link)
+// @Description  Verifies the confirmation token and renders a page with a Confirm button. GET changes nothing, so a link scanner can't confirm on someone's behalf.
+// @Tags         email
+// @Produce      html
+// @Param        token  query  string  true  "Signed confirmation token"
+// @Success      200  {string}  string  "Confirmation page"
+// @Failure      400  {string}  string  "Invalid or expired token"
+// @Router       /api/email/confirm [get]
+func (h *EmailHandler) ConfirmPage(c *fiber.Ctx) error {
+	if _, _, err := h.confirmToken(c); err != nil {
+		return unsubscribePageError(c, err)
+	}
+	return c.Type("html").SendString(brandedPage("Confirm", "Confirm you'd like emails from Ogen",
+		"You were added to Ogen's mailing list. Confirm to start getting product news and tips; you can change what you get at any time.",
+		tokenForm("/api/email/confirm", tokenFrom(c), "Confirm")))
+}
+
+// Confirm godoc
+// @Summary      Confirm an imported contact (form POST)
+// @Description  Verifies the token and confirms the contact, so marketing email can reach them.
+// @Tags         email
+// @Accept       x-www-form-urlencoded
+// @Produce      html
+// @Param        token  formData  string  true  "Signed confirmation token"
+// @Success      200  {string}  string  "Confirmed page"
+// @Failure      400  {string}  string  "Invalid or expired token"
+// @Router       /api/email/confirm [post]
+func (h *EmailHandler) Confirm(c *fiber.Ctx) error {
+	contactID, secret, err := h.confirmToken(c)
+	if err != nil {
+		return unsubscribePageError(c, err)
+	}
+	contact, err := h.prefs.ConfirmContact(reqCtx(c), contactID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return unsubscribePageError(c, email.ErrInvalidToken)
+	}
+	if err != nil {
+		return err
+	}
+	return c.Type("html").SendString(brandedPage("Confirmed", "You're subscribed",
+		"Thanks for confirming. Choose which emails you'd like below.",
+		preferencesLink(preferencesURL(secret, contact.Email))))
+}
+
+// confirmToken verifies a confirmation token and returns the contact it
+// names, with the link secret.
+func (h *EmailHandler) confirmToken(c *fiber.Ctx) (string, string, error) {
+	token := tokenFrom(c)
+	if token == "" {
+		return "", "", email.ErrInvalidToken
+	}
+	secret, err := h.linkSecret(reqCtx(c))
+	if err != nil {
+		return "", "", err
+	}
+	if secret == "" {
+		return "", "", email.ErrInvalidToken
+	}
+	id, err := email.VerifyScoped(secret, email.ScopeContactConfirm, token, time.Now().UTC())
+	return id, secret, err
 }
 
 // unsubscribeLink is what a verified unsubscribe link names: the address,

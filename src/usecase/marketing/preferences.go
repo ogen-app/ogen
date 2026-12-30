@@ -171,6 +171,15 @@ func (s *Service) ContactForAccount(ctx context.Context, accountID string) (*mod
 	return s.contacts.ForAccount(ctx, accountID)
 }
 
+// ConfirmContact confirms an imported contact from their confirmation link
+// and returns it; sql.ErrNoRows when the contact is gone.
+func (s *Service) ConfirmContact(ctx context.Context, id string) (*models.EmailContact, error) {
+	if err := s.contacts.Confirm(ctx, id, s.now()); err != nil {
+		return nil, err
+	}
+	return s.contacts.GetByID(ctx, id)
+}
+
 // Topic returns one topic, archived or not; sql.ErrNoRows when unknown.
 func (s *Service) Topic(ctx context.Context, key string) (*models.EmailTopic, error) {
 	return s.topics.Get(ctx, key)

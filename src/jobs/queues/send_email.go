@@ -229,6 +229,14 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 	}
 
 	data := templateData(rcpt, dep.AppBaseURL, unsubURL, t.Vars)
+	if t.TemplateKey == templates.KeyContactConfirm {
+		if data.ConfirmURL, err = p.confirmURL(ctx, t.ContactID); err != nil || data.ConfirmURL == "" {
+			if err == nil {
+				p.writeLog(ctx, logBase, models.EmailLogFailed, "", "no link secret or contact for the confirm link")
+			}
+			return nil, err
+		}
+	}
 	data.Report = t.Report
 	data.Feedback = t.Feedback
 

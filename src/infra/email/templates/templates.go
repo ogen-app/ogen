@@ -53,6 +53,9 @@ const (
 	// reason the account's owner can fix.
 	KeyConnectInviteConnected = "connect_invite_connected"
 	KeyConnectInviteFailed    = "connect_invite_failed"
+	// KeyContactConfirm asks an imported marketing contact to confirm they
+	// want email; they get none until they click Data.ConfirmURL.
+	KeyContactConfirm = "contact_confirm"
 )
 
 // Connection-expiry notification stages. The connection_expiring
@@ -75,6 +78,8 @@ type Data struct {
 	// ResetURL is the one-time password-reset link. Set only for the
 	// password_reset template; empty and ignored for every other.
 	ResetURL string
+	// ConfirmURL confirms an imported contact. Set only for contact_confirm.
+	ConfirmURL string
 	// InviteURL / InviterName / Role feed the invitation template: the
 	// single-use accept link, who sent it, and the role the invitee will hold.
 	// Empty and ignored for every other template.
@@ -248,6 +253,15 @@ func invitationVars() models.StringMap {
 // tenantInviteVars documents the tenant_invite template's placeholders. The
 // recipient has no account or workspace yet, so Name and WorkspaceName are
 // unset.
+// contactConfirmVars documents contact_confirm's placeholders. The
+// recipient is an imported contact, so Name is whatever the import gave.
+func contactConfirmVars() models.StringMap {
+	return models.StringMap{
+		"Name":       "The contact's name from the import; may be empty.",
+		"ConfirmURL": "The link that confirms the contact; until it is clicked they get no marketing email.",
+	}
+}
+
 func tenantInviteVars() models.StringMap {
 	return models.StringMap{
 		"AppURL":    varAppURL,
@@ -407,6 +421,7 @@ var defaultSpecs = []defaultSpec{
 	{KeyConnectInvite, models.EmailKindTransactional, connectInviteSubject, connectInviteVars()},
 	{KeyConnectInviteConnected, models.EmailKindTransactional, connectInviteConnectedSubject, connectInviteResultVars()},
 	{KeyConnectInviteFailed, models.EmailKindTransactional, connectInviteFailedSubject, connectInviteResultVars()},
+	{KeyContactConfirm, models.EmailKindTransactional, "Confirm you'd like emails from Ogen", contactConfirmVars()},
 }
 
 // Defaults returns the built-in default templates, reading each body from the
