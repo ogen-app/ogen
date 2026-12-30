@@ -15,7 +15,7 @@ import (
 
 // seedAudience is a small world for the contact filters:
 //
-//	c-ann  account a-ann, owner of t-pro (tier pro, group beta, active,
+//	c-ann  account a-ann, owner of t-pro (tier t-gold, group beta, active,
 //	       complimentary); seen 2 days ago; opened an email 3 days ago;
 //	       turned Tips off
 //	c-bob  account a-bob, member of t-sus (default tier, suspended); seen 40
@@ -27,9 +27,9 @@ import (
 func seedAudience(t *testing.T, db *bun.DB) {
 	t.Helper()
 	for _, q := range []string{
-		`INSERT INTO tenant_tiers (id, name) VALUES ('pro', 'Pro')`,
+		`INSERT INTO tenant_tiers (id, name) VALUES ('t-gold', 'Gold test tier')`,
 		`INSERT INTO tenant_groups (id, name) VALUES ('beta', 'Beta')`,
-		`INSERT INTO tenants (id, name, slug, tier_id, status, complimentary) VALUES ('t-pro', 'Pro Co', 't-pro', 'pro', 'active', TRUE)`,
+		`INSERT INTO tenants (id, name, slug, tier_id, status, complimentary) VALUES ('t-pro', 'Pro Co', 't-pro', 't-gold', 'active', TRUE)`,
 		`INSERT INTO tenants (id, name, slug, tier_id, status) VALUES ('t-sus', 'Sus Co', 't-sus', 'default', 'suspended')`,
 		`INSERT INTO tenants (id, name, slug, tier_id, status, billing_required) VALUES ('t-pay', 'Pay Co', 't-pay', 'default', 'active', TRUE)`,
 		`INSERT INTO tenant_group_assignments (tenant_id, group_id) VALUES ('t-pro', 'beta')`,
@@ -92,8 +92,8 @@ func TestContactFilters(t *testing.T) {
 		cond models.AudienceCondition
 		want []string
 	}{
-		{"tier", cond("tier", "is", "pro"), []string{"c-ann"}},
-		{"tier is_not", cond("tier", "is_not", "pro"), []string{"c-bob", "c-cat", "c-imp", "c-pen"}},
+		{"tier", cond("tier", "is", "t-gold"), []string{"c-ann"}},
+		{"tier is_not", cond("tier", "is_not", "t-gold"), []string{"c-bob", "c-cat", "c-imp", "c-pen"}},
 		{"group", cond("group", "is", "beta"), []string{"c-ann"}},
 		{"role", cond("role", "is", "owner"), []string{"c-ann", "c-cat"}},
 		{"workspace_status", cond("workspace_status", "is", "suspended"), []string{"c-bob"}},
@@ -130,7 +130,7 @@ func TestContactFilters(t *testing.T) {
 	if got := listIDs(t, repo, repository.ContactQuery{Query: "IMP"}); !slices.Equal(got, []string{"c-imp"}) {
 		t.Errorf("query: %v", got)
 	}
-	matchAny := &models.AudienceRules{Match: "any", Conditions: []models.AudienceCondition{cond("tier", "is", "pro"), cond("source", "is", "import")}}
+	matchAny := &models.AudienceRules{Match: "any", Conditions: []models.AudienceCondition{cond("tier", "is", "t-gold"), cond("source", "is", "import")}}
 	if got := listIDs(t, repo, repository.ContactQuery{Rules: matchAny}); !slices.Equal(got, []string{"c-ann", "c-imp", "c-pen"}) {
 		t.Errorf("match any: %v", got)
 	}
@@ -204,7 +204,7 @@ func TestContactCountsAndRows(t *testing.T) {
 		t.Fatalf("unknown row: %v", err)
 	}
 	ws, err := repo.Workspaces(ctx, []string{"a-ann", "a-bob"})
-	if err != nil || len(ws["a-ann"]) != 1 || ws["a-ann"][0].TierName != "Pro" || ws["a-bob"][0].WorkspaceStatus != "suspended" {
+	if err != nil || len(ws["a-ann"]) != 1 || ws["a-ann"][0].TierName != "Gold test tier" || ws["a-bob"][0].WorkspaceStatus != "suspended" {
 		t.Fatalf("workspaces = %+v, %v", ws, err)
 	}
 }
