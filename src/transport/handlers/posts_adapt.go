@@ -39,6 +39,11 @@ type adaptDraft struct {
 type adaptFailure struct {
 	Target adaptTarget `json:"target"`
 	Code   string      `json:"code" enums:"writer_failed,thread_too_long,usage_limit_exceeded,account_already_in_piece,timeout,source_changed,internal"`
+	// Posts is, on thread_too_long only, how many posts the thread would
+	// have, as clone's 422 says.
+	Posts int `json:"posts,omitzero"`
+	// MaxPosts is, on thread_too_long only, how many posts a thread may have.
+	MaxPosts int `json:"max_posts,omitzero"`
 }
 
 type adaptRequest struct {
@@ -110,7 +115,7 @@ func (h *PostActionsHandler) AdaptPost(c *fiber.Ctx) error {
 	}
 	out := adaptResponse{Failed: make([]adaptFailure, len(res.Failed))}
 	for i, f := range res.Failed {
-		out.Failed[i] = adaptFailure{Target: toAdaptTarget(f.Target), Code: f.Code}
+		out.Failed[i] = adaptFailure{Target: toAdaptTarget(f.Target), Code: f.Code, Posts: f.Posts, MaxPosts: f.MaxPosts}
 	}
 	if req.DryRun {
 		out.Drafts = make([]adaptDraft, len(res.Drafts))

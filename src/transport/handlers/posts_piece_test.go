@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -33,6 +34,10 @@ type pieceResp struct {
 	Posts []models.Post `json:"posts"`
 }
 
+// tooLongThread is what the fake writer writes for a thread: more posts on X
+// than a thread holds.
+var tooLongThread = strings.TrimSpace(strings.Repeat(strings.Repeat("word ", 50)+"\n\n", 30))
+
 var _ = Describe("sets: clone with link, read, link, unlink, original, suggestions, shift, filter", Ordered, func() {
 	var (
 		h          *postsHarness
@@ -60,6 +65,9 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		cloneSvc := clone.New(db, h.posts, h.versions, h.atts, h.platforms, h.logs, &stubStorage{}, nil).WithPieces(pieces)
 		adaptSvc := adapt.New(db, h.posts, h.platforms, pieces, cloneSvc, nil,
 			func(_ context.Context, _, platformID, postType string) (string, string, error) {
+				if postType == models.PostTypeThread {
+					return tooLongThread, postType, nil
+				}
 				return "Written for " + platformID, postType, nil
 			}, nil)
 		handlers.NewPostActionsHandler(h.posts, cloneSvc, nil, nil, nil, h.auth).WithAdapt(adaptSvc).Register(h.app)
@@ -457,6 +465,8 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		decode(resp, &kept)
 		Expect(kept.BehindOriginal).To(BeFalse())
 		Expect(kept.Content).To(Equal("Carried over"))
+		// A second keep, as from another tab, finds it in step.
+		rejected(call("POST", "/api/posts/"+a.ID+"/keep", nil), fiber.StatusConflict, "not_behind")
 		rejected(call("POST", "/api/posts/"+orig.ID+"/keep", nil), fiber.StatusConflict, "is_original")
 		rejected(call("POST", "/api/posts/"+a.ID+"/carry-over", nil), fiber.StatusConflict, "not_behind")
 		rejected(call("POST", "/api/posts/nope/keep", nil), fiber.StatusNotFound, "post_not_found")
@@ -510,5 +520,33 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 			fiber.StatusUnprocessableEntity, "account_already_in_piece")
 		rejected(call("POST", "/api/posts/nope/adapt", fiber.Map{"targets": []fiber.Map{{"platform_id": "pQ4yxT3SuE57"}}, "mode": "copy", "schedule": "unscheduled"}),
 			fiber.StatusNotFound, "post_not_found")
+	})
+
+	It("says how long a thread too long to adapt would be", func() {
+		orig := createPost("Launch")
+		// The original's own account fails as account_already_in_piece, which
+		// carries no counts.
+		targets := []fiber.Map{{"platform_id": splitXPlatform, "post_type": "thread"}, {"platform_id": "pQ4yxT3SuE57"}, {"platform_id": "AXqWG7U2qnpt"}}
+		for _, dryRun := range []bool{true, false} {
+			resp := call("POST", "/api/posts/"+orig.ID+"/adapt", fiber.Map{
+				"targets": targets, "mode": "rewrite", "schedule": "unscheduled", "dry_run": dryRun,
+			})
+			Expect(resp.StatusCode).To(Equal(fiber.StatusOK))
+			var out struct {
+				Failed []map[string]any `json:"failed"`
+			}
+			decode(resp, &out)
+			Expect(out.Failed).To(HaveLen(2), "dry_run %v", dryRun)
+			Expect(out.Failed[0]).To(SatisfyAll(
+				HaveKeyWithValue("code", "thread_too_long"),
+				HaveKeyWithValue("target", HaveKeyWithValue("platform_id", splitXPlatform)),
+				HaveKeyWithValue("posts", BeNumerically(">", 25)),
+				HaveKeyWithValue("max_posts", BeNumerically("==", 25)),
+			), "dry_run %v", dryRun)
+			Expect(out.Failed[1]).To(SatisfyAll(
+				HaveKeyWithValue("code", "account_already_in_piece"),
+				Not(HaveKey("posts")), Not(HaveKey("max_posts")),
+			), "dry_run %v", dryRun)
+		}
 	})
 })

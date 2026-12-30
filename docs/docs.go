@@ -14363,7 +14363,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Records that the adaptation stays as it is: it is in step with its original's\ncurrent text from now on. Its content is not touched.",
+                "description": "Records that the adaptation stays as it is: it is in step with its original's\ncurrent text from now on. Its content is not touched. A post that isn't\nbehind its original is refused with not_behind.",
                 "produces": [
                     "application/json"
                 ],
@@ -14397,7 +14397,7 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "is_original or published",
+                        "description": "is_original, published or not_behind",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -19877,6 +19877,14 @@ const docTemplate = `{
                         "source_changed",
                         "internal"
                     ]
+                },
+                "max_posts": {
+                    "description": "MaxPosts is, on thread_too_long only, how many posts a thread may have.",
+                    "type": "integer"
+                },
+                "posts": {
+                    "description": "Posts is, on thread_too_long only, how many posts the thread would\nhave, as clone's 422 says.",
+                    "type": "integer"
                 },
                 "target": {
                     "$ref": "#/definitions/handlers.adaptTarget"

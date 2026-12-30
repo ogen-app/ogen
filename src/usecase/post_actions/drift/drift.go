@@ -233,23 +233,23 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 }
 
 // Keep records that adaptation postID stays as it is: it is in step with
-// the original's current text from now on. Keeping a post in step changes
-// nothing.
+// the original's current text from now on. A post that isn't behind is
+// refused with ErrNotBehind, as a carry-over is.
 func (s *Service) Keep(ctx context.Context, postID, actor string) error {
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-		set, err := piece.LockPost(ctx, tx, postID)
+		st, err := lockState(ctx, tx, postID)
 		if err != nil {
 			return err
 		}
 		switch {
-		case set.Piece == nil:
-			return ErrNotInPiece
-		case set.Piece.OriginalPostID == postID:
+		case st.post.ID == st.original.ID:
 			return ErrIsOriginal
-		case set.Post.Status == models.PostStatusPublished:
+		case st.post.Status == models.PostStatusPublished:
 			return ErrPublished
+		case !st.behind():
+			return ErrNotBehind
 		}
-		versionID, err := piece.Snapshot(ctx, tx, set.Piece.OriginalPostID, actor)
+		versionID, err := piece.Snapshot(ctx, tx, st.original.ID, actor)
 		if err != nil {
 			return err
 		}
