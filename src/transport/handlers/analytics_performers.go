@@ -31,7 +31,7 @@ import (
 // @Param        limit    query int    false "Rows per list, default 5, clamped"
 // @Param        platform query []string false "Zernio platform slug; repeat or comma-separate values for a union (default every platform)" collectionFormat(multi)
 // @Param        campaign_id query string false "Narrow the ranked posts to one campaign (default the whole workspace); typical stays workspace-wide"
-// @Param        group    query string false "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored)"
+// @Param        group    query string false "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored); a message of one counted post also carries that post's account, reach and reach_still_accruing as group=post gives them"
 // @Success      200 {object} map[string]interface{}
 // @Failure      400 {object} map[string]string
 // @Failure      401 {object} map[string]string

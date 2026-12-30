@@ -24,6 +24,11 @@ type MessageRow struct {
 	PublishedAt time.Time `json:"published_at"`
 	// BestPlatformID is the platform of its best member (see Best).
 	BestPlatformID *string `json:"best_platform_id"`
+	// Account, Reach and ReachStillAccruing are a message of one member's
+	// post as the board by post shows it; omitted on a message of more.
+	Account            *performers.Account `json:"account,omitzero"`
+	Reach              *int                `json:"reach,omitzero"`
+	ReachStillAccruing *bool               `json:"reach_still_accruing,omitzero"`
 }
 
 // MessagesResult is the board by message.
@@ -91,6 +96,10 @@ func messageRow(msg Message) MessageRow {
 	}
 	if best := Best(members); best != nil {
 		row.BestPlatformID = new(best.PlatformID)
+	}
+	if len(members) == 1 && members[0].Metrics != nil {
+		m := members[0]
+		row.Account, row.Reach, row.ReachStillAccruing = new(m.Account), new(m.Metrics.Reach), new(m.ReachStillAccruing)
 	}
 	return row
 }

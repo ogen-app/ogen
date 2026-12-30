@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ogen-app/ogen/src/analytics/performers"
 )
 
 func TestSeenByOf(t *testing.T) {
@@ -135,10 +137,25 @@ func TestBuildMessages(t *testing.T) {
 	if solo := res.Best[1]; solo.PieceID != nil || solo.BestPlatformID == nil {
 		t.Errorf("one-post message = %+v", solo)
 	}
-	// Keeping only some members sums only those.
+	// A message of one post carries its account and reach; one of more
+	// doesn't.
+	if solo := res.Best[1]; solo.Account == nil || solo.Reach == nil || *solo.Reach != 100 || solo.ReachStillAccruing == nil {
+		t.Errorf("one-post message account and reach = %+v", solo)
+	}
+	if set.Account != nil || set.Reach != nil || set.ReachStillAccruing != nil {
+		t.Errorf("set row carries account or reach: %+v", set)
+	}
+	// Keeping only some members sums only those, and a set narrowed to one
+	// carries that member's account and reach.
+	msgs[0].Members[1].Account = performers.Account{ID: "acc-th", Username: "th"}
+	msgs[0].Members[1].Metrics.Reach, msgs[0].Members[1].ReachStillAccruing = 70, true
 	kept, ok := KeepMembers(msgs[0], func(m Member) bool { return m.PlatformID == "th" })
-	if !ok || BuildMessages([]Message{kept}, 5).Best[0].Engagements != 22 {
-		t.Errorf("platform filter = %+v", kept)
+	if !ok {
+		t.Fatal("no member kept")
+	}
+	if row := BuildMessages([]Message{kept}, 5).Best[0]; row.Engagements != 22 || row.Account == nil || row.Account.ID != "acc-th" ||
+		*row.Reach != 70 || !*row.ReachStillAccruing {
+		t.Errorf("platform filter = %+v", row)
 	}
 	if _, ok := KeepMembers(msgs[0], func(Member) bool { return false }); ok {
 		t.Error("a message with no member left was kept")

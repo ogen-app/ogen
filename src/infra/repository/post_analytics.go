@@ -99,9 +99,9 @@ type PostAnalyticsRepository interface {
 	// [from, to) — the analytics side of the CON-237 overview (reach/interactions
 	// attributed to publish day). Ordered by published_at. Tenant-scoped.
 	PublishedBetween(ctx context.Context, from, to time.Time) ([]models.PostAnalytics, error)
-	// ListByPostIDs returns the current-state rows of the given posts, without
-	// the platform_analytics payload. Posts with no row are absent.
-	// Tenant-scoped.
+	// ListByPostIDs returns the current-state rows of the given posts, with
+	// the platform_analytics payload the account is read from. Posts with no
+	// row are absent. Tenant-scoped.
 	ListByPostIDs(ctx context.Context, ids []string) ([]models.PostAnalytics, error)
 	// ReachByAgeSamples returns per-(platform, post, age-day) metric observations
 	// for the CON-238 per-platform expected-at-age baseline curve: it joins the
@@ -169,7 +169,6 @@ func (r *postAnalyticsRepository) ListByPostIDs(ctx context.Context, ids []strin
 	}
 	var rows []models.PostAnalytics
 	if err := r.db.NewSelect().Model(&rows).
-		ExcludeColumn("platform_analytics").
 		Where("pa.post_id IN (?)", bun.List(ids)).
 		Scan(ctx); err != nil {
 		return nil, err

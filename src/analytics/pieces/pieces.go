@@ -121,6 +121,11 @@ type Member struct {
 	// the same age, unrounded; nil with Baseline saying why. Rows round it.
 	AgainstTypical *float64
 	Baseline       string
+	// ReachStillAccruing reports that it is too young for its reach to have
+	// settled, as the board by post says.
+	ReachStillAccruing bool
+	// Account is its account as the board by post labels it.
+	Account performers.Account
 }
 
 // State is the member's metrics state.

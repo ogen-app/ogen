@@ -137,6 +137,7 @@ func (s *Service) members(ctx context.Context, posts []repository.PieceMemberPos
 		}
 		if r, ok := rows[p.ID]; ok {
 			m.Metrics = metricsOf(r)
+			m.Account.ID, m.Account.Username = AccountRef(&r)
 		}
 		out[i] = m
 	}
@@ -169,7 +170,8 @@ func (s *Service) score(ctx context.Context, members []pieces.Member, rows map[s
 		return err
 	}
 	for k, row := range performers.Score(cands, toPerfSamples(samples), performers.ByEngagementRate) {
-		members[at[k]].AgainstTypical, members[at[k]].Baseline = row.Multiple(), row.Baseline
+		m := &members[at[k]]
+		m.AgainstTypical, m.Baseline, m.ReachStillAccruing = row.Multiple(), row.Baseline, row.ReachStillAccruing
 	}
 	return nil
 }
@@ -328,12 +330,34 @@ func (s *Service) PerformersByMessage(ctx context.Context, rng timeframe.Range, 
 	if len(kept) == 0 {
 		return nil, ReasonNoData, nil
 	}
+	s.labelLoneMembers(ctx, kept)
 	b := pieces.BuildMessages(kept, limit)
 	return &MessagePerformersResult{
 		Window: Window{From: rng.FromISO(), To: rng.ToISO(), Days: rng.Days}, UpdatedAt: updatedAt(kept),
 		By: performers.ByInteractions, Group: GroupMessage, TotalPosts: b.TotalPosts, TotalMessages: b.TotalMessages,
 		Best: b.Best, Worst: b.Worst, Insights: []insights.Insight{},
 	}, "", nil
+}
+
+// labelLoneMembers labels the account of each message of one member as the
+// board by post does, since its row shows that post's account.
+func (s *Service) labelLoneMembers(ctx context.Context, msgs []pieces.Message) {
+	var ids []string
+	for _, msg := range msgs {
+		if len(msg.Members) == 1 {
+			if id := msg.Members[0].Account.ID; id != "" && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	known := s.LoadAccounts(ctx, ids)
+	for _, msg := range msgs {
+		if len(msg.Members) == 1 {
+			a := &msg.Members[0].Account
+			l := LabelAccount(a.ID, a.Username, known)
+			*a = performers.Account{ID: l.ID, Username: l.Username, DisplayName: l.DisplayName, AvatarURL: l.AvatarURL}
+		}
+	}
 }
 
 // MessagesResult is a campaign's message × platform grid.
