@@ -3,8 +3,10 @@ package database
 import "testing"
 
 const (
-	emailContactsUp   = "migrations/20261230100001_email_contacts.up.sql"
-	emailContactsDown = "migrations/20261230100001_email_contacts.down.sql"
+	emailContactsUp    = "migrations/20261230100001_email_contacts.up.sql"
+	emailContactsDown  = "migrations/20261230100001_email_contacts.down.sql"
+	emailAudiencesUp   = "migrations/20261230100002_email_audiences.up.sql"
+	emailAudiencesDown = "migrations/20261230100002_email_audiences.down.sql"
 )
 
 // TestEmailContactsBackfillAndTrigger checks every account becomes a contact
@@ -19,9 +21,12 @@ func TestEmailContactsBackfillAndTrigger(t *testing.T) {
 	}
 	q := newMigrationSQL(t, db)
 
+	// Step down in reverse order: the audiences migration depends on contacts.
+	q.execFile(emailAudiencesDown)
 	q.execFile(emailContactsDown)
 	q.exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('old', ' Old@X.test ', 'x', 'Old')`)
 	q.execFile(emailContactsUp)
+	q.execFile(emailAudiencesUp)
 
 	if got := q.scanString(`SELECT email || '|' || source || '|' || topics::text || '|' || (confirmed_at IS NOT NULL)::text FROM email_contacts WHERE account_id = 'old'`); got != "old@x.test|account|{}|true" {
 		t.Fatalf("backfilled contact = %q", got)
