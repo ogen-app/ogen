@@ -208,6 +208,7 @@ func NewJobSteps(d Deps) *JobSteps {
 	s.registerAnalysis()
 	s.registerWeeklyReport()
 	s.registerBilling()
+	s.registerBroadcasts()
 	return s
 }
 

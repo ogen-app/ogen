@@ -68,6 +68,9 @@ type SendEmailTask struct {
 	// run.
 	JourneyID   string `json:"journey_id,omitempty"`
 	JourneyStep string `json:"journey_step,omitempty"`
+	// BroadcastID is set on a broadcast's email to one contact (template
+	// broadcast). river-service sends these on its paced bulk queue.
+	BroadcastID string `json:"broadcast_id,omitempty"`
 }
 
 // Kind implements JobArgs.
@@ -183,6 +186,7 @@ func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
 		Topic:          emailTopic(t),
 		JourneyID:      t.JourneyID,
 		JourneyStep:    t.JourneyStep,
+		BroadcastID:    t.BroadcastID,
 		TenantID:       t.TenantID,
 		UserID:         t.UserID,
 		TemplateID:     t.TemplateKey,
@@ -199,6 +203,9 @@ func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
 // does; a remote send learns that from its own key lease instead.
 func (p *SendEmailProcessor) prepare(ctx context.Context, t SendEmailTask, skipWhenDisabled bool) (*PreparedEmail, error) {
 	dep := p.Deps
+	if t.TemplateKey == templates.KeyBroadcast {
+		return p.prepareBroadcast(ctx, t, skipWhenDisabled)
+	}
 	if t.TemplateKey == "" || (t.UserID == "" && t.ToEmail == "") {
 		slog.WarnContext(ctx, "send_email skipped: missing args", logging.AttrComponent, sendEmailComponent)
 		return nil, nil
@@ -243,21 +250,8 @@ func (p *SendEmailProcessor) prepareFor(ctx context.Context, t SendEmailTask, rc
 // terminal outcome.
 func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt emailRecipient, logBase models.EmailLog) (*PreparedEmail, error) {
 	dep := p.Deps
-	suppressed, err := p.suppressed(ctx, t, rcpt.email)
-	if err != nil {
-		return nil, err // transient (DB)
-	}
-	if suppressed {
-		slog.InfoContext(ctx, "send_email skipped: suppressed", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "kind", string(t.EmailKind))
-		return nil, p.settle(ctx, logBase, models.EmailLogSkippedSuppressed, "")
-	}
-	skip, err := p.contactGate(ctx, t, rcpt.email, &logBase)
-	if err != nil {
-		return nil, err // transient (DB)
-	}
-	if skip != "" {
-		slog.InfoContext(ctx, "send_email skipped: "+string(skip), logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "topic", logBase.Topic)
-		return nil, p.settle(ctx, logBase, skip, "")
+	if settled, err := p.gate(ctx, t, rcpt.email, &logBase); settled || err != nil {
+		return nil, err
 	}
 
 	tmpl, err := dep.Templates.GetByKey(ctx, t.TemplateKey)
@@ -297,7 +291,7 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 	}
 	return &PreparedEmail{
 		Message: email.Message{
-			From:           fromWithName(dep.From, t.Vars[VarFromName]),
+			From:           FromWithName(dep.From, t.Vars[VarFromName]),
 			ReplyTo:        cmp.Or(t.Vars[VarReplyTo], dep.ReplyTo),
 			To:             rcpt.email,
 			Subject:        rendered.Subject,
@@ -311,6 +305,29 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 	}, nil
 }
 
+// gate runs the suppression and contact gates, settling the email when one
+// stops it: settled is true then, and err is the settle's. It records the
+// contact on logBase. Otherwise err is a transient read failure.
+func (p *SendEmailProcessor) gate(ctx context.Context, t SendEmailTask, toEmail string, logBase *models.EmailLog) (settled bool, err error) {
+	suppressed, err := p.suppressed(ctx, t, toEmail)
+	if err != nil {
+		return false, err
+	}
+	if suppressed {
+		slog.InfoContext(ctx, "send_email skipped: suppressed", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "kind", string(t.EmailKind))
+		return true, p.settle(ctx, *logBase, models.EmailLogSkippedSuppressed, "")
+	}
+	skip, err := p.contactGate(ctx, t, toEmail, logBase)
+	if err != nil {
+		return false, err
+	}
+	if skip != "" {
+		slog.InfoContext(ctx, "send_email skipped: "+string(skip), logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "topic", logBase.Topic)
+		return true, p.settle(ctx, *logBase, skip, "")
+	}
+	return false, nil
+}
+
 const sendEmailComponent = "jobs.send_email"
 
 // Vars that address the message rather than fill the template: a Reply-To
@@ -321,9 +338,9 @@ const (
 	VarFromName = "from_name"
 )
 
-// fromWithName puts name on the configured From address. A From that doesn't
+// FromWithName puts name on the configured From address. A From that doesn't
 // parse, or an empty name, is used as configured.
-func fromWithName(from, name string) string {
+func FromWithName(from, name string) string {
 	if name == "" {
 		return from
 	}
@@ -596,7 +613,7 @@ func emailActivityType(status models.EmailLogStatus) string {
 	case models.EmailLogFailed:
 		return "email_send_failed"
 	case models.EmailLogSkippedSuppressed, models.EmailLogSkippedDisabled, models.EmailLogSkippedTopicOff, models.EmailLogSkippedUnconfirmed,
-		models.EmailLogSkippedRule, models.EmailLogSkippedJourneyOff, models.EmailLogSkippedStepRemoved:
+		models.EmailLogSkippedRule, models.EmailLogSkippedJourneyOff, models.EmailLogSkippedStepRemoved, models.EmailLogSkippedStopped:
 		return "email_skipped"
 	case models.EmailLogLeft:
 		return "email_journey_left"

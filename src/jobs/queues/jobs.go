@@ -106,6 +106,9 @@ type Deps struct {
 	// Sender (no RESEND_API_KEY) makes send_email log skipped_disabled.
 	Email EmailDeps
 
+	// Broadcasts runs broadcast_dispatch; a nil Store disables it.
+	Broadcasts BroadcastDeps
+
 	// The cleanup_zernio_connect_sessions worker's repo (sweeps expired
 	// headless-connect sessions). A nil repo makes the sweep a no-op.
 	ConnectSessionRepo repository.ZernioConnectSessionRepository

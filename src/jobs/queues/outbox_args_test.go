@@ -39,6 +39,7 @@ func TestEnqueueRequestCoversEveryEnqueuedKind(t *testing.T) {
 		DistillBrandTask{TenantID: "t1", RunID: "r1"},
 		DistillAssetIdeasTask{TenantID: "t1", RunID: "r1"},
 		BuildWeeklyReportTask{TenantID: "t1", WeekStart: "2026-10-26"},
+		BroadcastDispatchTask{BroadcastID: "b1", Cursor: "c1", RunID: "r1"},
 	}
 	for _, args := range kinds {
 		t.Run(args.Kind(), func(t *testing.T) {
@@ -59,9 +60,8 @@ func TestEnqueueRequestCoversEveryEnqueuedKind(t *testing.T) {
 }
 
 // postRiverKinds were added after River was retired, so no River job of
-// theirs can be left to move. broadcast_dispatch is in the contract this
-// branch pins; its worker lands with the broadcasts change.
-var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true, ExpiringConnectionsTenantKind: true, "broadcast_dispatch": true}
+// theirs can be left to move.
+var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true, ExpiringConnectionsTenantKind: true, BroadcastDispatchKind: true}
 
 func TestEnqueueRequestFields(t *testing.T) {
 	at := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
@@ -156,5 +156,17 @@ func TestRetireRiverKnowsEveryRelayedKind(t *testing.T) {
 		if _, ok := riverKinds[kind]; !ok && !postRiverKinds[kind] {
 			t.Errorf("RetireRiver can't move a pending %s job", kind)
 		}
+	}
+}
+
+func TestSendEmailArgsCarryTheBroadcast(t *testing.T) {
+	task := SendEmailTask{TemplateKey: "broadcast", EmailKind: models.EmailKindMarketing, IdempotencyKey: "broadcast:b1:c1", ContactID: "c1", Topic: "product_updates", BroadcastID: "b1"}
+	m, err := SendEmailArgs(task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := SendEmailTaskFromArgs(m)
+	if err != nil || !reflect.DeepEqual(back, task) {
+		t.Fatalf("round trip = %+v, %v; want %+v", back, err, task)
 	}
 }

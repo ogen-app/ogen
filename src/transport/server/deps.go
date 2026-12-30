@@ -284,6 +284,7 @@ func (d *deps) initJobs(ctx context.Context) error {
 	d.email.Deps.ReportPrefs = r.weeklyReportRepo
 	d.email.Deps.Contacts = r.emailContactRepo
 	d.email.Deps.Topics = r.emailTopicRepo
+	d.email.Deps.Broadcasts = repository.NewEmailBroadcastRepository(d.db)
 	d.ensureEnqueuer()
 	d.svc.journeys = NewJourneys(d.db, d.enqueuer)
 	d.email.Deps.Journeys = d.svc.journeys

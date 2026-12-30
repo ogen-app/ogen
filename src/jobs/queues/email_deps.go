@@ -34,6 +34,15 @@ type EmailDeps struct {
 	// and schedules the next one. nil sends journey emails as plain ones.
 	Journeys JourneySteps
 
+	// Broadcasts loads the broadcast a broadcast email renders. nil settles
+	// broadcast emails unsent.
+	Broadcasts BroadcastReader
+	// MarketingFrom is the From of broadcasts, on the marketing sending
+	// domain; empty uses From. PostalAddress is the sender's address the
+	// broadcast footer shows.
+	MarketingFrom string
+	PostalAddress string
+
 	// Bodies persists the rendered body at send so the operator Emails tab
 	// renders it even after the Resend message ages out of retention.
 	// nil = bodies not stored; the live Resend fetch still applies.
@@ -86,6 +95,14 @@ func (d EmailDeps) topicUnsubscribeURL(secret, toEmail, topic, logID string) str
 	}
 	base := strings.TrimRight(d.LinkBaseURL, "/")
 	return base + "/api/email/unsubscribe?" + q.Encode()
+}
+
+// preferencesURL builds the link to the hosted preferences page for toEmail,
+// signed with secret.
+func (d EmailDeps) preferencesURL(secret, toEmail string) string {
+	token := email.SignUnsubscribe(secret, repository.NormalizeEmail(toEmail), time.Now().UTC())
+	base := strings.TrimRight(d.LinkBaseURL, "/")
+	return base + "/api/email/preferences?token=" + url.QueryEscape(token)
 }
 
 // unsubscribeURL builds the absolute one-click unsubscribe link for toEmail,

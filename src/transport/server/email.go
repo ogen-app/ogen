@@ -78,7 +78,10 @@ func initEmail(
 		AppBaseURL:   cfg.AppBaseURL,
 		LinkBaseURL:  cmp.Or(cfg.EmailLinkBaseURL, cfg.AppBaseURL),
 		LinkSecret:   linkSecret,
-		Retention:    time.Duration(cfg.EmailLogRetentionDays) * 24 * time.Hour,
+		// Broadcasts go out from the marketing sender, with its address.
+		MarketingFrom: cfg.MarketingFrom,
+		PostalAddress: cfg.MarketingPostalAddress,
+		Retention:     time.Duration(cfg.EmailLogRetentionDays) * 24 * time.Hour,
 		// Mirror every terminal send outcome into tenant_activity_events.
 		ActivityRecorder: activityRecorder,
 	}

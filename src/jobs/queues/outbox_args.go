@@ -61,6 +61,8 @@ func setArgs(req *jobsv1.EnqueueRequest, args JobArgs) (bool, error) {
 		req.Args = &jobsv1.EnqueueRequest_NotifyHarborTenantRegistered{NotifyHarborTenantRegistered: &jobsv1.NotifyHarborTenantRegisteredArgs{TenantId: a.TenantID}}
 	case NotifyHarborReceiptReceivedTask:
 		req.Args = &jobsv1.EnqueueRequest_NotifyHarborReceiptReceived{NotifyHarborReceiptReceived: &jobsv1.NotifyHarborReceiptReceivedArgs{ResendEmailId: a.ResendEmailID}}
+	case BroadcastDispatchTask:
+		req.Args = &jobsv1.EnqueueRequest_BroadcastDispatch{BroadcastDispatch: &jobsv1.BroadcastDispatchArgs{BroadcastId: a.BroadcastID, Cursor: a.Cursor, RunId: a.RunID}}
 	case BuildWeeklyReportTask:
 		req.Args = &jobsv1.EnqueueRequest_BuildWeeklyReport{BuildWeeklyReport: &jobsv1.BuildWeeklyReportArgs{TenantId: a.TenantID, WeekStart: a.WeekStart}}
 	default:
@@ -76,6 +78,7 @@ func SendEmailArgs(t SendEmailTask) (*jobsv1.SendEmailArgs, error) {
 		UserId: t.UserID, TenantId: t.TenantID, TemplateKey: t.TemplateKey, EmailKind: string(t.EmailKind),
 		IdempotencyKey: t.IdempotencyKey, ToEmail: t.ToEmail, ToName: t.ToName, Vars: t.Vars,
 		ContactId: t.ContactID, Topic: t.Topic, JourneyId: t.JourneyID, JourneyStep: t.JourneyStep,
+		BroadcastId: t.BroadcastID,
 	}
 	// report carries a template's rich payload as JSON, opaque to
 	// river-service: the weekly report, or a feedback email's items.
@@ -103,6 +106,7 @@ func SendEmailTaskFromArgs(a *jobsv1.SendEmailArgs) (SendEmailTask, error) {
 		EmailKind: models.EmailKind(a.GetEmailKind()), IdempotencyKey: a.GetIdempotencyKey(),
 		ToEmail: a.GetToEmail(), ToName: a.GetToName(), Vars: a.GetVars(),
 		ContactID: a.GetContactId(), Topic: a.GetTopic(), JourneyID: a.GetJourneyId(), JourneyStep: a.GetJourneyStep(),
+		BroadcastID: a.GetBroadcastId(),
 	}
 	if report := a.GetReport(); len(report) > 0 {
 		var err error

@@ -76,6 +76,16 @@ func (c *Client) Enqueue(ctx context.Context, req *jobsv1.EnqueueRequest) (*jobs
 	return c.rpc.Enqueue(c.outgoing(ctx), req)
 }
 
+// CancelJob cancels a job river-service holds. A finished job is left as it
+// is.
+func (c *Client) CancelJob(ctx context.Context, jobID int64) error {
+	if c == nil {
+		return ErrDisabled
+	}
+	_, err := c.rpc.CancelJob(c.outgoing(ctx), &jobsv1.CancelJobRequest{JobId: jobID})
+	return err
+}
+
 // outgoing adds the bearer token and the request id to the call's metadata.
 func (c *Client) outgoing(ctx context.Context) context.Context {
 	kv := []string{"authorization", "Bearer " + c.token}
