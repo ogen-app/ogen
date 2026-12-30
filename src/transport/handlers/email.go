@@ -175,7 +175,12 @@ func (h *EmailHandler) Resubscribe(c *fiber.Ctx) error {
 	}
 	contact, err := h.prefs.ContactByEmail(ctx, link.address)
 	if errors.Is(err, sql.ErrNoRows) {
-		return unsubscribePageError(c, email.ErrInvalidToken)
+		// The address is no longer a contact, so its unsubscribe fell back to
+		// everything (see unsubscribe); undo that.
+		if err := h.prefs.Resubscribe(ctx, link.address); err != nil {
+			return err
+		}
+		return c.Type("html").SendString(resubscribeOKPage())
 	}
 	if err != nil {
 		return err

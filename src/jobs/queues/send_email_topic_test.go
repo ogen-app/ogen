@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/uptrace/bun"
-
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -54,11 +52,11 @@ func (f *fakeContactRepo) GetByEmail(_ context.Context, addr string) (*models.Em
 	}
 	return nil, sql.ErrNoRows
 }
+func (f *fakeContactRepo) ChooseTopics(context.Context, string, map[string]models.TopicChoice, map[string]models.TopicChoice) (bool, error) {
+	return false, nil
+}
 func (f *fakeContactRepo) ForAccount(context.Context, string) (*models.EmailContact, error) {
 	return nil, sql.ErrNoRows
-}
-func (f *fakeContactRepo) MergeTopics(context.Context, bun.IDB, string, map[string]models.TopicChoice) error {
-	return nil
 }
 
 // topicProcessor is newProcessor with the contact gate wired. The test user's

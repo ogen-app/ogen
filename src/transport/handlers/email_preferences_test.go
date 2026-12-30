@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
@@ -43,7 +42,10 @@ func (m *memTopics) Create(context.Context, *models.EmailTopic) error { return n
 func (m *memTopics) Update(context.Context, *models.EmailTopic) error { return nil }
 func (m *memTopics) Archive(context.Context, string, time.Time) error { return nil }
 
-type memContacts struct{ list []*models.EmailContact }
+type memContacts struct {
+	list []*models.EmailContact
+	supp *memSuppressions
+}
 
 func (m *memContacts) GetByID(_ context.Context, id string) (*models.EmailContact, error) {
 	for _, c := range m.list {
@@ -69,13 +71,18 @@ func (m *memContacts) ForAccount(_ context.Context, accountID string) (*models.E
 	}
 	return nil, sql.ErrNoRows
 }
-func (m *memContacts) MergeTopics(_ context.Context, _ bun.IDB, id string, choices map[string]models.TopicChoice) error {
+func (m *memContacts) ChooseTopics(_ context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error) {
 	c, err := m.GetByID(context.Background(), id)
 	if err != nil {
-		return err
+		return false, err
+	}
+	lifted := len(lift) > 0 && m.supp.m[c.Email][models.EmailSuppressionScopeMarketing]
+	if lifted {
+		delete(m.supp.m[c.Email], models.EmailSuppressionScopeMarketing)
+		maps.Copy(c.Topics, lift)
 	}
 	maps.Copy(c.Topics, choices)
-	return nil
+	return lifted, nil
 }
 
 type memSuppressions struct {
@@ -142,7 +149,7 @@ func newPrefsFixture(member bool) *prefsFixture {
 		{Key: models.TopicTipsOnboarding, Name: "Tips & onboarding", SubscribeNew: true, Position: 2},
 		{Key: models.TopicOffersEvents, Name: "Offers & events", Position: 3},
 	}}
-	svc := marketing.New(nil, topics, &memContacts{list: []*models.EmailContact{f.contact}}, f.supp)
+	svc := marketing.New(nil, topics, &memContacts{list: []*models.EmailContact{f.contact}, supp: f.supp}, f.supp)
 	session := &models.Session{AccountID: "a1", UserID: "u1", TenantID: "t1"}
 	if member {
 		session.UserID, session.TenantID = "u2", "t2"
@@ -300,5 +307,23 @@ func TestMeEmailPreferencesForAMember(t *testing.T) {
 	}
 	if code, _ = doReq(t, f.app, "PATCH", "/api/me/email-preferences", `{"weekly_report":false}`, fiber.MIMEApplicationJSON); code != 200 || f.weekly.out["u2"] {
 		t.Fatalf("a member's weekly switch must be ignored: %d", code)
+	}
+}
+
+// TestTopicLinkForAGoneContact checks an old topic link for an address that
+// is no longer a contact: unsubscribing falls back to everything, and its
+// Undo lifts that again.
+func TestTopicLinkForAGoneContact(t *testing.T) {
+	f := newPrefsFixture(false)
+	tok := email.SignScoped("link-secret", email.TopicScope(models.TopicProductUpdates), "old@example.com", time.Now())
+	q := "token=" + url.QueryEscape(tok) + "&topic=" + models.TopicProductUpdates
+	gone := func() bool { return f.supp.m["old@example.com"][models.EmailSuppressionScopeMarketing] }
+
+	code, body := doReq(t, f.app, "POST", "/api/email/unsubscribe/confirm", q, fiber.MIMEApplicationForm)
+	if code != 200 || !gone() || !strings.Contains(body, `action="/api/email/resubscribe"`) {
+		t.Fatalf("unsubscribe: %d suppressed=%v", code, gone())
+	}
+	if code, _ = doReq(t, f.app, "POST", "/api/email/resubscribe", q, fiber.MIMEApplicationForm); code != 200 || gone() {
+		t.Fatalf("undo: %d suppressed=%v", code, gone())
 	}
 }
