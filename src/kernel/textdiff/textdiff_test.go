@@ -1,6 +1,7 @@
 package textdiff
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -36,11 +37,52 @@ func TestLines(t *testing.T) {
 	}
 }
 
-// A text too long to compare by lines is one change of the whole.
+// At is where each run's new lines start in the new text.
+func TestLines_At(t *testing.T) {
+	tests := []struct {
+		name          string
+		before, after string
+		want          []int
+	}{
+		{"added at the start", "b\nc", "a\nb\nc", []int{0}},
+		{"added at the end", "a\nb", "a\nb\nc\nd", []int{2}},
+		{"rewritten in the middle", "a\nb\nc", "a\nB\nc", []int{1}},
+		{"removed in the middle", "a\nb\nc", "a\nc", []int{1}},
+		{"removed at the end", "a\nb\nc", "a", []int{1}},
+		{"two runs after an added paragraph", "a\n\nb\n\nc", "a\n\nnew\n\nb\n\nC", []int{2, 6}},
+		{"from nothing", "", "a\nb", []int{0}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := Lines(tt.before, tt.after)
+			at := make([]int, len(got))
+			for i, c := range got {
+				at[i] = c.At
+			}
+			if !slices.Equal(at, tt.want) {
+				t.Fatalf("At = %v, want %v (changes %#v)", at, tt.want, got)
+			}
+		})
+	}
+}
+
+// A text too long to compare by lines is one change of the whole, placed
+// nowhere.
 func TestLines_TooLong(t *testing.T) {
 	long := strings.Repeat("line\n", MaxLines+1)
-	if got := Lines(long, long+"more"); len(got) != 1 || len(got[0].Before) != MaxLines+2 {
+	if got := Lines(long, long+"more"); len(got) != 1 || len(got[0].Before) != MaxLines+2 || got[0].At != -1 {
 		t.Fatalf("Lines = %d changes", len(got))
+	}
+}
+
+// At stays out of JSON: a writer given changes reads what it read before.
+func TestChange_JSON(t *testing.T) {
+	b, err := json.Marshal(Lines("a\nb", "a\nB"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"before":["b"],"after":["B"]}]`; string(b) != want {
+		t.Fatalf("JSON = %s, want %s", b, want)
 	}
 }
 

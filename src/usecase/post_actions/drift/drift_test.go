@@ -8,6 +8,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/piece/piecetest"
@@ -166,6 +167,93 @@ func TestDiffAndKeep(t *testing.T) {
 	h.Link(t, orig.ID, pub.ID)
 	if err := h.drift.Keep(h.Ctx, pub.ID, "user-1"); !errors.Is(err, drift.ErrPublished) {
 		t.Errorf("keep of a published post = %v", err)
+	}
+}
+
+// The diff names the member whose write last changed the original's text,
+// not whoever last touched the post, and places each run in a paragraph.
+func TestDiffAuthorAndParagraphs(t *testing.T) {
+	h := newHarness(t)
+	for _, q := range []string{
+		`INSERT INTO accounts (id, email, password_hash, name) VALUES ('acc-2', 'm@x.test', 'x', 'Marta'), ('acc-3', 'b@x.test', 'x', 'Bohdan'), ('acc-4', 'z@x.test', 'x', 'Zoe')`,
+		`INSERT INTO users (id, name, email, tenant_id, account_id) VALUES
+			('user-2', 'Marta Kovalenko', 'm@x.test', 'default', 'acc-2'), ('user-3', '', 'b@x.test', 'default', 'acc-3'),
+			('user-other', 'Zoe', 'z@x.test', '` + piecetest.OtherTenant + `', 'acc-4')`,
+	} {
+		if _, err := h.DB.ExecContext(h.Ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	marta, bohdan := logging.WithUserID(h.Ctx, "user-2"), logging.WithUserID(h.Ctx, "user-3")
+	orig := h.Post(t, piecetest.Opts{Content: "Hook\n\nOne.\n\nCTA"})
+	a := h.Post(t, piecetest.Opts{})
+	h.Link(t, orig.ID, a.ID)
+	save := func(ctx context.Context, change func(p *models.Post)) {
+		t.Helper()
+		p := h.Get(t, orig.ID)
+		change(p)
+		if err := h.Posts.Update(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	diff := func() *drift.Diff {
+		t.Helper()
+		d, err := h.drift.Diff(h.Ctx, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	author := func(d *drift.Diff) string {
+		if d.ChangedBy == nil {
+			return "<nil>"
+		}
+		return d.ChangedBy.UserID + ":" + d.ChangedBy.Name
+	}
+	paragraphs := func(d *drift.Diff) []int {
+		out := make([]int, len(d.Changes))
+		for i, c := range d.Changes {
+			if c.Paragraph != nil {
+				out[i] = *c.Paragraph
+			}
+		}
+		return out
+	}
+
+	// Marta adds a second paragraph by autosave.
+	save(marta, func(p *models.Post) { p.Content = "Hook\n\nWhy now.\n\nOne.\n\nCTA" })
+	d := diff()
+	if author(d) != "user-2:Marta Kovalenko" || !slices.Equal(paragraphs(d), []int{2}) || !slices.Contains(d.Changes[0].After, "Why now.") {
+		t.Fatalf("after Marta's paragraph: by %s, paragraphs %v, %+v", author(d), paragraphs(d), d.Changes)
+	}
+	// Bohdan reschedules and retitles it: the text is still Marta's.
+	save(bohdan, func(p *models.Post) { p.Title, p.ScheduledAt = "Retitled", piecetest.At(20, 9) })
+	if d := diff(); author(d) != "user-2:Marta Kovalenko" {
+		t.Errorf("after Bohdan's reschedule: by %s", author(d))
+	}
+	// Bohdan rewrites the hook, one run with the paragraph after it, and
+	// drops the call to action, a removal placed nowhere; a member with no
+	// name reads by email.
+	save(bohdan, func(p *models.Post) { p.Content = "Hook!\n\nWhy now.\n\nOne." })
+	d = diff()
+	if author(d) != "user-3:b@x.test" || !slices.Equal(paragraphs(d), []int{1, 0}) || len(d.Changes[1].After) != 0 {
+		t.Errorf("after Bohdan's rewrite: by %s, paragraphs %v, %+v", author(d), paragraphs(d), d.Changes)
+	}
+	// A job's write of the text keeps the last member.
+	save(h.Ctx, func(p *models.Post) { p.Content = "Hook!\n\nWhy now.\n\nOne!" })
+	if d := diff(); author(d) != "user-3:b@x.test" {
+		t.Errorf("after a job's write: by %s", author(d))
+	}
+	// A member removed since, or one of another workspace, is nobody.
+	if _, err := h.DB.ExecContext(h.Ctx, `DELETE FROM users WHERE id = 'user-3'`); err != nil {
+		t.Fatal(err)
+	}
+	if d := diff(); d.ChangedBy != nil {
+		t.Errorf("a removed member: by %s", author(d))
+	}
+	save(logging.WithUserID(h.Ctx, "user-other"), func(p *models.Post) { p.Content = "Elsewhere" })
+	if d := diff(); d.ChangedBy != nil {
+		t.Errorf("another workspace's member: by %s", author(d))
 	}
 }
 
