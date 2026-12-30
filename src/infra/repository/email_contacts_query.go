@@ -211,14 +211,14 @@ type ImportedContact struct {
 }
 
 // ExistingByEmail maps each address that already is a contact to its id.
-func (r *emailContactRepository) ExistingByEmail(ctx context.Context, emails []string) (map[string]string, error) {
+func (r *emailContactRepository) ExistingByEmail(ctx context.Context, db bun.IDB, emails []string) (map[string]string, error) {
 	out := map[string]string{}
 	for chunk := range slices.Chunk(emails, importChunk) {
 		var rows []struct {
 			ID    string `bun:"id"`
 			Email string `bun:"email"`
 		}
-		if err := r.db.NewSelect().TableExpr("email_contacts AS ec").ColumnExpr("ec.id, lower(ec.email) AS email").
+		if err := db.NewSelect().TableExpr("email_contacts AS ec").ColumnExpr("ec.id, lower(ec.email) AS email").
 			Where("lower(ec.email) IN (?)", bun.List(chunk)).Scan(ctx, &rows); err != nil {
 			return nil, err
 		}
@@ -282,12 +282,13 @@ func (r *emailContactRepository) FillTopics(ctx context.Context, db bun.IDB, ids
 }
 
 // Confirm marks a pending contact confirmed; a confirmed one keeps its date.
-// sql.ErrNoRows when the contact is gone.
-func (r *emailContactRepository) Confirm(ctx context.Context, id string, at time.Time) error {
+// sql.ErrNoRows when the contact is gone or no longer has address.
+func (r *emailContactRepository) Confirm(ctx context.Context, id, address string, at time.Time) error {
 	res, err := r.db.NewUpdate().Model((*models.EmailContact)(nil)).
 		Set("confirmed_at = COALESCE(confirmed_at, ?)", at).
 		Set("updated_at = now()").
-		Where("id = ?", id).Exec(ctx)
+		Where("id = ?", id).
+		Where("lower(email) = ?", NormalizeEmail(address)).Exec(ctx)
 	return oneRow(res, err)
 }
 

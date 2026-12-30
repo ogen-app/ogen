@@ -48,8 +48,22 @@ const ScopeWeeklyReport = "weekly_report"
 func TopicScope(topic string) string { return "topic:" + topic }
 
 // ScopeContactConfirm authorises confirming an imported contact. The subject
-// is the contact id.
+// is ContactConfirmSubject: the contact id and the address the link went to,
+// so the link stops working once the contact's address changes.
 const ScopeContactConfirm = "contact_confirm"
+
+// ContactConfirmSubject is a ScopeContactConfirm subject for a contact and
+// the address its confirmation is sent to.
+func ContactConfirmSubject(contactID, address string) string {
+	return contactID + " " + address
+}
+
+// ParseContactConfirmSubject splits a ContactConfirmSubject. A contact id
+// never holds a space, so the first one separates the two.
+func ParseContactConfirmSubject(subject string) (contactID, address string, ok bool) {
+	contactID, address, ok = strings.Cut(subject, " ")
+	return contactID, address, ok && contactID != "" && address != ""
+}
 
 // SignScoped is SignUnsubscribe for a capability other than the marketing
 // unsubscribe. The signature also covers scope, so a scoped token never

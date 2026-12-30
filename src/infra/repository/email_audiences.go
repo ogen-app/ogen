@@ -19,6 +19,10 @@ type EmailAudienceRepository interface {
 	// StaticByName returns the oldest static list called name, ignoring
 	// case, read in db; sql.ErrNoRows when there is none.
 	StaticByName(ctx context.Context, db bun.IDB, name string) (*models.EmailAudience, error)
+	// LockListName holds, until db's transaction ends, the lock on name
+	// (ignoring case) that makes finding-or-creating a list by it one at a
+	// time.
+	LockListName(ctx context.Context, db bun.IDB, name string) error
 	Create(ctx context.Context, db bun.IDB, a *models.EmailAudience) error
 	// Update sets the name and rules; sql.ErrNoRows when unknown.
 	Update(ctx context.Context, a *models.EmailAudience) error
@@ -74,6 +78,11 @@ func (r *emailAudienceRepository) StaticByName(ctx context.Context, db bun.IDB, 
 		return nil, err
 	}
 	return a, nil
+}
+
+func (r *emailAudienceRepository) LockListName(ctx context.Context, db bun.IDB, name string) error {
+	_, err := db.NewRaw("SELECT pg_advisory_xact_lock(hashtext('email_audience_list'), hashtext(lower(?)))", name).Exec(ctx)
+	return err
 }
 
 func (r *emailAudienceRepository) Create(ctx context.Context, db bun.IDB, a *models.EmailAudience) error {

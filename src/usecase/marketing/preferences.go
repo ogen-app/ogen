@@ -171,10 +171,11 @@ func (s *Service) ContactForAccount(ctx context.Context, accountID string) (*mod
 	return s.contacts.ForAccount(ctx, accountID)
 }
 
-// ConfirmContact confirms an imported contact from their confirmation link
-// and returns it; sql.ErrNoRows when the contact is gone.
-func (s *Service) ConfirmContact(ctx context.Context, id string) (*models.EmailContact, error) {
-	if err := s.contacts.Confirm(ctx, id, s.now()); err != nil {
+// ConfirmContact confirms an imported contact from their confirmation link,
+// sent to address, and returns it; sql.ErrNoRows when the contact is gone or
+// its address changed since.
+func (s *Service) ConfirmContact(ctx context.Context, id, address string) (*models.EmailContact, error) {
+	if err := s.contacts.Confirm(ctx, id, address, s.now()); err != nil {
 		return nil, err
 	}
 	return s.contacts.GetByID(ctx, id)

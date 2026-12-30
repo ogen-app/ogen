@@ -72,10 +72,13 @@ func (m *memContacts) ForAccount(_ context.Context, accountID string) (*models.E
 	}
 	return nil, sql.ErrNoRows
 }
-func (m *memContacts) Confirm(_ context.Context, id string, at time.Time) error {
+func (m *memContacts) Confirm(_ context.Context, id, address string, at time.Time) error {
 	c, err := m.GetByID(context.Background(), id)
 	if err != nil {
 		return err
+	}
+	if c.Email != repository.NormalizeEmail(address) {
+		return sql.ErrNoRows
 	}
 	if c.ConfirmedAt == nil {
 		c.ConfirmedAt = &at
@@ -349,7 +352,10 @@ func TestTopicLinkForAGoneContact(t *testing.T) {
 func TestConfirmImportedContact(t *testing.T) {
 	f := newPrefsFixture(false)
 	f.contact.ConfirmedAt = nil
-	tok := url.QueryEscape(email.SignScoped("link-secret", email.ScopeContactConfirm, "c1", time.Now()))
+	confirmToken := func(id, address string) string {
+		return url.QueryEscape(email.SignScoped("link-secret", email.ScopeContactConfirm, email.ContactConfirmSubject(id, address), time.Now()))
+	}
+	tok := confirmToken("c1", prefsAddress)
 
 	code, body := doReq(t, f.app, "GET", "/api/email/confirm?token="+tok, "", "")
 	if code != 200 || !strings.Contains(body, `action="/api/email/confirm"`) || f.contact.Confirmed() {
@@ -366,8 +372,16 @@ func TestConfirmImportedContact(t *testing.T) {
 	if code, _ = doReq(t, f.app, "POST", "/api/email/confirm", "token="+unsub, fiber.MIMEApplicationForm); code != 400 {
 		t.Fatalf("foreign token: %d", code)
 	}
-	gone := url.QueryEscape(email.SignScoped("link-secret", email.ScopeContactConfirm, "nope", time.Now()))
+	gone := confirmToken("nope", prefsAddress)
 	if code, _ = doReq(t, f.app, "POST", "/api/email/confirm", "token="+gone, fiber.MIMEApplicationForm); code != 400 {
 		t.Fatalf("gone contact: %d", code)
+	}
+
+	// A link sent before the contact's address changed confirms nothing and
+	// links to no preferences.
+	f.contact.ConfirmedAt = nil
+	old := confirmToken("c1", "before@x.test")
+	if code, body = doReq(t, f.app, "POST", "/api/email/confirm", "token="+old, fiber.MIMEApplicationForm); code != 400 || f.contact.Confirmed() || strings.Contains(body, "/api/email/preferences?token=") {
+		t.Fatalf("old address: %d confirmed=%v", code, f.contact.Confirmed())
 	}
 }
