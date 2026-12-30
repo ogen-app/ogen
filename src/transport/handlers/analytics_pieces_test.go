@@ -201,6 +201,53 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 		Expect(status).To(Equal(fiber.StatusBadRequest))
 	})
 
+	It("gives a message of one post that post's account and reach, as group=post does", func() {
+		account("x-acc")
+		account("th-acc")
+		on := func(id string) models.PlatformAnalyticsList {
+			return models.PlatformAnalyticsList{{Platform: "any", AccountID: id, AccountUsername: id}}
+		}
+		post("o", "", linkedIn, "", "LinkedIn", 10, models.PostAnalytics{Impressions: 1200, Reach: 800})
+		piece("s1", "o")
+		post("t", "s1", threads, "th-acc", "Threads", 30, models.PostAnalytics{Views: 900, Reach: 400, PlatformAnalytics: on("th-acc")})
+		post("solo", "", xTwitter, "x-acc", "X (Twitter)", 5, models.PostAnalytics{Impressions: 300, Reach: 200, PlatformAnalytics: on("x-acc")})
+
+		_, out := get("/api/analytics/performers?window=28d&group=post")
+		byPost := map[string]map[string]any{}
+		for _, r := range out["data"].(map[string]any)["best"].([]any) {
+			row := r.(map[string]any)
+			byPost[row["post_id"].(string)] = row
+		}
+		same := func(row map[string]any, postID string) {
+			GinkgoHelper()
+			Expect(row["account"]).To(Equal(byPost[postID]["account"]))
+			Expect(row["reach"]).To(Equal(byPost[postID]["reach"]))
+			Expect(row["reach_still_accruing"]).To(Equal(byPost[postID]["reach_still_accruing"]))
+		}
+		Expect(byPost["solo"]["account"].(map[string]any)["display_name"]).To(Equal("x-acc"))
+
+		_, out = get("/api/analytics/performers?window=28d&group=message")
+		rows := map[string]map[string]any{}
+		for _, r := range out["data"].(map[string]any)["best"].([]any) {
+			row := r.(map[string]any)
+			rows[row["post_id"].(string)] = row
+		}
+		Expect(rows).To(HaveLen(2))
+		same(rows["solo"], "solo")
+		Expect(rows["solo"]["reach"]).To(BeEquivalentTo(200))
+		for _, key := range []string{"account", "reach", "reach_still_accruing"} {
+			Expect(rows["o"]).NotTo(HaveKey(key))
+		}
+
+		// A set narrowed to one member by the platform filter carries that
+		// member's.
+		_, out = get("/api/analytics/performers?window=28d&group=message&platform=threads")
+		set := out["data"].(map[string]any)["best"].([]any)[0].(map[string]any)
+		Expect(set["piece_id"]).To(Equal("s1"))
+		same(set, "t")
+		Expect(set["account"].(map[string]any)["id"]).To(Equal("th-acc"))
+	})
+
 	It("lays out where each message worked", func() {
 		seedSet()
 		account("li-a")

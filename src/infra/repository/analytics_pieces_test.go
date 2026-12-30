@@ -12,7 +12,7 @@ import (
 )
 
 // ListByPostIDs reads the rows of the given posts, the tenant's only, and
-// leaves the per-platform payload out.
+// with the per-platform payload the account is read from.
 func TestPostAnalyticsListByPostIDs(t *testing.T) {
 	db := openMigratedDB(t)
 	repo := repository.NewPostAnalyticsRepository(db)
@@ -22,7 +22,7 @@ func TestPostAnalyticsListByPostIDs(t *testing.T) {
 	for ctx, id := range map[context.Context]string{ctxA: "mine", ctxB: "theirs"} {
 		if err := repo.Upsert(ctx, &models.PostAnalytics{
 			PostID: id, PublisherPostID: "z-" + id, Publisher: models.PublisherZernio, Platform: "LinkedIn", Likes: 4,
-			PublishedAt: &at, PlatformAnalytics: models.PlatformAnalyticsList{{Platform: "linkedin"}},
+			PublishedAt: &at, PlatformAnalytics: models.PlatformAnalyticsList{{Platform: "linkedin", AccountID: "acc-" + id}},
 			FirstSeenAt: at, LastChangedAt: at, LastCheckedAt: at,
 		}); err != nil {
 			t.Fatal(err)
@@ -32,7 +32,8 @@ func TestPostAnalyticsListByPostIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].PostID != "mine" || rows[0].Likes != 4 || len(rows[0].PlatformAnalytics) != 0 {
+	if len(rows) != 1 || rows[0].PostID != "mine" || rows[0].Likes != 4 ||
+		len(rows[0].PlatformAnalytics) != 1 || rows[0].PlatformAnalytics[0].AccountID != "acc-mine" {
 		t.Fatalf("rows = %+v", rows)
 	}
 	if rows, err := repo.ListByPostIDs(ctxA, nil); err != nil || rows != nil {

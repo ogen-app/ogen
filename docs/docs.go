@@ -816,7 +816,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored)",
+                        "description": "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored); a message of one counted post also carries that post's account, reach and reach_still_accruing as group=post gives them",
                         "name": "group",
                         "in": "query"
                     }
