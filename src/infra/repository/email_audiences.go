@@ -16,6 +16,9 @@ type EmailAudienceRepository interface {
 	List(ctx context.Context, kind models.EmailAudienceKind) ([]models.EmailAudience, error)
 	// Get returns one audience; sql.ErrNoRows when unknown.
 	Get(ctx context.Context, id string) (*models.EmailAudience, error)
+	// StaticByName returns the oldest static list called name, ignoring
+	// case, read in db; sql.ErrNoRows when there is none.
+	StaticByName(ctx context.Context, db bun.IDB, name string) (*models.EmailAudience, error)
 	Create(ctx context.Context, db bun.IDB, a *models.EmailAudience) error
 	// Update sets the name and rules; sql.ErrNoRows when unknown.
 	Update(ctx context.Context, a *models.EmailAudience) error
@@ -53,6 +56,21 @@ func (r *emailAudienceRepository) List(ctx context.Context, kind models.EmailAud
 func (r *emailAudienceRepository) Get(ctx context.Context, id string) (*models.EmailAudience, error) {
 	a := new(models.EmailAudience)
 	if err := r.db.NewSelect().Model(a).Where("ea.id = ?", id).Scan(ctx); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (r *emailAudienceRepository) StaticByName(ctx context.Context, db bun.IDB, name string) (*models.EmailAudience, error) {
+	a := new(models.EmailAudience)
+	err := db.NewSelect().Model(a).
+		Where("ea.kind = ?", models.AudienceList).
+		Where("ea.group_id IS NULL").
+		Where("lower(ea.name) = lower(?)", name).
+		OrderExpr("ea.created_at, ea.id").
+		Limit(1).
+		Scan(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return a, nil
