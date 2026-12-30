@@ -130,7 +130,8 @@ func (im *Importer) Review(ctx context.Context, data []byte, m Mapping) (*Review
 }
 
 // Commit is an import to write. ListID names an existing static list, or
-// NewListName one to create; both empty adds to no list.
+// NewListName a list by name: the static list already called that, or a new
+// one. Both empty adds to no list.
 type Commit struct {
 	CSV              []byte
 	Mapping          Mapping
@@ -157,7 +158,9 @@ type Committed struct {
 // consent and topics, the topics for existing contacts who haven't chosen
 // them, the list, and a confirmation email per new contact unless skipped.
 // New contacts stay pending until they confirm; with SkipConfirmation they
-// are confirmed at once.
+// are confirmed at once. Repeating a commit is safe: contacts made the first
+// time count as existing, get no second confirmation, and land in the same
+// list.
 func (im *Importer) Commit(ctx context.Context, in Commit) (*Committed, error) {
 	consent := models.EmailConsent{Method: strings.TrimSpace(in.ConsentMethod), Statement: strings.TrimSpace(in.ConsentStatement), By: in.Actor}
 	if consent.Method == "" || consent.Statement == "" {
@@ -225,15 +228,12 @@ func (im *Importer) Commit(ctx context.Context, in Commit) (*Committed, error) {
 	return out, nil
 }
 
-// addToList creates the named list if asked and adds every imported and
-// existing contact to it.
+// addToList adds every imported and existing contact to the list the commit
+// names, finding or creating it by name for NewListName.
 func (im *Importer) addToList(ctx context.Context, tx bun.Tx, in Commit, out *Committed, created map[string]string, existingIDs []string) error {
 	if name := strings.TrimSpace(in.NewListName); name != "" {
-		id, err := models.NewID()
+		id, err := im.listNamed(ctx, tx, name, in.Actor)
 		if err != nil {
-			return err
-		}
-		if err := im.audiences.Create(ctx, tx, &models.EmailAudience{ID: id, Name: name, Kind: models.AudienceList, CreatedBy: in.Actor}); err != nil {
 			return err
 		}
 		out.ListID = id
@@ -247,6 +247,23 @@ func (im *Importer) addToList(ctx context.Context, tx bun.Tx, in Commit, out *Co
 	}
 	_, err := im.audiences.AddMembers(ctx, tx, out.ListID, ids, in.Actor)
 	return err
+}
+
+// listNamed returns the static list called name (ignoring case), creating it
+// when there is none, so a repeated commit fills the list the first one made.
+func (im *Importer) listNamed(ctx context.Context, tx bun.Tx, name, actor string) (string, error) {
+	a, err := im.audiences.StaticByName(ctx, tx, name)
+	if err == nil {
+		return a.ID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	id, err := models.NewID()
+	if err != nil {
+		return "", err
+	}
+	return id, im.audiences.Create(ctx, tx, &models.EmailAudience{ID: id, Name: name, Kind: models.AudienceList, CreatedBy: actor})
 }
 
 func (im *Importer) checkTopics(ctx context.Context, keys []string) error {

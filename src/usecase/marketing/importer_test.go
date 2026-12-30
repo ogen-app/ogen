@@ -106,10 +106,24 @@ func TestImport(t *testing.T) {
 		t.Fatalf("reach after one confirms = %+v", after.Reach)
 	}
 
-	// The same file again creates nothing and adds to the existing list.
-	again, err := im.Commit(ctx, Commit{CSV: importCSV(), Mapping: prep.Suggested, ConsentMethod: "event", ConsentStatement: "x", ListID: done.ListID, SkipConfirmation: true})
-	if err != nil || again.Created != 0 || again.Existing != 83 || again.ConfirmationsSent != 0 {
-		t.Fatalf("second commit = %+v, %v", again, err)
+	// A retried commit creates nothing, sends no second confirmation and
+	// fills the list it made the first time, found by name.
+	again, err := im.Commit(ctx, Commit{
+		CSV: importCSV(), Mapping: prep.Suggested, ConsentMethod: "event", ConsentStatement: "Signed up at the launch event",
+		Topics: []string{models.TopicOffersEvents}, NewListName: "launch EVENT", Actor: "op@ogen.test",
+	})
+	if err != nil || again.Created != 0 || again.Existing != 83 || again.ConfirmationsSent != 0 || again.ListID != done.ListID || len(confirms.ids) != 80 {
+		t.Fatalf("retried commit = %+v, %v", again, err)
+	}
+	lists, err := audiences.List(ctx, models.AudienceList)
+	if err != nil || len(lists) != 1 {
+		t.Fatalf("lists after a retry = %+v, %v", lists, err)
+	}
+
+	// Naming the list by id works the same.
+	byID, err := im.Commit(ctx, Commit{CSV: importCSV(), Mapping: prep.Suggested, ConsentMethod: "event", ConsentStatement: "x", ListID: done.ListID, SkipConfirmation: true})
+	if err != nil || byID.Created != 0 || byID.Existing != 83 || byID.ListID != done.ListID {
+		t.Fatalf("commit by list id = %+v, %v", byID, err)
 	}
 }
 
