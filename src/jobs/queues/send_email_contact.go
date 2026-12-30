@@ -101,9 +101,10 @@ func (p *SendEmailProcessor) contactFor(ctx context.Context, contactID, toEmail 
 	return c, err
 }
 
-// confirmURL builds an imported contact's confirmation link. "" with no
-// error means it can't be built: no link secret, or no contact named.
-func (p *SendEmailProcessor) confirmURL(ctx context.Context, contactID string) (string, error) {
+// confirmURL builds an imported contact's confirmation link for the address
+// it is sent to. "" with no error means it can't be built: no link secret,
+// or no contact named.
+func (p *SendEmailProcessor) confirmURL(ctx context.Context, contactID, address string) (string, error) {
 	if contactID == "" || p.Deps.LinkSecret == nil {
 		return "", nil
 	}
@@ -111,7 +112,7 @@ func (p *SendEmailProcessor) confirmURL(ctx context.Context, contactID string) (
 	if err != nil || secret == "" {
 		return "", err
 	}
-	token := email.SignScoped(secret, email.ScopeContactConfirm, contactID, time.Now().UTC())
+	token := email.SignScoped(secret, email.ScopeContactConfirm, email.ContactConfirmSubject(contactID, address), time.Now().UTC())
 	return strings.TrimRight(p.Deps.LinkBaseURL, "/") + "/api/email/confirm?token=" + url.QueryEscape(token), nil
 }
 

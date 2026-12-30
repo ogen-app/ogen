@@ -32,7 +32,7 @@ type MarketingPrefs interface {
 	ContactByEmail(ctx context.Context, email string) (*models.EmailContact, error)
 	ContactForAccount(ctx context.Context, accountID string) (*models.EmailContact, error)
 	Topic(ctx context.Context, key string) (*models.EmailTopic, error)
-	ConfirmContact(ctx context.Context, id string) (*models.EmailContact, error)
+	ConfirmContact(ctx context.Context, id, address string) (*models.EmailContact, error)
 }
 
 // EmailHandler serves the public unsubscribe surface linked from marketing
@@ -75,7 +75,7 @@ func (h *EmailHandler) Register(app *fiber.App) {
 // @Failure      400  {string}  string  "Invalid or expired token"
 // @Router       /api/email/confirm [get]
 func (h *EmailHandler) ConfirmPage(c *fiber.Ctx) error {
-	if _, _, err := h.confirmToken(c); err != nil {
+	if _, _, _, err := h.confirmToken(c); err != nil {
 		return unsubscribePageError(c, err)
 	}
 	return c.Type("html").SendString(brandedPage("Confirm", "Confirm you'd like emails from Ogen",
@@ -94,11 +94,11 @@ func (h *EmailHandler) ConfirmPage(c *fiber.Ctx) error {
 // @Failure      400  {string}  string  "Invalid or expired token"
 // @Router       /api/email/confirm [post]
 func (h *EmailHandler) Confirm(c *fiber.Ctx) error {
-	contactID, secret, err := h.confirmToken(c)
+	contactID, address, secret, err := h.confirmToken(c)
 	if err != nil {
 		return unsubscribePageError(c, err)
 	}
-	contact, err := h.prefs.ConfirmContact(reqCtx(c), contactID)
+	contact, err := h.prefs.ConfirmContact(reqCtx(c), contactID, address)
 	if errors.Is(err, sql.ErrNoRows) {
 		return unsubscribePageError(c, email.ErrInvalidToken)
 	}
@@ -110,22 +110,29 @@ func (h *EmailHandler) Confirm(c *fiber.Ctx) error {
 		preferencesLink(preferencesURL(secret, contact.Email))))
 }
 
-// confirmToken verifies a confirmation token and returns the contact it
-// names, with the link secret.
-func (h *EmailHandler) confirmToken(c *fiber.Ctx) (string, string, error) {
+// confirmToken verifies a confirmation token and returns the contact and the
+// address it was sent to, with the link secret.
+func (h *EmailHandler) confirmToken(c *fiber.Ctx) (contactID, address, secret string, err error) {
 	token := tokenFrom(c)
 	if token == "" {
-		return "", "", email.ErrInvalidToken
+		return "", "", "", email.ErrInvalidToken
 	}
-	secret, err := h.linkSecret(reqCtx(c))
+	secret, err = h.linkSecret(reqCtx(c))
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if secret == "" {
-		return "", "", email.ErrInvalidToken
+		return "", "", "", email.ErrInvalidToken
 	}
-	id, err := email.VerifyScoped(secret, email.ScopeContactConfirm, token, time.Now().UTC())
-	return id, secret, err
+	subject, err := email.VerifyScoped(secret, email.ScopeContactConfirm, token, time.Now().UTC())
+	if err != nil {
+		return "", "", "", err
+	}
+	contactID, address, ok := email.ParseContactConfirmSubject(subject)
+	if !ok {
+		return "", "", "", email.ErrInvalidToken
+	}
+	return contactID, address, secret, nil
 }
 
 // unsubscribeLink is what a verified unsubscribe link names: the address,

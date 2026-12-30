@@ -197,8 +197,8 @@ func TestSendContactConfirm(t *testing.T) {
 		t.Fatalf("text = %q", sender.sent[0].Text)
 	}
 	tok, _ := url.QueryUnescape(link)
-	if id, err := email.VerifyScoped("link-secret", email.ScopeContactConfirm, tok, time.Now()); err != nil || id != "c9" {
-		t.Fatalf("verify = %q, %v", id, err)
+	if subject, err := email.VerifyScoped("link-secret", email.ScopeContactConfirm, tok, time.Now()); err != nil || subject != email.ContactConfirmSubject("c9", "new@x.test") {
+		t.Fatalf("verify = %q, %v", subject, err)
 	}
 
 	// Without a contact the link can't be built: a terminal failure.

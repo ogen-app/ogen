@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/mail"
 	"slices"
 	"strings"
@@ -197,10 +198,12 @@ func (im *Importer) Commit(ctx context.Context, in Commit) (*Committed, error) {
 			return err
 		}
 		out.Created = len(created)
-		existingIDs := make([]string, 0, len(p.existing))
-		for _, id := range p.existing {
-			existingIDs = append(existingIDs, id)
+		raced, err := im.racedContacts(ctx, tx, p.newContacts, created)
+		if err != nil {
+			return err
 		}
+		out.Existing += len(raced)
+		existingIDs := slices.Concat(slices.Collect(maps.Values(p.existing)), raced)
 		if err := im.contacts.FillTopics(ctx, tx, existingIDs, topics); err != nil {
 			return err
 		}
@@ -228,6 +231,26 @@ func (im *Importer) Commit(ctx context.Context, in Commit) (*Committed, error) {
 	return out, nil
 }
 
+// racedContacts returns the ids of new addresses that became contacts
+// between the plan and the insert, a signup or another import, so they are
+// treated as existing ones.
+func (im *Importer) racedContacts(ctx context.Context, tx bun.Tx, newContacts []repository.ImportedContact, created map[string]string) ([]string, error) {
+	var missed []string
+	for _, c := range newContacts {
+		if _, ok := created[c.Email]; !ok {
+			missed = append(missed, c.Email)
+		}
+	}
+	if len(missed) == 0 {
+		return nil, nil
+	}
+	found, err := im.contacts.ExistingByEmail(ctx, tx, missed)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Collect(maps.Values(found)), nil
+}
+
 // addToList adds every imported and existing contact to the list the commit
 // names, finding or creating it by name for NewListName.
 func (im *Importer) addToList(ctx context.Context, tx bun.Tx, in Commit, out *Committed, created map[string]string, existingIDs []string) error {
@@ -251,7 +274,11 @@ func (im *Importer) addToList(ctx context.Context, tx bun.Tx, in Commit, out *Co
 
 // listNamed returns the static list called name (ignoring case), creating it
 // when there is none, so a repeated commit fills the list the first one made.
+// The name's lock makes overlapping commits find the same list.
 func (im *Importer) listNamed(ctx context.Context, tx bun.Tx, name, actor string) (string, error) {
+	if err := im.audiences.LockListName(ctx, tx, name); err != nil {
+		return "", err
+	}
 	a, err := im.audiences.StaticByName(ctx, tx, name)
 	if err == nil {
 		return a.ID, nil
@@ -341,7 +368,7 @@ func (im *Importer) sort(ctx context.Context, p *plan, valid []repository.Import
 	for i, c := range valid {
 		addrs[i] = c.Email
 	}
-	existing, err := im.contacts.ExistingByEmail(ctx, addrs)
+	existing, err := im.contacts.ExistingByEmail(ctx, im.db, addrs)
 	if err != nil {
 		return err
 	}

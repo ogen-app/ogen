@@ -50,15 +50,17 @@ type EmailContactRepository interface {
 	// Workspaces lists each account's memberships.
 	Workspaces(ctx context.Context, accountIDs []string) (map[string][]ContactWorkspace, error)
 
-	// ExistingByEmail maps each address that already is a contact to its id.
-	ExistingByEmail(ctx context.Context, emails []string) (map[string]string, error)
+	// ExistingByEmail maps each address that already is a contact to its id,
+	// read in db.
+	ExistingByEmail(ctx context.Context, db bun.IDB, emails []string) (map[string]string, error)
 	// InsertImported creates import contacts, skipping addresses that became
 	// contacts meanwhile, and returns the created ids by address.
 	InsertImported(ctx context.Context, db bun.IDB, in []ImportedContact, consent models.EmailConsent, confirmedAt *time.Time, topics map[string]models.TopicChoice) (map[string]string, error)
 	// FillTopics records choices only for topics a contact hasn't chosen.
 	FillTopics(ctx context.Context, db bun.IDB, ids []string, choices map[string]models.TopicChoice) error
-	// Confirm marks a contact confirmed; sql.ErrNoRows when it is gone.
-	Confirm(ctx context.Context, id string, at time.Time) error
+	// Confirm marks a contact confirmed while its address is still address;
+	// sql.ErrNoRows when it is gone or its address changed.
+	Confirm(ctx context.Context, id, address string, at time.Time) error
 }
 
 type emailContactRepository struct {

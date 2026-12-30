@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -99,7 +103,7 @@ func TestImport(t *testing.T) {
 	if members.Reach[models.TopicOffersEvents] != 2 {
 		t.Fatalf("reach before confirming = %+v", members.Reach)
 	}
-	if err := contacts.Confirm(ctx, p.ID, p.CreatedAt); err != nil {
+	if err := contacts.Confirm(ctx, p.ID, p.Email, p.CreatedAt); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := contacts.Count(ctx, repository.ContactQuery{AudienceID: done.ListID}); after.Reach[models.TopicOffersEvents] != 3 {
@@ -124,6 +128,94 @@ func TestImport(t *testing.T) {
 	byID, err := im.Commit(ctx, Commit{CSV: importCSV(), Mapping: prep.Suggested, ConsentMethod: "event", ConsentStatement: "x", ListID: done.ListID, SkipConfirmation: true})
 	if err != nil || byID.Created != 0 || byID.Existing != 83 || byID.ListID != done.ListID {
 		t.Fatalf("commit by list id = %+v, %v", byID, err)
+	}
+}
+
+// racingContacts makes addr a contact, as a signup would, just before the
+// import inserts its new contacts.
+type racingContacts struct {
+	repository.EmailContactRepository
+	db   *bun.DB
+	addr string
+}
+
+func (r racingContacts) InsertImported(ctx context.Context, db bun.IDB, in []repository.ImportedContact, consent models.EmailConsent, confirmedAt *time.Time, topics map[string]models.TopicChoice) (map[string]string, error) {
+	if _, err := r.db.ExecContext(ctx, `INSERT INTO email_contacts (id, email, source) VALUES ('c-late', ?, 'import')`, r.addr); err != nil {
+		return nil, err
+	}
+	return r.EmailContactRepository.InsertImported(ctx, db, in, consent, confirmedAt, topics)
+}
+
+func TestImportContactMadeMeanwhile(t *testing.T) {
+	db := pgtest.MustDB()
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	contacts := racingContacts{EmailContactRepository: repository.NewEmailContactRepository(db), db: db, addr: "late@x.test"}
+	confirms := &recordedConfirms{}
+	im := NewImporter(db, repository.NewEmailTopicRepository(db), contacts, repository.NewEmailSuppressionRepository(db), repository.NewEmailAudienceRepository(db), confirms)
+
+	done, err := im.Commit(ctx, Commit{
+		CSV: []byte("email\nearly@x.test\nlate@x.test\n"), Mapping: Mapping{Email: 0, Name: -1}, ConsentMethod: "form", ConsentStatement: "Opted in",
+		Topics: []string{models.TopicOffersEvents}, NewListName: "Late", Actor: "op@ogen.test",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The address that became a contact meanwhile counts as existing: no
+	// confirmation, but the topic and the list.
+	if done.Created != 1 || done.Existing != 1 || done.ConfirmationsSent != 1 || len(confirms.ids) != 1 || confirms.ids[0] == "c-late" {
+		t.Fatalf("commit = %+v, confirms %v", done, confirms.ids)
+	}
+	late, err := contacts.GetByID(ctx, "c-late")
+	if err != nil || !late.Topics[models.TopicOffersEvents].On {
+		t.Fatalf("late contact = %+v, %v", late, err)
+	}
+	var inList bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM email_audience_members WHERE audience_id = ? AND contact_id = 'c-late')`, done.ListID).Scan(&inList); err != nil || !inList {
+		t.Fatalf("late contact in list = %v, %v", inList, err)
+	}
+}
+
+func TestImportsIntoOneNewList(t *testing.T) {
+	db := pgtest.MustDB()
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	im := NewImporter(db, repository.NewEmailTopicRepository(db), repository.NewEmailContactRepository(db), repository.NewEmailSuppressionRepository(db), repository.NewEmailAudienceRepository(db), nil)
+	in := Commit{
+		CSV: []byte("email\na@x.test\nb@x.test\n"), Mapping: Mapping{Email: 0, Name: -1}, ConsentMethod: "form", ConsentStatement: "Opted in",
+		NewListName: "Spring fair", SkipConfirmation: true,
+	}
+
+	// Overlapping commits naming the same new list fill one list.
+	const runs = 4
+	var (
+		wg   sync.WaitGroup
+		done [runs]*Committed
+		errs [runs]error
+	)
+	for i := range runs {
+		wg.Go(func() { done[i], errs[i] = im.Commit(ctx, in) })
+	}
+	wg.Wait()
+	created := 0
+	for i := range runs {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if done[i].ListID != done[0].ListID {
+			t.Fatalf("list ids = %s, %s", done[i].ListID, done[0].ListID)
+		}
+		created += done[i].Created
+	}
+	var lists, members int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM email_audiences WHERE name = 'Spring fair'`).Scan(&lists); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM email_audience_members WHERE audience_id = ?`, done[0].ListID).Scan(&members); err != nil {
+		t.Fatal(err)
+	}
+	if lists != 1 || members != 2 || created != 2 {
+		t.Fatalf("lists = %d, members = %d, created = %d", lists, members, created)
 	}
 }
 
