@@ -123,6 +123,26 @@ func (s *Service) Advance(ctx context.Context, ref models.JourneyStepRef) error 
 	return s.d.Steps.EnqueueJourneyStep(ctx, s.job(j, next, ref.UserID, ref.TenantID, s.now()))
 }
 
+// CurrentStep returns ref's step in the journey's current version, or nil
+// when the journey or the step is gone.
+func (s *Service) CurrentStep(ctx context.Context, ref models.JourneyStepRef) (*models.JourneyStep, error) {
+	j, err := s.d.Journeys.Get(ctx, ref.JourneyID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	cur := j.Current()
+	if cur == nil {
+		return nil, nil
+	}
+	if i := cur.StepIndex(ref.StepUID); i >= 0 {
+		return &cur.Steps[i], nil
+	}
+	return nil, nil
+}
+
 // Due decides what a person's step does now that it has come due.
 //
 //   - Already settled (a retried job): nothing more, but the next step is

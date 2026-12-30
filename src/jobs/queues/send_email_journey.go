@@ -19,6 +19,9 @@ type JourneySteps interface {
 	// Advance schedules the step after ref's, if the journey has one and is
 	// still running. Scheduling a step twice queues it once.
 	Advance(ctx context.Context, ref models.JourneyStepRef) error
+	// CurrentStep returns ref's step in the journey's current version, or
+	// nil when it has none.
+	CurrentStep(ctx context.Context, ref models.JourneyStepRef) (*models.JourneyStep, error)
 }
 
 func journeyRef(l models.EmailLog) models.JourneyStepRef {
@@ -61,4 +64,20 @@ func (p *SendEmailProcessor) prepareJourneyStep(ctx context.Context, t SendEmail
 		return nil, err
 	}
 	return p.prepareFor(ctx, t, rcpt, skipWhenDisabled)
+}
+
+// labelJourneyLog labels an outcome river-service reports with the step it
+// sent. The job's args name the template the step had when it was scheduled;
+// the step may have changed in a newer version since, and it is the current
+// step that was rendered. A failed read keeps the args' labels.
+func (p *SendEmailProcessor) labelJourneyLog(ctx context.Context, l *models.EmailLog) {
+	step, err := p.Deps.Journeys.CurrentStep(ctx, journeyRef(*l))
+	if err != nil || step == nil {
+		return
+	}
+	l.TemplateID, l.Kind = step.TemplateKey, step.Kind()
+	l.Topic = ""
+	if l.Kind == models.EmailKindMarketing {
+		l.Topic = step.Topic
+	}
 }

@@ -141,6 +141,9 @@ func (p *SendEmailProcessor) Prepare(ctx context.Context, t SendEmailTask) (*Pre
 // retry records nothing twice.
 func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) error {
 	ctx = tenantctx.With(ctx, prep.Log.TenantID)
+	if prep.Log.JourneyID != "" && p.Deps.Journeys != nil {
+		p.labelJourneyLog(ctx, &prep.Log)
+	}
 	p.fillContact(ctx, &prep.Log)
 	id := p.writeLog(ctx, prep.Log, status, providerMsgID, errMsg)
 	if status == models.EmailLogSent || status == models.EmailLogFailed {

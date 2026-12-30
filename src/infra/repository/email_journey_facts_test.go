@@ -18,7 +18,7 @@ func TestJourneyFacts(t *testing.T) {
 		`INSERT INTO social_accounts (id, platform, profile_id, connected_at, last_synced_at, tenant_id, deleted_at) VALUES ('sa2', 'x', 'p', now(), now(), 'new', now())`,
 		`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id) VALUES ('c1', 'C', 'awareness', 'u', 'busy')`,
 		`INSERT INTO campaigns (id, name, campaign_type_id, created_by, tenant_id, deleted_at) VALUES ('c2', 'C', 'awareness', 'u', 'new', now())`,
-		`INSERT INTO posts (id, campaign_id, title, status, tenant_id) VALUES ('p1', 'c1', 'P', 'published', 'busy'), ('p2', 'c2', 'P', 'draft', 'new')`,
+		`INSERT INTO posts (id, campaign_id, title, status, tenant_id, created_by) VALUES ('p1', 'c1', 'P', 'published', 'busy', 'u'), ('p2', 'c2', 'P', 'draft', 'new', 'u')`,
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)

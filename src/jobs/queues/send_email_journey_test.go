@@ -21,6 +21,13 @@ func (f *fakeJourneys) Due(context.Context, models.JourneyStepRef, string) (mode
 	return f.due, f.dueErr
 }
 
+func (f *fakeJourneys) CurrentStep(context.Context, models.JourneyStepRef) (*models.JourneyStep, error) {
+	if f.due.Step == nil {
+		return nil, nil
+	}
+	return f.due.Step, nil
+}
+
 func (f *fakeJourneys) Advance(_ context.Context, ref models.JourneyStepRef) error {
 	f.advanced = append(f.advanced, ref)
 	return f.advanceErr
@@ -76,6 +83,15 @@ func TestJourneyStepPrepare(t *testing.T) {
 	j.advanced = nil
 	if err := p.RecordOutcome(ctx, prep, models.EmailLogSent, "msg", ""); err != nil || len(j.advanced) != 1 || j.advanced[0].StepUID != "s2" || j.advanced[0].UserID != "u1" {
 		t.Fatalf("record = %v, advanced %v", err, j.advanced)
+	}
+	// river-service reports the outcome with the args the step was
+	// scheduled with; the log names the step it sent.
+	remote := NewPreparedEmail(journeyTask(), prep.Message)
+	if err := p.RecordOutcome(ctx, remote, models.EmailLogSent, "msg", ""); err != nil {
+		t.Fatal(err)
+	}
+	if l := remote.Log; l.TemplateID != "drip_day2" || l.Kind != models.EmailKindMarketing || l.Topic != models.TopicTipsOnboarding {
+		t.Fatalf("remote outcome log = %+v", l)
 	}
 	j.advanceErr = errors.New("outbox down")
 	if err := p.RecordOutcome(ctx, prep, models.EmailLogSent, "msg", ""); err == nil {
