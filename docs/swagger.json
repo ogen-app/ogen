@@ -7706,6 +7706,77 @@
                 }
             }
         },
+        "/api/email/confirm": {
+            "get": {
+                "description": "Verifies the confirmation token and renders a page with a Confirm button. GET changes nothing, so a link scanner can't confirm on someone's behalf.",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "email"
+                ],
+                "summary": "Confirm an imported contact (link)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Signed confirmation token",
+                        "name": "token",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Confirmation page",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or expired token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "Verifies the token and confirms the contact, so marketing email can reach them.",
+                "consumes": [
+                    "application/x-www-form-urlencoded"
+                ],
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "email"
+                ],
+                "summary": "Confirm an imported contact (form POST)",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Signed confirmation token",
+                        "name": "token",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Confirmed page",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or expired token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/email/preferences": {
             "get": {
                 "description": "Verifies the address token and renders a switch per topic, the weekly report of each workspace the address owns, Save and Unsubscribe from all. GET changes nothing.",
