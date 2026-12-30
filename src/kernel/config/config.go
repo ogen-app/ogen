@@ -388,6 +388,15 @@ type Config struct {
 	// same-origin / reverse-proxied deploys; set explicitly for a split-origin
 	// deploy where the SPA and API live on different hosts.
 	EmailLinkBaseURL string `envconfig:"EMAIL_LINK_BASE_URL" default:""`
+	// MarketingFrom is the From of broadcasts, on a sending subdomain kept
+	// apart from sign-in and invite email; empty uses EmailFrom.
+	// MarketingPostalAddress is the sender's postal address the broadcast
+	// footer shows. EmailAssetsPublicURL is the public, permanent host
+	// broadcast images are served from (the storage bucket's email/ objects);
+	// empty turns image uploads off.
+	MarketingFrom          string `envconfig:"MARKETING_FROM"           default:""`
+	MarketingPostalAddress string `envconfig:"MARKETING_POSTAL_ADDRESS" default:""`
+	EmailAssetsPublicURL   string `envconfig:"EMAIL_ASSETS_PUBLIC_URL"  default:""`
 	// EmailLogRetentionDays mirrors PostLogRetentionDays: the cleanup_email_logs
 	// periodic task drops older rows. 0 disables cleanup entirely.
 	EmailLogRetentionDays int `envconfig:"EMAIL_LOG_RETENTION_DAYS" default:"90"`

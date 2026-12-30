@@ -62,6 +62,7 @@ func queueDeps(d *deps) queues.Deps {
 		BrandDistill:          queues.BrandDistillDeps{Runner: d.brandDistill, Runs: d.brandDistill, Tenants: r.tenantRepo},
 		QualityAuto:           d.qualityAuto,
 		Email:                 d.email.Deps,
+		Broadcasts:            queues.BroadcastDeps{Store: repository.NewEmailBroadcastRepository(d.db), Audiences: r.emailContactRepo},
 		WeeklyReport:          weeklyReportDeps(d),
 		ConnectSessionRepo:    r.zernioConnectSessionRepo,
 		PluginPairingRepo:     r.pluginPairingRepo,

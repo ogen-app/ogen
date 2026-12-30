@@ -9,6 +9,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"go.opentelemetry.io/otel"
@@ -41,14 +42,45 @@ func NewWriter(db *sql.DB) *Writer { return &Writer{db: db} }
 // and req carries its args and schedule; the idempotency key and request id
 // are filled in at delivery.
 func (w *Writer) WriteTx(ctx context.Context, tx *sql.Tx, kind string, req *jobsv1.EnqueueRequest) error {
-	_, err := write(ctx, tx, kind, "", req)
+	_, err := write(ctx, tx, "", kind, "", req)
 	return err
 }
 
 // WriteOnceTx is WriteTx for a job that must be queued once per dedupeKey
 // (see WriteOnce).
 func (w *Writer) WriteOnceTx(ctx context.Context, tx *sql.Tx, kind, dedupeKey string, req *jobsv1.EnqueueRequest) (bool, error) {
-	return write(ctx, tx, kind, dedupeKey, req)
+	return write(ctx, tx, "", kind, dedupeKey, req)
+}
+
+// WriteTxAs is WriteTx for a row whose id the caller chose, so the change
+// that caused the job can name it: to withdraw it later, or to recognise the
+// job when it runs.
+func (w *Writer) WriteTxAs(ctx context.Context, tx *sql.Tx, id, kind string, req *jobsv1.EnqueueRequest) error {
+	_, err := write(ctx, tx, id, kind, "", req)
+	return err
+}
+
+// Withdraw takes back the job of row id in tx. A row not yet delivered is
+// deleted, so the job never reaches river-service, and jobID is 0. For a
+// delivered row it returns river-service's job id, for the caller to cancel
+// there; 0 when the row is gone.
+func (w *Writer) Withdraw(ctx context.Context, tx *sql.Tx, id string) (jobID int64, err error) {
+	res, err := tx.ExecContext(ctx, `DELETE FROM job_outbox WHERE id = $1 AND sent_at IS NULL`, id)
+	if err != nil {
+		return 0, fmt.Errorf("outbox: withdraw: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return 0, nil
+	}
+	var job sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT job_id FROM job_outbox WHERE id = $1`, id).Scan(&job)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("outbox: withdraw: %w", err)
+	}
+	return job.Int64, nil
 }
 
 // Write records the job in a transaction of its own, for callers that have
@@ -66,7 +98,7 @@ func (w *Writer) WriteOnce(ctx context.Context, kind, dedupeKey string, req *job
 	if err != nil {
 		return false, fmt.Errorf("outbox: begin: %w", err)
 	}
-	written, err := write(ctx, tx, kind, dedupeKey, req)
+	written, err := write(ctx, tx, "", kind, dedupeKey, req)
 	if err != nil {
 		_ = tx.Rollback()
 		return false, err
@@ -77,10 +109,12 @@ func (w *Writer) WriteOnce(ctx context.Context, kind, dedupeKey string, req *job
 	return written, nil
 }
 
-func write(ctx context.Context, ex execer, kind, dedupeKey string, req *jobsv1.EnqueueRequest) (bool, error) {
-	id, err := models.NewID()
-	if err != nil {
-		return false, fmt.Errorf("outbox: new id: %w", err)
+func write(ctx context.Context, ex execer, id, kind, dedupeKey string, req *jobsv1.EnqueueRequest) (bool, error) {
+	if id == "" {
+		var err error
+		if id, err = models.NewID(); err != nil {
+			return false, fmt.Errorf("outbox: new id: %w", err)
+		}
 	}
 	payload, err := protojson.Marshal(req)
 	if err != nil {
