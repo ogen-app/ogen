@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/uptrace/bun"
 
@@ -28,6 +29,22 @@ type EmailSuppressionRepository interface {
 	Standing(ctx context.Context, email string) (SuppressionStanding, error)
 	// Suppressed returns which of emails have any suppression, normalised.
 	Suppressed(ctx context.Context, emails []string) (map[string]bool, error)
+	// ForEmail lists an address's suppressions.
+	ForEmail(ctx context.Context, email string) ([]models.EmailSuppression, error)
+	// List returns suppressions newest first, keyset-paginated.
+	List(ctx context.Context, f SuppressionFilter) ([]models.EmailSuppression, error)
+	// Delete removes one suppression; sql.ErrNoRows when unknown.
+	Delete(ctx context.Context, id string) error
+}
+
+// SuppressionFilter narrows List: Query is a substring of the address,
+// Scope one scope. The cursor is the last row of the previous page.
+type SuppressionFilter struct {
+	Query           string
+	Scope           models.EmailSuppressionScope
+	Limit           int
+	CursorCreatedAt time.Time
+	CursorID        string
 }
 
 // SuppressionStanding is what an address's suppressions block: Marketing is
@@ -101,6 +118,32 @@ func (r *emailSuppressionRepository) Suppressed(ctx context.Context, emails []st
 		}
 	}
 	return out, nil
+}
+
+func (r *emailSuppressionRepository) ForEmail(ctx context.Context, email string) ([]models.EmailSuppression, error) {
+	var out []models.EmailSuppression
+	err := r.db.NewSelect().Model(&out).Where("es.email = ?", NormalizeEmail(email)).OrderExpr("es.created_at DESC").Scan(ctx)
+	return out, err
+}
+
+func (r *emailSuppressionRepository) List(ctx context.Context, f SuppressionFilter) ([]models.EmailSuppression, error) {
+	var out []models.EmailSuppression
+	q := r.db.NewSelect().Model(&out)
+	if s := strings.TrimSpace(f.Query); s != "" {
+		q = q.Where(`es.email ILIKE ? ESCAPE '\'`, "%"+escapeLike(s)+"%")
+	}
+	if f.Scope != "" {
+		q = q.Where("es.scope = ?", f.Scope)
+	}
+	if f.CursorID != "" {
+		q = q.Where("(es.created_at, es.id) < (?, ?)", f.CursorCreatedAt, f.CursorID)
+	}
+	return out, q.OrderExpr("es.created_at DESC, es.id DESC").Limit(max(f.Limit, 1)).Scan(ctx)
+}
+
+func (r *emailSuppressionRepository) Delete(ctx context.Context, id string) error {
+	res, err := r.db.NewDelete().Model((*models.EmailSuppression)(nil)).Where("id = ?", id).Exec(ctx)
+	return oneRow(res, err)
 }
 
 func (r *emailSuppressionRepository) RemoveMarketing(ctx context.Context, email string) error {

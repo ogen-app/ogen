@@ -29,6 +29,9 @@ type EmailListFilter struct {
 // EmailLogRepository is the append-only send-audit surface.
 type EmailLogRepository interface {
 	Insert(ctx context.Context, l *models.EmailLog) error
+	// ListForContact returns a contact's latest marketing emails, newest
+	// first.
+	ListForContact(ctx context.Context, contactID string, limit int) ([]models.EmailLog, error)
 	// UpdateStatusByProviderMessageID updates the row a delivery webhook refers
 	// to (matched on the Resend message id). Returns whether a row matched.
 	UpdateStatusByProviderMessageID(ctx context.Context, providerMessageID string, status models.EmailLogStatus) (bool, error)
@@ -103,6 +106,15 @@ func (r *emailLogRepository) GetByProviderMessageID(ctx context.Context, provide
 		return nil, err
 	}
 	return l, nil
+}
+
+func (r *emailLogRepository) ListForContact(ctx context.Context, contactID string, limit int) ([]models.EmailLog, error) {
+	var rows []models.EmailLog
+	err := r.db.NewSelect().Model(&rows).
+		Where("contact_id = ?", contactID).
+		Where("kind = ?", models.EmailKindMarketing).
+		Order("created_at DESC", "id DESC").Limit(limit).Scan(ctx)
+	return rows, err
 }
 
 func (r *emailLogRepository) ListByTenant(ctx context.Context, f EmailListFilter) ([]models.EmailLog, error) {

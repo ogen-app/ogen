@@ -23,14 +23,15 @@ type EmailAudienceRepository interface {
 	// (ignoring case) that makes finding-or-creating a list by it one at a
 	// time.
 	LockListName(ctx context.Context, db bun.IDB, name string) error
+	// Create inserts an audience, in db when it isn't nil.
 	Create(ctx context.Context, db bun.IDB, a *models.EmailAudience) error
 	// Update sets the name and rules; sql.ErrNoRows when unknown.
 	Update(ctx context.Context, a *models.EmailAudience) error
 	// Delete removes an audience and its memberships; sql.ErrNoRows when
 	// unknown.
 	Delete(ctx context.Context, id string) error
-	// AddMembers adds contacts to a static list, returning how many were new.
-	// Unknown contact ids are skipped.
+	// AddMembers adds contacts to a static list, in db when it isn't nil,
+	// returning how many were new. Unknown contact ids are skipped.
 	AddMembers(ctx context.Context, db bun.IDB, audienceID string, contactIDs []string, by string) (int, error)
 	// RemoveMembers takes contacts out of a static list, returning how many
 	// were in it.
@@ -86,6 +87,9 @@ func (r *emailAudienceRepository) LockListName(ctx context.Context, db bun.IDB, 
 }
 
 func (r *emailAudienceRepository) Create(ctx context.Context, db bun.IDB, a *models.EmailAudience) error {
+	if db == nil {
+		db = r.db
+	}
 	_, err := db.NewInsert().Model(a).Returning("created_at, updated_at").Exec(ctx)
 	return err
 }
@@ -106,6 +110,9 @@ func (r *emailAudienceRepository) Delete(ctx context.Context, id string) error {
 }
 
 func (r *emailAudienceRepository) AddMembers(ctx context.Context, db bun.IDB, audienceID string, contactIDs []string, by string) (int, error) {
+	if db == nil {
+		db = r.db
+	}
 	added := 0
 	for chunk := range slices.Chunk(contactIDs, importChunk) {
 		res, err := db.NewRaw(`INSERT INTO email_audience_members (audience_id, contact_id, added_by)
