@@ -87,10 +87,13 @@ func Rebase(ctx context.Context, tx bun.Tx, pieceID, actor string) error {
 
 // state is an adaptation as drift reads it: the post, its set's original and
 // the version of the original it was made from (nil when not tracked).
+// changedBy is the member who last changed the original's text, read with
+// it (see read); lockState leaves it nil.
 type state struct {
-	post     *models.Post
-	original *models.Post
-	from     *models.PostVersion
+	post      *models.Post
+	original  *models.Post
+	from      *models.PostVersion
+	changedBy *models.ChangedBy
 }
 
 // behind reports whether the post is behind its original.
@@ -112,18 +115,33 @@ func read(ctx context.Context, db bun.IDB, postID string) (*state, error) {
 	if post.PieceID == nil {
 		return nil, ErrNotInPiece
 	}
-	original := new(models.Post)
-	err = db.NewSelect().Model(original).
-		Column("po.id", "po.content").
+	// The text and its author in one statement, so a save landing between
+	// them can't credit its member with this text's change. The author is
+	// looked up among the original's workspace's members: nobody when none is
+	// recorded or they were removed since.
+	var row struct {
+		ID      string         `bun:"id"`
+		Content string         `bun:"content"`
+		ByID    sql.NullString `bun:"by_id"`
+		ByName  sql.NullString `bun:"by_name"`
+		ByEmail sql.NullString `bun:"by_email"`
+	}
+	err = db.NewSelect().Model((*models.Post)(nil)).
+		ColumnExpr("po.id, po.content, u.id AS by_id, u.name AS by_name, u.email AS by_email").
+		Join("LEFT JOIN users AS u ON u.id = po.content_changed_by AND u.tenant_id = po.tenant_id").
 		Where("po.id = (SELECT pc.original_post_id FROM content_pieces AS pc WHERE pc.id = ? AND pc.tenant_id = po.tenant_id)", *post.PieceID).
-		Scan(ctx)
+		Scan(ctx, &row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotInPiece
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read the original: %w", err)
 	}
+	original := &models.Post{ID: row.ID, Content: row.Content}
 	st := &state{post: post, original: original}
+	if row.ByID.Valid {
+		st.changedBy = &models.ChangedBy{UserID: row.ByID.String, Name: cmp.Or(row.ByName.String, row.ByEmail.String)}
+	}
 	if post.AdaptedFromVersionID != nil {
 		if st.from, err = versionOf(ctx, db, *post.AdaptedFromVersionID, original.ID); err != nil {
 			return nil, err
@@ -229,7 +247,7 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 	if !st.behind() {
 		return nil, ErrNotBehind
 	}
-	d := &Diff{FromVersionID: st.from.ID}
+	d := &Diff{FromVersionID: st.from.ID, ChangedBy: st.changedBy}
 	current := strings.Split(st.original.Content, "\n")
 	for _, ch := range textdiff.Lines(st.from.Content, st.original.Content) {
 		c := Change{Change: ch}
@@ -237,9 +255,6 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 			c.Paragraph = paragraphAt(current, ch.At)
 		}
 		d.Changes = append(d.Changes, c)
-	}
-	if d.ChangedBy, err = textAuthor(ctx, s.db, st.original.ID); err != nil {
-		return nil, err
 	}
 	var latest models.PostVersion
 	err = s.db.NewSelect().Model(&latest).
@@ -256,30 +271,6 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 		d.ToVersionID = &latest.ID
 	}
 	return d, nil
-}
-
-// textAuthor is the member who last changed post postID's text
-// (posts.content_changed_by, kept by the content trigger), looked up among
-// the post's workspace's members; nil when none is recorded or they were
-// removed since.
-func textAuthor(ctx context.Context, db bun.IDB, postID string) (*models.ChangedBy, error) {
-	var by struct {
-		ID    string `bun:"id"`
-		Name  string `bun:"name"`
-		Email string `bun:"email"`
-	}
-	err := db.NewSelect().Model((*models.Post)(nil)).
-		ColumnExpr("u.id, u.name, u.email").
-		Join("JOIN users AS u ON u.id = po.content_changed_by AND u.tenant_id = po.tenant_id").
-		Where("po.id = ?", postID).
-		Scan(ctx, &by)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read who changed the original: %w", err)
-	}
-	return &models.ChangedBy{UserID: by.ID, Name: cmp.Or(by.Name, by.Email)}, nil
 }
 
 // paragraphAt is the 1-based paragraph of lines, a run of non-blank lines,
