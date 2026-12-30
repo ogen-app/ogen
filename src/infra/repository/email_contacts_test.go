@@ -105,7 +105,7 @@ func TestWeeklyReportOwnerMemberships(t *testing.T) {
 	ctx := t.Context()
 	for _, q := range []string{
 		`INSERT INTO tenants (id, name, slug, tier_id) VALUES ('t-own', 'Owned', 't-own', 'default'), ('t-gone', 'Gone', 't-gone', 'default'), ('t-mem', 'Member', 't-mem', 'default')`,
-		`UPDATE tenants SET deleted_at = now() WHERE id = 't-gone'`,
+		`UPDATE tenants SET status = 'deleted', deleted_at = now() WHERE id = 't-gone'`,
 		`INSERT INTO users (id, name, email, tenant_id, account_id, role, weekly_report_opt_out) VALUES
 			('u-own', 'A', 'a@x.test', 't-own', 'acc', 'owner', TRUE),
 			('u-gone', 'A', 'a@x.test', 't-gone', 'acc', 'owner', FALSE),
