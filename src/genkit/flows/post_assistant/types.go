@@ -181,18 +181,21 @@ type CarrySkip struct {
 	Reason          string `json:"reason" enums:"published,scheduled,not_behind,removed,edited"`
 }
 
-// CarryFailure is an adaptation whose change wasn't written.
+// CarryFailure is an adaptation whose change wasn't written, or, once the
+// offer is confirmed, wasn't saved.
 type CarryFailure struct {
 	PostID string `json:"postId"`
 	Code   string `json:"code" enums:"writer_failed,usage_limit_exceeded,internal"`
 }
 
 // CarriedOverPayload is what a confirmed carry-over offer saved, each as a
-// new version, the adaptations it left alone, and how much of the offer
-// that is.
+// new version, the adaptations it left alone and those it couldn't save,
+// and how much of the offer that is. Each one left undone is in notMade
+// too, its reason the skip's reason or the failure's code.
 type CarriedOverPayload struct {
 	Saved   []CarriedOverPost `json:"saved"`
 	Skipped []CarrySkip       `json:"skipped"`
+	Failed  []CarryFailure    `json:"failed"`
 	assistantkit.Partial
 }
 

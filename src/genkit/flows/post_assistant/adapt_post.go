@@ -50,6 +50,10 @@ type CreateAdaptationsInput struct {
 	SourcePostID string       `json:"sourcePostId"`
 	SourceDigest string       `json:"sourceDigest"`
 	Drafts       []AdaptDraft `json:"drafts"`
+	// Skipped and Failed are the offer's kept rows, so a card made afresh
+	// repeats the ones still true. Creating ignores them.
+	Skipped []AdaptSkip    `json:"skipped,omitempty" jsonschema:"description=Leave empty: the server fills it in."`
+	Failed  []AdaptFailure `json:"failed,omitempty" jsonschema:"description=Leave empty: the server fills it in."`
 }
 
 // AdaptDraft is one offered draft. ScheduledAt is RFC 3339, empty when it
@@ -374,6 +378,7 @@ func (st *requestState) adaptPlanOf(ctx context.Context, source *models.Post, ca
 		plan.Targets = append(plan.Targets, t)
 		args.Drafts = append(args.Drafts, draft)
 	}
+	args.Skipped, args.Failed = plan.Skipped, plan.Failed
 	return plan, args, nil
 }
 
@@ -466,7 +471,8 @@ func adaptCard(plan *AdaptPlanPayload) *assistantkit.Card {
 
 // adaptGate checks a confirmed adapt offer again: nothing is created once
 // the original's text changed, and a draft whose account joined the set or
-// was disconnected meanwhile is dropped, the rest offered afresh.
+// was disconnected meanwhile is dropped, the rest offered afresh with the
+// kept rows still true.
 var adaptGate = assistantkit.Gate[CreateAdaptationsInput]{
 	Recheck: adaptStillHolds,
 	Summary: func(in CreateAdaptationsInput) string { return adaptSummary(len(in.Drafts)) },
@@ -479,10 +485,11 @@ var adaptGate = assistantkit.Gate[CreateAdaptationsInput]{
 	},
 }
 
-// planOfDrafts is the offer of in's drafts as a plan, for a card made afresh.
+// planOfDrafts is the offer of in's drafts as a plan, with its kept rows,
+// for a card made afresh.
 func (st *requestState) planOfDrafts(ctx context.Context, in CreateAdaptationsInput) *AdaptPlanPayload {
 	accounts, _ := st.connectedAccounts(ctx)
-	plan := &AdaptPlanPayload{SourcePostID: in.SourcePostID, SourceDigest: in.SourceDigest, Targets: []AdaptTarget{}}
+	plan := &AdaptPlanPayload{SourcePostID: in.SourcePostID, SourceDigest: in.SourceDigest, Targets: []AdaptTarget{}, Skipped: in.Skipped, Failed: in.Failed}
 	for _, d := range in.Drafts {
 		t := AdaptTarget{PlatformID: d.PlatformID, PlatformName: platformName(st.platforms, d.PlatformID), SocialAccountID: d.SocialAccountID,
 			PostType: d.PostType, Preview: preview(d.Content), Chars: utf8.RuneCountInString(d.Content), Parts: d.Parts, Note: d.Note}
@@ -528,11 +535,13 @@ func adaptStillHolds(ctx context.Context, in CreateAdaptationsInput) (CreateAdap
 	fresh := in
 	fresh.Drafts = nil
 	var changes []assistantkit.Change
+	var joined []AdaptDraft
 	for _, d := range in.Drafts {
 		name := platformName(st.platforms, d.PlatformID)
 		switch {
 		case taken[piece.AccountKey(d.SocialAccountID, d.PlatformID)]:
 			changes = append(changes, assistantkit.Change{Reason: "the " + name + " account got an adaptation meanwhile", Code: assistantkit.ChangeOther, Item: "post", Count: 1})
+			joined = append(joined, d)
 		case d.SocialAccountID != "" && !slices.ContainsFunc(accounts, func(a models.SocialAccount) bool { return a.ID == d.SocialAccountID }):
 			changes = append(changes, assistantkit.Change{Reason: "the " + name + " account was disconnected", Code: assistantkit.ChangeOther, Item: "post", Count: 1})
 		default:
@@ -542,7 +551,68 @@ func adaptStillHolds(ctx context.Context, in CreateAdaptationsInput) (CreateAdap
 	if len(fresh.Drafts) == 0 {
 		return in, changes, assistantkit.Refused("none of the drafts can be created any more")
 	}
+	if len(changes) > 0 {
+		fresh.Skipped, fresh.Failed = st.adaptKeptNow(in, joined, taken, accounts, time.Now())
+	}
 	return fresh, changes, nil
+}
+
+// adaptKeptNow is an offer's skips and failures as they hold now, given the
+// accounts in the original's set (taken) and those connected, then a skip
+// for each draft whose account joined the set. A skip is classified again as
+// classifyCandidates would; one that no longer holds, or whose account was
+// disconnected, is dropped. A failure whose account joined the set is a skip
+// for that; one whose account was disconnected is dropped.
+func (st *requestState) adaptKeptNow(in CreateAdaptationsInput, joined []AdaptDraft, taken map[string]bool, accounts []models.SocialAccount, now time.Time) ([]AdaptSkip, []AdaptFailure) {
+	find := func(id string) *models.SocialAccount {
+		if i := slices.IndexFunc(accounts, func(a models.SocialAccount) bool { return a.ID == id }); i >= 0 {
+			return &accounts[i]
+		}
+		return nil
+	}
+	var skipped []AdaptSkip
+	for _, s := range in.Skipped {
+		a, p := find(s.SocialAccountID), st.platformByID(s.PlatformID)
+		switch {
+		case s.SocialAccountID != "" && a == nil:
+			continue
+		case p == nil || !p.Enabled:
+			s.Code = adaptSkipUnavailable
+		case taken[piece.AccountKey(s.SocialAccountID, s.PlatformID)]:
+			s.Code = adaptSkipInPiece
+		case a != nil && connhealth.Stage(connhealth.FromAccount(*a), now, 0) == connhealth.StageActionRequired:
+			s.Code = adaptSkipReconnect
+		default:
+			continue
+		}
+		skipped = append(skipped, s)
+	}
+	var failed []AdaptFailure
+	for _, f := range in.Failed {
+		a := find(f.SocialAccountID)
+		switch {
+		case f.SocialAccountID != "" && a == nil:
+			// Disconnected: no longer one to adapt for.
+		case taken[piece.AccountKey(f.SocialAccountID, f.PlatformID)]:
+			skipped = append(skipped, st.adaptSkipFor(f.PlatformID, f.SocialAccountID, a, adaptSkipInPiece))
+		default:
+			failed = append(failed, f)
+		}
+	}
+	for _, d := range joined {
+		skipped = append(skipped, st.adaptSkipFor(d.PlatformID, d.SocialAccountID, find(d.SocialAccountID), adaptSkipInPiece))
+	}
+	return skipped, failed
+}
+
+// adaptSkipFor is a skip with code of account accountID on platformID,
+// named from a when it is connected.
+func (st *requestState) adaptSkipFor(platformID, accountID string, a *models.SocialAccount, code string) AdaptSkip {
+	s := AdaptSkip{PlatformID: platformID, PlatformName: platformName(st.platforms, platformID), SocialAccountID: accountID, Code: code}
+	if a != nil {
+		s.AccountName = accountName(*a)
+	}
+	return s
 }
 
 // toolCreateAdaptations creates exactly the offered drafts, in the
@@ -612,7 +682,7 @@ func adaptedPost(p *models.Post) AdaptedPost {
 // the set, or whose original changed, stays out.
 func retryAdaptations(in CreateAdaptationsInput, out *AdaptationsPayload) (CreateAdaptationsInput, []assistantkit.NotMade, int, bool) {
 	retry := in
-	retry.Drafts = nil
+	retry.Drafts, retry.Skipped, retry.Failed = nil, nil, nil
 	for _, f := range out.Failed {
 		if f.Code != adapt.CodeTimeout && f.Code != adapt.CodeInternal {
 			continue

@@ -68,6 +68,9 @@ func TestCarryOverEdits_OffersTheBehindOnes(t *testing.T) {
 	if len(kept) != 2 || kept[0].Kind != assistantkit.CardRowKept || kept[0].Skip.Code != carrySkipScheduled || kept[1].Skip.Code != carrySkipPublished {
 		t.Errorf("kept rows = %+v", kept)
 	}
+	if !slices.Equal(args.Skipped, plan.Skipped) || len(args.Failed) != 0 {
+		t.Errorf("the offer doesn't carry its kept rows: %+v, %+v", args.Skipped, args.Failed)
+	}
 	if n := len(f.events[SSEEventCarryOverPlanStarted]); n != 1 {
 		t.Errorf("plan started %d times", n)
 	}
@@ -170,8 +173,77 @@ func TestCarryStillHolds(t *testing.T) {
 	}
 }
 
-// A save says what it saved, left alone and couldn't save; only the failed
-// ones are offered again.
+// A card made afresh repeats the offer's kept rows still true: an item
+// dropped is a skip of its own; a skip that no longer holds is dropped, one
+// whose adaptation moved on says so now; a failure stays unless its
+// adaptation is gone.
+func TestCarryStillHolds_KeptRows(t *testing.T) {
+	f := carryFixture()
+	f.post("b", "pTH", "", models.PostStatusDraft, "Ships Tuesday on Threads too.")
+	f.post("c", "pLI", "", models.PostStatusDraft, "Ships Tuesday on LinkedIn.")
+	f.link("o", "a", "s", "p", "in", "b", "c")
+	f.posts.behind["c"], f.posts.behind["in"] = true, true
+	f.posts.posts["p"].Status = models.PostStatusDraft
+	f.versions.rows = []models.PostVersion{{ID: "v8", PostID: "o", Content: "Ships Thursday."}}
+	in := ApplyCarryOverInput{PostID: "o",
+		Items: []CarryItem{
+			{PostID: "a", Content: "x", ToVersionID: "v8", BaseDigest: piece.TextDigest("Ships Tuesday on X.")},
+			{PostID: "b", Content: "y", ToVersionID: "v8", BaseDigest: piece.TextDigest("an older text")},
+		},
+		Skipped: []CarrySkip{
+			{PostID: "s", PlatformID: "pTH", SocialAccountID: "th1", Reason: carrySkipScheduled},
+			{PostID: "p", PlatformID: "pTH", Reason: carrySkipPublished},
+			{PostID: "in", PlatformID: "pPI", Reason: carrySkipEdited},
+		},
+		Failed: []CarryFailure{{PostID: "c", Code: carryFailWriter}, {PostID: "gone", Code: carryFailOther}},
+	}
+	ctx := f.ctx(t, "o")
+	fresh, _, err := carryStillHolds(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh.Items) != 1 || fresh.Items[0].PostID != "a" {
+		t.Fatalf("items = %+v", fresh.Items)
+	}
+	// p is a draft in step now, no longer published.
+	if !slices.Equal(fresh.Skipped, []CarrySkip{
+		{PostID: "s", PlatformID: "pTH", SocialAccountID: "th1", Reason: carrySkipScheduled},
+		{PostID: "p", PlatformID: "pTH", Reason: carrySkipInStep},
+		{PostID: "in", PlatformID: "pPI", Reason: carrySkipEdited},
+		{PostID: "gone", Reason: carrySkipRemoved},
+		{PostID: "b", PlatformID: "pTH", Reason: carrySkipEdited},
+	}) {
+		t.Errorf("skipped = %+v", fresh.Skipped)
+	}
+	if !slices.Equal(fresh.Failed, []CarryFailure{{PostID: "c", Code: carryFailWriter}}) {
+		t.Errorf("failed = %+v", fresh.Failed)
+	}
+	card := carryGate.Card(ctx, fresh)
+	var kept []string
+	for _, r := range card.Rows[1:] {
+		kept = append(kept, r.Skip.PostID+":"+r.Skip.Code)
+	}
+	if !slices.Equal(kept, []string{"s:" + carrySkipScheduled, "p:" + carrySkipInStep, "in:" + carrySkipEdited,
+		"gone:" + carrySkipRemoved, "b:" + carrySkipEdited, "c:" + carryFailWriter}) {
+		t.Errorf("fresh card's kept rows = %v", kept)
+	}
+
+	// A skip whose adaptation is now behind, as a draft, no longer holds.
+	f.posts.behind["p"] = true
+	fresh, _, err = carryStillHolds(ctx, in)
+	if err != nil || slices.ContainsFunc(fresh.Skipped, func(s CarrySkip) bool { return s.PostID == "p" }) {
+		t.Fatalf("skipped %+v, err %v", fresh.Skipped, err)
+	}
+
+	// Nothing changed: the offer stands as it was, kept rows and all.
+	same, changes, err := carryStillHolds(ctx, ApplyCarryOverInput{PostID: "o", Items: in.Items[:1], Skipped: in.Skipped, Failed: in.Failed})
+	if err != nil || len(changes) != 0 || !slices.Equal(same.Skipped, in.Skipped) || !slices.Equal(same.Failed, in.Failed) {
+		t.Fatalf("same %+v, changes %+v, err %v", same, changes, err)
+	}
+}
+
+// A save says what it saved, left alone and couldn't save, each undone one
+// by its code; only the failed ones are offered again.
 func TestApplyCarryOver(t *testing.T) {
 	f := carryFixture()
 	f.drift.applyErrs["s"] = drift.ErrScheduled
@@ -183,6 +255,12 @@ func TestApplyCarryOver(t *testing.T) {
 	}
 	if !slices.Equal(out.Saved, []CarriedOverPost{{PostID: "a", VersionNumber: 4}}) || !slices.Equal(out.Skipped, []CarrySkip{{PostID: "s", Reason: carrySkipScheduled}}) {
 		t.Fatalf("out = %+v", out)
+	}
+	if !slices.Equal(out.Failed, []CarryFailure{{PostID: "in", Code: carryFailOther}}) {
+		t.Errorf("failed = %+v", out.Failed)
+	}
+	if !slices.Equal(out.NotMade, []assistantkit.NotMade{{ID: "s", Reason: carrySkipScheduled}, {ID: "in", Reason: carryFailOther}}) {
+		t.Errorf("not made = %+v", out.NotMade)
 	}
 	if out.Made != 1 || out.Total != 3 {
 		t.Errorf("made %d of %d", out.Made, out.Total)
