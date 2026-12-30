@@ -10,6 +10,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
+	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/repository"
 )
 
@@ -34,7 +35,10 @@ func (f *fakeTopicRepo) Create(context.Context, *models.EmailTopic) error { retu
 func (f *fakeTopicRepo) Update(context.Context, *models.EmailTopic) error { return nil }
 func (f *fakeTopicRepo) Archive(context.Context, string, time.Time) error { return nil }
 
+// fakeContactRepo implements the reads the send gate makes; the embedded
+// interface panics on anything else.
 type fakeContactRepo struct {
+	repository.EmailContactRepository
 	byEmail map[string]*models.EmailContact
 }
 
@@ -172,5 +176,34 @@ func TestSendEmailTopicSurvivesTheOutbox(t *testing.T) {
 	}
 	if out.ContactID != "c1" || out.Topic != models.TopicProductUpdates {
 		t.Fatalf("round trip = %+v", out)
+	}
+}
+
+// TestSendContactConfirm checks the confirmation email carries a link signed
+// for its contact.
+func TestSendContactConfirm(t *testing.T) {
+	sender := &fakeSender{id: "m"}
+	logs := &fakeEmailLogRepo{}
+	p := topicProcessor(sender, logs, nil)
+	p.Deps.Templates = &fakeTemplateRepo{m: map[string]*models.EmailTemplate{
+		templates.KeyContactConfirm: {Key: templates.KeyContactConfirm, Subject: "Confirm", HTML: "<a href=\"[[ .ConfirmURL ]]\">x</a>", Text: "[[ .ConfirmURL ]]"},
+	}}
+	tk := SendEmailTask{ToEmail: "new@x.test", ContactID: "c9", TemplateKey: templates.KeyContactConfirm, EmailKind: models.EmailKindTransactional, IdempotencyKey: "contact_confirm:c9"}
+	if err := p.Process(t.Context(), tk); err != nil {
+		t.Fatal(err)
+	}
+	link, ok := strings.CutPrefix(sender.sent[0].Text, "https://app.example/api/email/confirm?token=")
+	if !ok {
+		t.Fatalf("text = %q", sender.sent[0].Text)
+	}
+	tok, _ := url.QueryUnescape(link)
+	if id, err := email.VerifyScoped("link-secret", email.ScopeContactConfirm, tok, time.Now()); err != nil || id != "c9" {
+		t.Fatalf("verify = %q, %v", id, err)
+	}
+
+	// Without a contact the link can't be built: a terminal failure.
+	tk.ContactID, tk.IdempotencyKey = "", "contact_confirm:none"
+	if err := p.Process(t.Context(), tk); err != nil || logs.rows[len(logs.rows)-1].Status != models.EmailLogFailed {
+		t.Fatalf("no contact: %v %+v", err, logs.rows)
 	}
 }

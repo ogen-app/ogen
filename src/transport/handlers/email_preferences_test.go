@@ -43,6 +43,7 @@ func (m *memTopics) Update(context.Context, *models.EmailTopic) error { return n
 func (m *memTopics) Archive(context.Context, string, time.Time) error { return nil }
 
 type memContacts struct {
+	repository.EmailContactRepository
 	list []*models.EmailContact
 	supp *memSuppressions
 }
@@ -71,6 +72,16 @@ func (m *memContacts) ForAccount(_ context.Context, accountID string) (*models.E
 	}
 	return nil, sql.ErrNoRows
 }
+func (m *memContacts) Confirm(_ context.Context, id string, at time.Time) error {
+	c, err := m.GetByID(context.Background(), id)
+	if err != nil {
+		return err
+	}
+	if c.ConfirmedAt == nil {
+		c.ConfirmedAt = &at
+	}
+	return nil
+}
 func (m *memContacts) ChooseTopics(_ context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error) {
 	c, err := m.GetByID(context.Background(), id)
 	if err != nil {
@@ -86,6 +97,7 @@ func (m *memContacts) ChooseTopics(_ context.Context, id string, choices, lift m
 }
 
 type memSuppressions struct {
+	repository.EmailSuppressionRepository
 	m map[string]map[models.EmailSuppressionScope]bool
 }
 
@@ -331,5 +343,31 @@ func TestTopicLinkForAGoneContact(t *testing.T) {
 	}
 	if code, _ = doReq(t, f.app, "POST", "/api/email/resubscribe", q, fiber.MIMEApplicationForm); code != 200 || gone() {
 		t.Fatalf("undo: %d suppressed=%v", code, gone())
+	}
+}
+
+func TestConfirmImportedContact(t *testing.T) {
+	f := newPrefsFixture(false)
+	f.contact.ConfirmedAt = nil
+	tok := url.QueryEscape(email.SignScoped("link-secret", email.ScopeContactConfirm, "c1", time.Now()))
+
+	code, body := doReq(t, f.app, "GET", "/api/email/confirm?token="+tok, "", "")
+	if code != 200 || !strings.Contains(body, `action="/api/email/confirm"`) || f.contact.Confirmed() {
+		t.Fatalf("GET: %d confirmed=%v", code, f.contact.Confirmed())
+	}
+	code, body = doReq(t, f.app, "POST", "/api/email/confirm", "token="+tok, fiber.MIMEApplicationForm)
+	if code != 200 || !f.contact.Confirmed() || !strings.Contains(body, "/api/email/preferences?token=") {
+		t.Fatalf("POST: %d confirmed=%v", code, f.contact.Confirmed())
+	}
+
+	// An unsubscribe token isn't a confirmation, and a gone contact is an
+	// invalid link.
+	unsub := url.QueryEscape(email.SignUnsubscribe("link-secret", "c1", time.Now()))
+	if code, _ = doReq(t, f.app, "POST", "/api/email/confirm", "token="+unsub, fiber.MIMEApplicationForm); code != 400 {
+		t.Fatalf("foreign token: %d", code)
+	}
+	gone := url.QueryEscape(email.SignScoped("link-secret", email.ScopeContactConfirm, "nope", time.Now()))
+	if code, _ = doReq(t, f.app, "POST", "/api/email/confirm", "token="+gone, fiber.MIMEApplicationForm); code != 400 {
+		t.Fatalf("gone contact: %d", code)
 	}
 }

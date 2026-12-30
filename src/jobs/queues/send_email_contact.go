@@ -8,8 +8,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"net/url"
+	"strings"
+	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
+	"github.com/ogen-app/ogen/src/infra/email"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
@@ -95,6 +99,20 @@ func (p *SendEmailProcessor) contactFor(ctx context.Context, contactID, toEmail 
 		return nil, nil
 	}
 	return c, err
+}
+
+// confirmURL builds an imported contact's confirmation link. "" with no
+// error means it can't be built: no link secret, or no contact named.
+func (p *SendEmailProcessor) confirmURL(ctx context.Context, contactID string) (string, error) {
+	if contactID == "" || p.Deps.LinkSecret == nil {
+		return "", nil
+	}
+	secret, err := p.Deps.LinkSecret(ctx)
+	if err != nil || secret == "" {
+		return "", err
+	}
+	token := email.SignScoped(secret, email.ScopeContactConfirm, contactID, time.Now().UTC())
+	return strings.TrimRight(p.Deps.LinkBaseURL, "/") + "/api/email/confirm?token=" + url.QueryEscape(token), nil
 }
 
 // fillContact records the contact on a marketing log row that river-service

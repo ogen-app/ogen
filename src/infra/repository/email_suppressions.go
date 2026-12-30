@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/uptrace/bun"
@@ -25,6 +26,8 @@ type EmailSuppressionRepository interface {
 	RemoveMarketing(ctx context.Context, email string) error
 	// Standing reports which suppressions an address has.
 	Standing(ctx context.Context, email string) (SuppressionStanding, error)
+	// Suppressed returns which of emails have any suppression, normalised.
+	Suppressed(ctx context.Context, emails []string) (map[string]bool, error)
 }
 
 // SuppressionStanding is what an address's suppressions block: Marketing is
@@ -83,6 +86,21 @@ func (r *emailSuppressionRepository) Standing(ctx context.Context, email string)
 		}
 	}
 	return out, err
+}
+
+func (r *emailSuppressionRepository) Suppressed(ctx context.Context, emails []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for chunk := range slices.Chunk(emails, importChunk) {
+		var hit []string
+		if err := r.db.NewSelect().Model((*models.EmailSuppression)(nil)).ColumnExpr("DISTINCT email").
+			Where("email IN (?)", bun.List(chunk)).Scan(ctx, &hit); err != nil {
+			return nil, err
+		}
+		for _, e := range hit {
+			out[e] = true
+		}
+	}
+	return out, nil
 }
 
 func (r *emailSuppressionRepository) RemoveMarketing(ctx context.Context, email string) error {

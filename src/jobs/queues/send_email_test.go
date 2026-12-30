@@ -91,6 +91,7 @@ func (f *fakeTemplateRepo) List(context.Context) ([]models.EmailTemplate, error)
 // fakeSuppRepo mirrors the real SQL gate: marketing is blocked by any entry;
 // transactional is blocked only by an `all`-scope entry.
 type fakeSuppRepo struct {
+	repository.EmailSuppressionRepository
 	entries map[string]map[models.EmailSuppressionScope]bool
 }
 
