@@ -110,11 +110,23 @@ type MarketingAdminServiceClient interface {
 	PreviewAudience(ctx context.Context, in *PreviewAudienceRequest, opts ...grpc.CallOption) (*PreviewAudienceResponse, error)
 	// PrepareImport reads a CSV's header row and a sample. Import is stateless:
 	// Harbor sends the file with each of the three calls.
+	//
+	// An import request carries the whole file, up to 10 MiB, plus a few small
+	// fields, so it can be larger than gRPC's default 4 MiB message limit. Both
+	// ends must allow at least 11 MiB per message: ogen's internal listener
+	// accepts up to 64 MiB (the limit ReceiptService needs), and a client that
+	// sets MaxCallSendMsgSize must set it to 11 MiB or more.
 	PrepareImport(ctx context.Context, in *PrepareImportRequest, opts ...grpc.CallOption) (*PrepareImportResponse, error)
 	// ReviewImport is a dry run of CommitImport.
 	ReviewImport(ctx context.Context, in *ReviewImportRequest, opts ...grpc.CallOption) (*ReviewImportResponse, error)
 	// CommitImport writes the contacts, their consent and topics, and the list.
 	// An import never turns a topic back on for a contact who turned it off.
+	//
+	// Repeating a commit is safe, so a caller that lost the reply can send the
+	// same request again: addresses that became contacts the first time count
+	// as existing, no contact is sent a second confirmation, and the contacts
+	// land in the same list (see new_list_name). The repeat's counts describe
+	// the repeat, not the first commit.
 	CommitImport(ctx context.Context, in *CommitImportRequest, opts ...grpc.CallOption) (*CommitImportResponse, error)
 }
 
@@ -422,11 +434,23 @@ type MarketingAdminServiceServer interface {
 	PreviewAudience(context.Context, *PreviewAudienceRequest) (*PreviewAudienceResponse, error)
 	// PrepareImport reads a CSV's header row and a sample. Import is stateless:
 	// Harbor sends the file with each of the three calls.
+	//
+	// An import request carries the whole file, up to 10 MiB, plus a few small
+	// fields, so it can be larger than gRPC's default 4 MiB message limit. Both
+	// ends must allow at least 11 MiB per message: ogen's internal listener
+	// accepts up to 64 MiB (the limit ReceiptService needs), and a client that
+	// sets MaxCallSendMsgSize must set it to 11 MiB or more.
 	PrepareImport(context.Context, *PrepareImportRequest) (*PrepareImportResponse, error)
 	// ReviewImport is a dry run of CommitImport.
 	ReviewImport(context.Context, *ReviewImportRequest) (*ReviewImportResponse, error)
 	// CommitImport writes the contacts, their consent and topics, and the list.
 	// An import never turns a topic back on for a contact who turned it off.
+	//
+	// Repeating a commit is safe, so a caller that lost the reply can send the
+	// same request again: addresses that became contacts the first time count
+	// as existing, no contact is sent a second confirmation, and the contacts
+	// land in the same list (see new_list_name). The repeat's counts describe
+	// the repeat, not the first commit.
 	CommitImport(context.Context, *CommitImportRequest) (*CommitImportResponse, error)
 	mustEmbedUnimplementedMarketingAdminServiceServer()
 }

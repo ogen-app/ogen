@@ -3243,7 +3243,7 @@ func (x *ImportProblem) GetReason() string {
 
 type PrepareImportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// At most 10 MB.
+	// At most 10 MiB. See PrepareImport for the gRPC message limit.
 	Csv           []byte `protobuf:"bytes,1,opt,name=csv,proto3" json:"csv,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3501,7 +3501,10 @@ type CommitImportRequest struct {
 	// already chose is left as it is.
 	Topics []string `protobuf:"bytes,4,rep,name=topics,proto3" json:"topics,omitempty"`
 	// An existing static list to add every imported contact to, or
-	// new_list_name to create one. Both empty adds to no list.
+	// new_list_name for a list by name: the static list already called that
+	// (ignoring case), or a new one when there is none, so a repeated commit
+	// fills the same list. Both empty adds to no list; both set is
+	// FailedPrecondition.
 	ListId      string `protobuf:"bytes,5,opt,name=list_id,json=listId,proto3" json:"list_id,omitempty"`
 	NewListName string `protobuf:"bytes,6,opt,name=new_list_name,json=newListName,proto3" json:"new_list_name,omitempty"`
 	// New contacts are sent a confirmation email and stay pending until they
