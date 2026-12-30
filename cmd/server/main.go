@@ -48,6 +48,7 @@ import (
 	grpcserver "github.com/ogen-app/ogen/src/transport/grpc/server"
 	"github.com/ogen-app/ogen/src/transport/server"
 	"github.com/ogen-app/ogen/src/usecase/feedback"
+	"github.com/ogen-app/ogen/src/usecase/marketing"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/receipts"
 )
@@ -229,6 +230,26 @@ func initSecrets(ctx context.Context, cfg *config.Config, db *bun.DB) (secrets.S
 	return store, cipher, nil
 }
 
+// marketingAdmin builds Harbor's marketing audience surface. Import
+// confirmations go through the job outbox like the other admin emails.
+func marketingAdmin(db *bun.DB, enqueuer *queues.Enqueuer) *grpcserver.MarketingAdmin {
+	topics := repository.NewEmailTopicRepository(db)
+	contacts := repository.NewEmailContactRepository(db)
+	audiences := repository.NewEmailAudienceRepository(db)
+	suppressions := repository.NewEmailSuppressionRepository(db)
+	return &grpcserver.MarketingAdmin{
+		Topics:       topics,
+		Contacts:     contacts,
+		Audiences:    audiences,
+		Suppressions: suppressions,
+		Logs:         repository.NewEmailLogRepository(db),
+		Groups:       repository.NewTenantGroupRepository(db),
+		Weekly:       repository.NewWeeklyReportRepository(db),
+		Prefs:        marketing.New(db, topics, contacts, suppressions),
+		Importer:     marketing.NewImporter(db, topics, contacts, suppressions, audiences, enqueuer),
+	}
+}
+
 // startInternalGRPC starts the operator gRPC surface used by Harbor. It runs
 // only when both an address and an auth token are configured, and any failure
 // is logged and non-fatal so the primary HTTP surface still comes up. It
@@ -308,6 +329,7 @@ func startInternalGRPC(cfg *config.Config, db, analyticsDB *bun.DB, store secret
 		AdminEmailEnqueuer: adminEmailEnqueuer,
 		HarborBaseURL:      cfg.HarborBaseURL,
 		Announcements:      repository.NewAnnouncementRepository(db),
+		Marketing:          marketingAdmin(db, adminEmailEnqueuer),
 		Feedback:           feedbackAdmin(cfg, db, analyticsDB, hub, adminEmailEnqueuer),
 		Billing:            billingAdmin,
 		TenantInvites:      server.NewSignupAccessService(db, cfg, adminEmailEnqueuer),

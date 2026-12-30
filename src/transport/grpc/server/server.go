@@ -76,6 +76,9 @@ type Deps struct {
 
 	Announcements repository.AnnouncementRepository
 
+	// Marketing backs MarketingAdminService; nil leaves it Unimplemented.
+	Marketing *MarketingAdmin
+
 	// Feedback backs FeedbackAdminService; a nil Repo leaves it
 	// Unimplemented.
 	Feedback FeedbackAdmin
@@ -136,6 +139,7 @@ func New(d Deps) (*grpc.Server, error) {
 	registerPlanAdmin(srv, d.TierVersions, d.TierAssignments, catalog, resolver, d.Hub, afterPublish)
 	registerEmailAdmin(srv, d.EmailLogs, d.EmailEvents, d.EmailBodies, d.LiveEmailBodies, d.Tenants, d.Users, d.AdminEmailEnqueuer, d.HarborBaseURL)
 	registerAnnouncementAdmin(srv, d.Announcements)
+	registerMarketingAdmin(srv, d.Marketing)
 	registerFeedbackAdmin(srv, d.Feedback)
 	registerBillingAdmin(srv, d.Billing)
 	registerTenantInviteAdmin(srv, d.TenantInvites)

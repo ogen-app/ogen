@@ -157,6 +157,9 @@ func (f *fakeEmailLogRepo) GetByIDForTenant(context.Context, string, string) (*m
 	return nil, nil
 }
 func (f *fakeEmailLogRepo) DeleteOlderThan(context.Context, time.Time) (int64, error) { return 0, nil }
+func (f *fakeEmailLogRepo) ListForContact(context.Context, string, int) ([]models.EmailLog, error) {
+	return nil, nil
+}
 func (f *fakeEmailLogRepo) ExistsByIdempotencyKey(_ context.Context, key string) (bool, error) {
 	for _, r := range f.rows {
 		if r.IdempotencyKey != "" && r.IdempotencyKey == key {
