@@ -1,6 +1,7 @@
 package post_assistant
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -74,6 +75,24 @@ func TestCarryOverEdits_OffersTheBehindOnes(t *testing.T) {
 	if n := len(f.events[SSEEventCarryOverPlanStarted]); n != 1 {
 		t.Errorf("plan started %d times", n)
 	}
+	if s := stepOfOutput(t, plan); s == nil || *s != (assistantkit.Step{Posts: 1}) {
+		t.Errorf("step = %+v, want 1 post", s)
+	}
+}
+
+// stepOfOutput is the step the runner lifts from out, read as it reads a
+// tool's JSON output.
+func stepOfOutput(t *testing.T, out any) *assistantkit.Step {
+	t.Helper()
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return assistantkit.StepOf(m)
 }
 
 // A post named that is in step, the original or gone is said so; a write
@@ -264,6 +283,9 @@ func TestApplyCarryOver(t *testing.T) {
 	}
 	if out.Made != 1 || out.Total != 3 {
 		t.Errorf("made %d of %d", out.Made, out.Total)
+	}
+	if s := stepOfOutput(t, out); s == nil || *s != (assistantkit.Step{Posts: 1}) {
+		t.Errorf("step = %+v, want 1 post", s)
 	}
 	retry, notMade, made, ok := retryCarryOver(in, out)
 	if !ok || len(retry.Items) != 1 || retry.Items[0].PostID != "in" || made != 1 || len(notMade) != 2 {

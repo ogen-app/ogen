@@ -15,6 +15,10 @@ type Step struct {
 	Passages  int  `json:"passages,omitzero"`
 	Analyses  int  `json:"analyses,omitzero"`
 	Sources   int  `json:"sources,omitzero"`
+	// Drafts counts the drafts a step wrote or created; Posts the posts it
+	// changed or saved.
+	Drafts int `json:"drafts,omitzero"`
+	Posts  int `json:"posts,omitzero"`
 }
 
 // StepOf reads the step a tool's JSON-decoded output carries, in its result

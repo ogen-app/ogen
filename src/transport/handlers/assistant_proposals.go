@@ -77,7 +77,10 @@ const maxOptionInputLen = 2048
 // @Description  not exist, 409 when it can't be answered (reason "offer_expired" — "proposal_resolved" says
 // @Description  "expired" the first time —, "offer_answered", or "offer_replaced" when a fresh offer replaced it),
 // @Description  names an unknown option, picks an option that asks for input without it (reason
-// @Description  "input_required"), or the work itself was refused (no reason; the message says why). On
+// @Description  "input_required"), or the work itself was refused (no reason; the message says why); 402
+// @Description  with reason "entitlement_exceeded" and "feature", "limit" and "current" when the plan's cap stops the
+// @Description  work (e.g. posts_total on an adapt offer): nothing is made, no "proposal_resolved" is sent and the
+// @Description  offer stays open, to confirm again once the plan allows it. On
 // @Description  "offer_answered" and "offer_expired" it also carries "offer": the offer as it stands, shaped as a
 // @Description  thread message's offers, so the card settles without a reload. A run that did its work keeps
 // @Description  "outcome" {text, made, total, result} on the offer, which the thread's offers then carry.

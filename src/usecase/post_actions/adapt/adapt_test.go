@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/usage"
@@ -513,5 +514,50 @@ func TestAdaptResultsInRequestOrder(t *testing.T) {
 		if p.Piece == nil || p.Piece.Size != 4 {
 			t.Errorf("post %s shows a set of %v, want all 4", p.ID, p.Piece)
 		}
+	}
+}
+
+// capResolver gives the workspace a plan capped at limit posts.
+type capResolver struct{ limit float64 }
+
+func (c capResolver) ResolveCurrent(context.Context, string) (*entitlements.Resolution, error) {
+	return &entitlements.Resolution{Entitlements: []entitlements.EntitlementValue{
+		{Feature: entitlements.Feature{Key: "posts_total"}, Value: c.limit},
+	}}, nil
+}
+
+// A create needs room on the plan for all its drafts, deleted posts
+// counting; a dry run creates nothing and isn't held to it.
+func TestAdaptHeldToThePostsCap(t *testing.T) {
+	h := newHarness(t)
+	h.svc.WithLimiter(entitlements.NewLimiter(capResolver{limit: 3}, nil, entitlements.ModeEnforce).
+		Register("posts_total", entitlements.CounterFunc(h.Posts.CountCreated)))
+	orig := h.Post(t, piecetest.Opts{})
+	three := targets(piecetest.Threads, xPlatform, "zBU1zqVICGfk")
+
+	_, err := h.svc.Adapt(h.Ctx, orig.ID, adapt.Input{Targets: three, Mode: adapt.ModeRewrite, Schedule: adapt.ScheduleUnscheduled, Actor: "user-1"})
+	qe, ok := errors.AsType[*entitlements.QuotaExceededError](err)
+	if !ok || qe.Key != "posts_total" || qe.Limit != 3 || qe.Current != 1 {
+		t.Fatalf("err = %v, want posts_total limit 3 current 1", err)
+	}
+	if h.PieceCount(t) != 0 || h.writer.calls.Load() != 0 {
+		t.Fatalf("a create over the cap left %d sets, %d writer calls", h.PieceCount(t), h.writer.calls.Load())
+	}
+
+	if res := h.adapt(t, orig.ID, adapt.Input{Targets: three, Mode: adapt.ModeCopy, Schedule: adapt.ScheduleUnscheduled, DryRun: true}); len(res.Drafts) != 3 {
+		t.Fatalf("dry run = %+v", res)
+	}
+
+	res := h.adapt(t, orig.ID, adapt.Input{Targets: three[:2], Mode: adapt.ModeCopy, Schedule: adapt.ScheduleUnscheduled})
+	if len(res.Posts) != 2 {
+		t.Fatalf("a create within the cap made %d posts", len(res.Posts))
+	}
+	// The plan's posts so far stay used up after one is deleted.
+	if _, err := h.Posts.Delete(h.Ctx, res.Posts[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.svc.Adapt(h.Ctx, orig.ID, adapt.Input{Targets: three[2:], Mode: adapt.ModeCopy, Schedule: adapt.ScheduleUnscheduled, Actor: "user-1"})
+	if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); !ok || qe.Current != 3 {
+		t.Fatalf("after a delete, err = %v, want current 3", err)
 	}
 }

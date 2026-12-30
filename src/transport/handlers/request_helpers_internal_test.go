@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/assistant"
 	"github.com/ogen-app/ogen/src/genkit/flows/content_plan"
@@ -97,6 +99,23 @@ func TestFlowError_SpendingLimit(t *testing.T) {
 	got := flowError[*assistant.ValidationError, *assistant.AIError](err)
 	if got.Code != fiber.StatusPaymentRequired || got.Reason != "usage_limit_exceeded" {
 		t.Fatalf("got %+v, want a 402 with reason usage_limit_exceeded", got)
+	}
+}
+
+// A confirmed offer the plan's cap stopped is a 402 carrying the cap, as the
+// plain 402 body does.
+func TestProposalError_PlanCap(t *testing.T) {
+	h := &AssistantProposalsHandler{answer: func(context.Context, assistant.AnswerRequest, assistant.OnEventFunc) (*assistant.Response, error) {
+		return nil, nil
+	}}
+	got, err := json.Marshal(h.proposalError(fmt.Errorf("error calling tool createAdaptations: %w",
+		&entitlements.QuotaExceededError{Key: "posts_total", Limit: 50, Current: 49})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"message":"entitlement_exceeded: posts_total (limit 50, current 49)","code":402,"reason":"entitlement_exceeded","feature":"posts_total","limit":50,"current":49}`
+	if string(got) != want {
+		t.Fatalf("got %s\nwant %s", got, want)
 	}
 }
 

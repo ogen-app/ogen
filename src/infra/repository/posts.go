@@ -139,6 +139,9 @@ type PostRepository interface {
 	// disconnect uses it to guard against stranding queued posts: a non-zero
 	// count blocks the disconnect with 409 unless the caller forces it.
 	CountPendingByAccount(ctx context.Context, socialAccountID string) (int, error)
+	// CountCreated counts every post workspace tenantID has made, the ones
+	// since deleted included: the posts_total entitlement.
+	CountCreated(ctx context.Context, tenantID string) (int64, error)
 	// ListLinkedInWindow returns the tenant's posts on platformID that have a
 	// link and are dated (scheduled or published) in [from, to), excluding
 	// failed ones. Only id, cta_url, status, scheduled_at and published_at
@@ -628,6 +631,16 @@ func (r *postRepository) CountPendingByAccount(ctx context.Context, socialAccoun
 			models.PostStatusScheduled,
 			models.PostStatusScheduledForManualPublish,
 		})))
+}
+
+func (r *postRepository) CountCreated(ctx context.Context, tenantID string) (int64, error) {
+	// A raw query runs no model hook, so the tenant is filtered explicitly.
+	// A delete removes the post's row; tenant_post_counts keeps how many went.
+	var n int64
+	err := r.db.NewRaw(`SELECT (SELECT count(*) FROM posts WHERE tenant_id = ?)
+		+ COALESCE((SELECT deleted FROM tenant_post_counts WHERE tenant_id = ?), 0)`, tenantID, tenantID).
+		Scan(ctx, &n)
+	return n, err
 }
 
 func (r *postRepository) ListLinkedInWindow(ctx context.Context, platformID string, from, to time.Time) ([]models.Post, error) {

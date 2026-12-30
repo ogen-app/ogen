@@ -16,9 +16,11 @@ import (
 	"github.com/uptrace/bun"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/platforms"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/kernel/tenantctx"
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/usecase/piece"
 	"github.com/ogen-app/ogen/src/usecase/platformaccess"
@@ -82,6 +84,9 @@ const (
 	CodeInvalidMode    = "invalid_mode"
 	CodeInvalidSched   = "invalid_schedule"
 )
+
+// featurePosts is the plan's cap on the posts a workspace makes.
+const featurePosts = "posts_total"
 
 // ErrPostNotFound is returned when the post doesn't exist in this tenant.
 var ErrPostNotFound = errors.New("post not found")
@@ -196,6 +201,8 @@ type Service struct {
 	writer    Writer
 	// enforce checks the workspace's AI spending limit; nil allows all.
 	enforce func(context.Context) error
+	// limiter holds a create to the plan's posts_total; nil allows all.
+	limiter *entitlements.Limiter
 	// canWrite reports whether the writer is configured now; nil is always.
 	canWrite func() bool
 	now      func() time.Time
@@ -207,6 +214,12 @@ type Service struct {
 // writer (no model key configured).
 func (s *Service) WithWriterCheck(canWrite func() bool) *Service {
 	s.canWrite = canWrite
+	return s
+}
+
+// WithLimiter holds each create to the plan's cap on posts.
+func (s *Service) WithLimiter(l *entitlements.Limiter) *Service {
+	s.limiter = l
 	return s
 }
 
@@ -229,7 +242,9 @@ type job struct {
 // Adapt makes the set's original of postID into drafts for in's targets. Its
 // source is always the set's original: postID in no set becomes one.
 // Validation is all or nothing, before anything is written; after it, a
-// target that fails is listed in Failed and the others go on.
+// target that fails is listed in Failed and the others go on. A create that
+// would pass the plan's posts_total returns its *QuotaExceededError and
+// makes nothing.
 func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, error) {
 	original, err := s.source(ctx, postID)
 	if err != nil {
@@ -257,11 +272,9 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 			return nil, err
 		}
 	}
-	var snap *piece.Snapshotted
-	if !in.DryRun {
-		if snap, err = s.pieces.EnsureSnapshot(ctx, original.ID, in.Actor); err != nil {
-			return nil, fmt.Errorf("ready the set: %w", err)
-		}
+	snap, quota, err := s.readyCreate(ctx, original.ID, len(jobs), in)
+	if err != nil {
+		return nil, err
 	}
 	// The snapshot is the original's text the copies record as their base,
 	// read under the set's lock: drafts written from another text fail.
@@ -283,7 +296,39 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 	for _, o := range outcomes {
 		res.add(o)
 	}
+	if len(res.Posts) > 0 {
+		s.dispatchCrossing(ctx, quota)
+	}
 	return res, nil
+}
+
+// readyCreate readies a create of n copies of originalID: the plan must
+// have room for all n posts, and the set is snapshotted. A dry run creates
+// nothing and needs neither.
+func (s *Service) readyCreate(ctx context.Context, originalID string, n int, in Input) (*piece.Snapshotted, entitlements.Decision, error) {
+	if in.DryRun {
+		return nil, entitlements.Decision{}, nil
+	}
+	var quota entitlements.Decision
+	if tenantID, ok := tenantctx.From(ctx); ok {
+		var err error
+		if quota, err = s.limiter.RequireAmount(ctx, tenantID, featurePosts, int64(n)); err != nil {
+			return nil, quota, err
+		}
+	}
+	snap, err := s.pieces.EnsureSnapshot(ctx, originalID, in.Actor)
+	if err != nil {
+		return nil, quota, fmt.Errorf("ready the set: %w", err)
+	}
+	return snap, quota, nil
+}
+
+// dispatchCrossing tells the workspace it neared or reached its posts cap,
+// once the posts are made.
+func (s *Service) dispatchCrossing(ctx context.Context, quota entitlements.Decision) {
+	if tenantID, ok := tenantctx.From(ctx); ok {
+		s.limiter.DispatchCrossing(ctx, tenantID, quota)
+	}
 }
 
 // readyWriter checks, when a request needs the writer, that it is

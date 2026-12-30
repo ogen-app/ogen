@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/valyala/fasthttp"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
@@ -79,16 +80,24 @@ type flowErrorPayload struct {
 	// Offer is, on an offer_answered or offer_expired conflict, the offer
 	// as it stands, so its card can settle.
 	Offer *models.AssistantOfferState `json:"offer,omitempty"`
+	// Feature, Limit and Current are, on entitlement_exceeded, the plan's
+	// cap that stopped the work, as the plain 402 body has them.
+	Feature string `json:"feature,omitempty"`
+	Limit   *int64 `json:"limit,omitempty"`
+	Current *int64 `json:"current,omitempty"`
 }
 
-// reasonUsageLimit is a flow error's reason when the workspace's AI spending
-// limit is reached.
-const reasonUsageLimit = "usage_limit_exceeded"
+// Reasons of a flow error a plan or spending limit stopped.
+const (
+	reasonUsageLimit       = "usage_limit_exceeded"
+	reasonEntitlementLimit = "entitlement_exceeded"
+)
 
 // flowError classifies an AI-flow failure: the flow's validation error V is a
 // 400, carrying its Reason when it has one, its model-call error A a 502, a
-// reached spending limit a 402 with reason usage_limit_exceeded, anything
-// else a 500 carrying err's text.
+// reached spending limit a 402 with reason usage_limit_exceeded, a plan's
+// cap a 402 with reason entitlement_exceeded and the cap, anything else a
+// 500 carrying err's text.
 func flowError[V, A error](err error) flowErrorPayload {
 	if ve, ok := errors.AsType[V](err); ok {
 		p := flowErrorPayload{Message: ve.Error(), Code: fiber.StatusBadRequest}
@@ -102,6 +111,10 @@ func flowError[V, A error](err error) flowErrorPayload {
 	}
 	if le, ok := errors.AsType[*usage.LimitExceededError](err); ok {
 		return flowErrorPayload{Message: le.Error(), Code: fiber.StatusPaymentRequired, Reason: reasonUsageLimit}
+	}
+	if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); ok {
+		return flowErrorPayload{Message: qe.Error(), Code: fiber.StatusPaymentRequired, Reason: reasonEntitlementLimit,
+			Feature: qe.Key, Limit: new(qe.Limit), Current: new(qe.Current)}
 	}
 	return flowErrorPayload{Message: err.Error(), Code: fiber.StatusInternalServerError}
 }

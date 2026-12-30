@@ -13,6 +13,7 @@ import (
 
 	"github.com/firebase/genkit/go/genkit"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/viewcontext"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
@@ -171,13 +172,15 @@ type bulkOut struct {
 // once confirmed, as work whose subject went away while it waited.
 // shrunkBulk is the count that shrinks to 5 while its offer waits;
 // halfBulk the one that does all but 6 things; vanishedBulk the one none
-// of whose things are left once confirmed.
+// of whose things are left once confirmed; overCapBulk the one the plan's
+// cap stops.
 const (
 	brokenBulk   = 13
 	goneBulk     = 14
 	shrunkBulk   = 15
 	halfBulk     = 16
 	vanishedBulk = 17
+	overCapBulk  = 18
 )
 
 // bulkPack has one gated tool: more than 3 items wait for a yes.
@@ -218,6 +221,9 @@ func bulkPack(ran *int) Pack {
 					}
 					if in.N == goneBulk {
 						return nil, assistantkit.Refused("those things are gone")
+					}
+					if in.N == overCapBulk {
+						return nil, &entitlements.QuotaExceededError{Key: "posts_total", Limit: 50, Current: 49}
 					}
 					done := in.N
 					if in.N == halfBulk {
@@ -462,6 +468,27 @@ func TestProposals_AnswerFromTheCardWorkFails(t *testing.T) {
 	}
 	if len(h.msgs.msgs) != 2 || h.msgs.msgs[0].Content != "Confirmed: Do 13 things" || !strings.Contains(h.msgs.msgs[1].Content, unfinishedAnswer) {
 		t.Fatalf("thread = %+v", h.msgs.msgs)
+	}
+}
+
+// Work the plan's cap stops made nothing: the offer stays open to confirm
+// once the plan allows it, with no answer sent or recorded.
+func TestProposals_AnswerFromTheCardOverThePlanCap(t *testing.T) {
+	h, store, ran := proposalHarness(t)
+	store.rows = []*models.AssistantProposal{
+		{ID: "capped", ScopeKind: models.AssistantScopeWorkspace, Tool: "bulkThing", Args: models.JSONMap{"n": float64(overCapBulk)},
+			Summary: "Do 18 things", Status: models.ProposalPending, ExpiresAt: time.Now().Add(time.Hour)},
+	}
+	var events []SSEEventKind
+	_, err := h.tools.answer(t.Context(), AnswerRequest{ProposalID: "capped", Confirm: true}, func(k SSEEventKind, _ any) { events = append(events, k) })
+	if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); !ok || qe.Key != "posts_total" {
+		t.Fatalf("err = %v, want the plan's cap", err)
+	}
+	if *ran != 0 || store.rows[0].Status != models.ProposalPending || store.rows[0].Chosen != "" {
+		t.Fatalf("ran = %d, status = %s", *ran, store.rows[0].Status)
+	}
+	if len(events) != 0 || len(h.msgs.msgs) != 0 {
+		t.Fatalf("events = %v, thread = %+v", events, h.msgs.msgs)
 	}
 }
 

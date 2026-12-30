@@ -88,6 +88,46 @@ func TestAdaptPost_OffersEveryAccountWithoutAnAdaptation(t *testing.T) {
 	}
 }
 
+// Pinterest is left out before writing while the original has nothing to
+// pin, and offered with no note once it has an image and a board.
+func TestAdaptPost_PinterestNeedsAnImage(t *testing.T) {
+	f := adaptFixture()
+	f.noMedia()
+	plan, err := toolAdaptPost(f.ctx(t, "a"), AdaptPostInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tgt := range f.adapt.calls[0].in.Targets {
+		if tgt.PlatformID == "pPI" {
+			t.Fatalf("Pinterest was written: %+v", f.adapt.calls[0].in.Targets)
+		}
+	}
+	want := AdaptSkip{PlatformID: "pPI", PlatformName: "Pinterest", SocialAccountID: "pi1", AccountName: "Acme Pins", Code: adaptSkipNoImage}
+	if i := slices.Index(plan.Skipped, want); i < 0 {
+		t.Fatalf("skipped = %+v", plan.Skipped)
+	}
+	card := f.offers.rows[0].Card
+	i := slices.IndexFunc(card.Rows, func(r assistantkit.CardRow) bool { return r.Skip != nil && r.Skip.Code == adaptSkipNoImage })
+	if i < 0 || card.Rows[i].Value != "Pinterest Acme Pins" || card.Rows[i].Note != "has no image on the original yet" {
+		t.Fatalf("card rows = %+v", card.Rows)
+	}
+	if plan.Step == nil || plan.Step.Drafts != 2 {
+		t.Errorf("step = %+v, want 2 drafts", plan.Step)
+	}
+
+	f = adaptFixture()
+	f.attach("o", "image/png")
+	f.campaign.TargetPlatforms[3].Options = &models.CampaignPlatformOptions{DefaultBoards: map[string]string{"pi1": "b1"}}
+	plan, err = toolAdaptPost(f.ctx(t, "a"), AdaptPostInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i = slices.IndexFunc(plan.Targets, func(tgt AdaptTarget) bool { return tgt.PlatformID == "pPI" })
+	if i < 0 || plan.Targets[i].Note != "" {
+		t.Fatalf("targets = %+v", plan.Targets)
+	}
+}
+
 // Named targets: an account off the campaign's platforms is offered when
 // named; one needing a reconnect and a platform switched off are skipped
 // with why.
@@ -251,6 +291,9 @@ func TestCreateAdaptations(t *testing.T) {
 	if n := len(f.events[SSEEventAdaptDraftCreated]); n != 1 {
 		t.Errorf("adapt_draft_created %d times, want once per draft made", n)
 	}
+	if out.Step == nil || out.Step.Drafts != 1 {
+		t.Errorf("step = %+v, want 1 draft", out.Step)
+	}
 	// Only the timeout is worth trying again.
 	retry, _, made, ok := retryAdaptations(in, out)
 	if !ok || len(retry.Drafts) != 1 || retry.Drafts[0].SocialAccountID != "th1" || made != 1 {
@@ -361,6 +404,34 @@ func TestAdaptStillHolds_KeptRows(t *testing.T) {
 		Drafts: in.Drafts[:1], Skipped: in.Skipped, Failed: in.Failed})
 	if err != nil || len(changes) != 0 || !slices.Equal(same.Skipped, in.Skipped) || !slices.Equal(same.Failed, in.Failed) {
 		t.Fatalf("same %+v, changes %+v, err %v", same, changes, err)
+	}
+}
+
+// Pinterest's skip for want of an image stays on a card made afresh while
+// the original still has none, and drops once it has one.
+func TestAdaptStillHolds_NoImageSkip(t *testing.T) {
+	f := adaptFixture()
+	f.noMedia()
+	pin := AdaptSkip{PlatformID: "pPI", PlatformName: "Pinterest", SocialAccountID: "pi1", AccountName: "Acme Pins", Code: adaptSkipNoImage}
+	// X's account has an adaptation already, so the offer is made afresh.
+	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: piece.TextDigest("The launch."),
+		Drafts:  []AdaptDraft{{PlatformID: "pLI", SocialAccountID: "li2", Content: "a"}, {PlatformID: "pX", SocialAccountID: "x1", Content: "b"}},
+		Skipped: []AdaptSkip{pin}}
+	fresh, _, err := adaptStillHolds(f.ctx(t, "o"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(fresh.Skipped, pin) {
+		t.Fatalf("skipped = %+v, want Pinterest still waiting on an image", fresh.Skipped)
+	}
+
+	f.attach("o", "image/jpeg")
+	fresh, _, err = adaptStillHolds(f.ctx(t, "o"), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(fresh.Skipped, func(s AdaptSkip) bool { return s.Code == adaptSkipNoImage }) {
+		t.Fatalf("skipped = %+v, want Pinterest's skip gone once the original has an image", fresh.Skipped)
 	}
 }
 

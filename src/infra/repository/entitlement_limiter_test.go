@@ -87,4 +87,7 @@ func TestEntitlementCountersValidSQL(t *testing.T) {
 	if _, err := repository.NewAssetFileRepository(db).SumSizeBytesInTenant(ctx); err != nil {
 		t.Fatalf("AssetFile SumSizeBytesInTenant: %v", err)
 	}
+	if _, err := repository.NewPostRepository(db).CountCreated(ctx, models.DefaultTenantID); err != nil {
+		t.Fatalf("Post CountCreated: %v", err)
+	}
 }

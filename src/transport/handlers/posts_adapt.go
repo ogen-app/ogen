@@ -80,7 +80,9 @@ func toAdaptTarget(t adapt.Target) adaptTarget { return adaptTarget(t) }
 // @Description  targets, 3 written at a time. A target that fails is listed in failed and
 // @Description  the others go on; one whose account is already in the set is listed as
 // @Description  account_already_in_piece. dry_run proposes the drafts and creates nothing;
-// @Description  drafts creates exactly the given drafts with no writer.
+// @Description  drafts creates exactly the given drafts with no writer. A create that would
+// @Description  pass the plan's posts_total makes nothing and answers 402
+// @Description  {"error":"entitlement_exceeded","feature":"posts_total","limit":N,"current":N}.
 // @Tags         posts
 // @Accept       json
 // @Produce      json
@@ -88,7 +90,7 @@ func toAdaptTarget(t adapt.Target) adaptTarget { return adaptTarget(t) }
 // @Param        id    path      string        true  "Post Sqid"
 // @Param        body  body      adaptRequest  true  "Targets and how"
 // @Success      200   {object}  adaptResponse
-// @Failure      402   {object}  map[string]string  "usage_limit_exceeded"
+// @Failure      402   {object}  map[string]interface{}  "usage_limit_exceeded, or entitlement_exceeded with feature, limit and current"
 // @Failure      404   {object}  map[string]string  "post_not_found"
 // @Failure      409   {object}  map[string]string  "no_targets"
 // @Failure      422   {object}  map[string]interface{}  "too_many_targets, duplicate_target, account_already_in_piece, invalid_platform, invalid_post_type, account_unavailable, invalid_draft, invalid_mode or invalid_schedule; with target"
