@@ -263,7 +263,7 @@ func (r *Relay) cleanup(ctx context.Context) {
 	if _, err := r.db.ExecContext(ctx, `
 		DELETE FROM job_outbox o
 		WHERE o.sent_at < now() - $1 * interval '1 second'
-		  AND NOT (o.dedupe_key LIKE 'journey:%'
+		  AND NOT (COALESCE(o.dedupe_key, '') LIKE 'journey:%'
 		       AND o.sent_at > now() - $2 * interval '1 second'
 		       AND NOT EXISTS (SELECT 1 FROM email_logs l WHERE l.idempotency_key = o.dedupe_key))`,
 		int64(r.cfg.Retention.Seconds()), int64(journeyStepKeep.Seconds())); err != nil {
