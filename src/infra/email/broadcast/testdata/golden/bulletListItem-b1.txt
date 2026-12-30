@@ -1,0 +1,3 @@
+- Scheduled threads keep their order.
+  - Even after a reschedule.
+- The calendar shows the right day.

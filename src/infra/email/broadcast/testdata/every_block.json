@@ -1,0 +1,36 @@
+[
+  {"id": "h1", "type": "heading", "props": {"level": 1, "textAlignment": "left"}, "content": [{"type": "text", "text": "Ogen 9: write once, post everywhere", "styles": {}}], "children": []},
+  {"id": "p1", "type": "paragraph", "props": {"textAlignment": "left", "textColor": "default", "backgroundColor": "default"}, "content": [
+    {"type": "text", "text": "Hi ", "styles": {}},
+    {"type": "field", "props": {"name": "first_name", "fallback": "there"}},
+    {"type": "text", "text": ", here’s what shipped for ", "styles": {}},
+    {"type": "field", "props": {"name": "workspace_name", "fallback": "your workspace"}},
+    {"type": "text", "text": ". The ", "styles": {}},
+    {"type": "text", "text": "biggest", "styles": {"bold": true}},
+    {"type": "text", "text": " one is ", "styles": {}},
+    {"type": "link", "href": "https://getogen.com/sets", "content": [{"type": "text", "text": "content sets", "styles": {"italic": true}}]},
+    {"type": "text", "text": " <b>&</b>", "styles": {"textColor": "muted"}}
+  ], "children": []},
+  {"id": "h2", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Highlights", "styles": {}}], "children": []},
+  {"id": "img", "type": "image", "props": {"url": "https://cdn.sanity.io/images/s5ikqvpd/production/cover.png", "alt": "Three platform versions of one post", "href": "https://getogen.com/en/changelog/ogen-9", "width": "full", "caption": "Content sets", "previewWidth": 512}, "children": []},
+  {"id": "ri1", "type": "releaseItem", "props": {"label": "New", "title": "Content sets", "text": "Write a post once and adapt it for every account.", "href": "https://getogen.com/en/changelog/ogen-9#content-sets", "linkLabel": "Read more", "imageUrl": "https://cdn.sanity.io/images/s5ikqvpd/production/sets.png", "imageAlt": "A set of three posts"}, "children": []},
+  {"id": "ri2", "type": "releaseItem", "props": {"label": "Rolling out", "title": "Pinterest", "text": "Publish pins from your calendar."}, "children": []},
+  {"id": "fh", "type": "featureHighlight", "props": {"imageUrl": "https://img.getogen.com/email/abc.png", "imageAlt": "A thread", "imagePosition": "right", "title": "Threads", "text": "Post a thread to X and Threads.", "buttonLabel": "Try threads", "buttonHref": "https://app.getogen.com/posts?utm_source=x"}, "children": []},
+  {"id": "tc", "type": "twoColumns", "props": {"leftTitle": "Threads", "leftText": "Post a thread.", "leftHref": "https://getogen.com/threads", "rightTitle": "First comment", "rightText": "Schedule it with the post."}, "children": []},
+  {"id": "b1", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Scheduled threads keep their order.", "styles": {}}], "children": [
+    {"id": "b1a", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Even after a reschedule.", "styles": {}}], "children": []}
+  ]},
+  {"id": "b2", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "The calendar shows the right day.", "styles": {}}], "children": []},
+  {"id": "n1", "type": "numberedListItem", "props": {}, "content": [{"type": "text", "text": "Open Ogen", "styles": {}}], "children": []},
+  {"id": "n2", "type": "numberedListItem", "props": {}, "content": [{"type": "text", "text": "Make a set", "styles": {}}], "children": []},
+  {"id": "q", "type": "quote", "props": {}, "content": [{"type": "text", "text": "It saves me an hour a day.", "styles": {}}], "children": []},
+  {"id": "promo", "type": "promoCode", "props": {"intro": "3 months of Pro, on us", "code": "PRO3FREE", "expiresOn": "2027-01-31"}, "children": []},
+  {"id": "old", "type": "promoCode", "props": {"code": "GONE", "expiresOn": "2026-01-01"}, "children": []},
+  {"id": "ev", "type": "event", "props": {"title": "Webinar: planning Q1 content", "start": "2027-01-14T15:00", "timeZone": "Europe/Berlin", "place": "online", "href": "https://getogen.com/webinar", "buttonLabel": "Save a seat"}, "children": []},
+  {"id": "d", "type": "divider", "props": {"color": "rule"}, "children": []},
+  {"id": "s", "type": "spacer", "props": {"size": 16}, "children": []},
+  {"id": "btn", "type": "button", "props": {"label": "Read the release", "href": "https://getogen.com/en/changelog/ogen-9", "variant": "filled", "align": "center", "fullWidthOnPhones": true}, "children": []},
+  {"id": "btn2", "type": "button", "props": {"label": "Reply", "href": "mailto:hello@getogen.com", "variant": "link"}, "children": []},
+  {"id": "p2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Thanks for building with us,\nThe Ogen team", "styles": {}}], "children": []},
+  {"id": "end", "type": "paragraph", "props": {}, "content": [], "children": []}
+]
