@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -138,6 +139,8 @@ func (s *Service) members(ctx context.Context, posts []repository.PieceMemberPos
 		if r, ok := rows[p.ID]; ok {
 			m.Metrics = metricsOf(r)
 			m.Account.ID, m.Account.Username = AccountRef(&r)
+			// A row that names no account is the post's own social account's.
+			m.Account.ID = cmp.Or(m.Account.ID, p.SocialAccountID)
 		}
 		out[i] = m
 	}

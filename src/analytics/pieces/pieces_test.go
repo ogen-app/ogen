@@ -46,7 +46,7 @@ func TestRowAndState(t *testing.T) {
 	ready := member("a", "li", 1, nil, 10)
 	ready.Baseline = "insufficient_history"
 	r := Row(ready)
-	if r.MetricsState != StateReady || *r.Reactions != 10 || *r.LinkClicks != 3 || *r.Engagements != 12 ||
+	if r.MetricsState != StateReady || *r.Reactions != 10 || *r.LinkClicks != 3 || *r.Engagements != 12 || *r.Interactions != 15 ||
 		r.EngagementRate == nil || r.AgainstTypical != nil || r.Direction != nil || *r.Baseline != "insufficient_history" {
 		t.Errorf("ready row = %+v", r)
 	}
@@ -68,7 +68,7 @@ func TestRowAndState(t *testing.T) {
 	awaiting := Member{PostID: "c", Tracked: true}
 	untracked := Member{PostID: "d"}
 	for m, want := range map[*Member]string{&awaiting: StateAwaiting, &untracked: StateNotTracked} {
-		if r := Row(*m); r.MetricsState != want || r.Reactions != nil || r.SeenBy != nil || r.Baseline != nil {
+		if r := Row(*m); r.MetricsState != want || r.Reactions != nil || r.Interactions != nil || r.SeenBy != nil || r.Baseline != nil {
 			t.Errorf("%s row = %+v", m.PostID, r)
 		}
 	}
@@ -81,7 +81,7 @@ func TestSumAndBest(t *testing.T) {
 		member("none", "x", 3, nil, 500),
 		{PostID: "awaiting", Tracked: true},
 	}
-	if got := Sum(members); got != (Totals{Reactions: 601, Comments: 3, Shares: 3, LinkClicks: 9, Engagements: 607}) {
+	if got := Sum(members); got != (Totals{Reactions: 601, Comments: 3, Shares: 3, LinkClicks: 9, Engagements: 607, Interactions: 616}) {
 		t.Errorf("totals = %+v", got)
 	}
 	if b := Best(members); b == nil || b.PostID != "high" {
@@ -92,13 +92,61 @@ func TestSumAndBest(t *testing.T) {
 	if b := Best(near); b.PostID != "higher" {
 		t.Errorf("best of 1.196 and 1.204 = %s, want higher", b.PostID)
 	}
-	// Without multiples: the most engagements, then the earliest.
+	// Without multiples: the most interactions, then the earliest.
 	noBase := []Member{member("a", "li", 2, nil, 5), member("b", "th", 1, nil, 9), member("c", "x", 3, nil, 9)}
 	if b := Best(noBase); b.PostID != "b" {
 		t.Errorf("best without baselines = %s, want b", b.PostID)
 	}
+	// Link clicks count: fewer likes but more clicks does better.
+	clicked := member("clicked", "x", 3, nil, 7)
+	clicked.Metrics.Clicks = 10
+	if b := Best(append(noBase, clicked)); b.PostID != "clicked" {
+		t.Errorf("best with clicks = %s, want clicked", b.PostID)
+	}
 	if b := Best([]Member{{PostID: "x", Tracked: true}}); b != nil {
 		t.Errorf("best with no figures = %v", b)
+	}
+}
+
+// TestInteractionsMockup is the approved mockup's message: its rows' interactions add up
+// to the tile's 1,833, and engagements stay likes + comments + shares.
+func TestInteractionsMockup(t *testing.T) {
+	counts := map[string][4]int{ // reactions, comments, shares, link clicks
+		"li": {640, 44, 36, 100}, "fb": {300, 20, 50, 90}, "th": {150, 12, 25, 40}, "x": {120, 10, 20, 52}, "ig": {74, 10, 10, 30},
+	}
+	var members []Member
+	rows := 0
+	for platform, c := range counts {
+		m := Member{PostID: "p_" + platform, PlatformID: platform,
+			Metrics: &Metrics{Reach: 1000, Likes: c[0], Comments: c[1], Shares: c[2], Clicks: c[3]}}
+		members = append(members, m)
+		rows += *Row(m).Interactions
+	}
+	if r := Row(members[slices.IndexFunc(members, func(m Member) bool { return m.PlatformID == "li" })]); *r.Interactions != 820 || *r.Engagements != 720 {
+		t.Errorf("li row = %d interactions, %d engagements; want 820, 720", *r.Interactions, *r.Engagements)
+	}
+	want := Totals{Reactions: 1284, Comments: 96, Shares: 141, LinkClicks: 312, Engagements: 1521, Interactions: 1833}
+	if got := Sum(members); got != want || rows != want.Interactions {
+		t.Errorf("totals = %+v, rows add up to %d; want %+v", got, rows, want)
+	}
+	msg := Message{PieceID: "s", PostID: "p_li", Members: members}
+	if row := BuildMessages([]Message{msg}, 5).Best[0]; row.Interactions != 1833 || row.Engagements != 1521 {
+		t.Errorf("message row = %d interactions, %d engagements", row.Interactions, row.Engagements)
+	}
+}
+
+// TestBuildMessagesRanksOnInteractions: link clicks can lift a message over
+// one with more likes.
+func TestBuildMessagesRanksOnInteractions(t *testing.T) {
+	liked := member("liked", "li", 1, nil, 50) // 52 engagements, 55 interactions
+	clicked := member("clicked", "li", 1, nil, 40)
+	clicked.Metrics.Clicks = 20 // 42 engagements, 62 interactions
+	res := BuildMessages([]Message{
+		{PostID: "liked", Date: liked.PublishedAt, Members: []Member{liked}},
+		{PostID: "clicked", Date: clicked.PublishedAt, Members: []Member{clicked}},
+	}, 1)
+	if top := res.Best[0]; top.PostID != "clicked" || top.Interactions != 62 || top.Engagements != 42 {
+		t.Errorf("top = %+v, want clicked on 62 interactions", top)
 	}
 }
 
@@ -130,7 +178,7 @@ func TestBuildMessages(t *testing.T) {
 		t.Errorf("worst = %v", got)
 	}
 	set := res.Worst[0]
-	if set.PieceID == nil || *set.PieceID != "s1" || set.Engagements != 34 || !slices.Equal(set.Platforms, []string{"li", "th"}) ||
+	if set.PieceID == nil || *set.PieceID != "s1" || set.Engagements != 34 || set.Interactions != 40 || !slices.Equal(set.Platforms, []string{"li", "th"}) ||
 		*set.BestPlatformID != "li" || set.CampaignID != "c1" {
 		t.Errorf("set row = %+v", set)
 	}

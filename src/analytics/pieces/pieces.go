@@ -67,8 +67,11 @@ type Metrics struct {
 	LastCheckedAt  time.Time
 }
 
-// Engagements are interactions: likes + comments + shares.
+// Engagements are likes + comments + shares, the board by post's measure.
 func (m Metrics) Engagements() int { return m.Likes + m.Comments + m.Shares }
+
+// Interactions are a message's measure: engagements plus link clicks.
+func (m Metrics) Interactions() int { return m.Engagements() + m.Clicks }
 
 func (m Metrics) audience(metric string) int {
 	switch metric {
@@ -124,7 +127,8 @@ type Member struct {
 	// ReachStillAccruing reports that it is too young for its reach to have
 	// settled, as the board by post says.
 	ReachStillAccruing bool
-	// Account is its account as the board by post labels it.
+	// Account is its account as the board by post labels it, or its social
+	// account when its analytics row names none.
 	Account performers.Account
 }
 
@@ -162,7 +166,9 @@ type PostRow struct {
 	Shares          *int      `json:"shares"`
 	LinkClicks      *int      `json:"link_clicks"`
 	Engagements     *int      `json:"engagements"`
-	// EngagementRate is interactions ÷ that platform's reach; null when it
+	// Interactions are reactions + comments + shares + link clicks.
+	Interactions *int `json:"interactions"`
+	// EngagementRate is engagements ÷ that platform's reach; null when it
 	// reached no one.
 	EngagementRate *float64 `json:"engagement_rate"`
 	AgainstTypical *float64 `json:"against_typical"`
@@ -183,7 +189,7 @@ func Row(m Member) PostRow {
 	seen := SeenByOf(m.PlatformSlug, mt)
 	r.SeenBy = &seen
 	r.Reactions, r.Comments, r.Shares = new(mt.Likes), new(mt.Comments), new(mt.Shares)
-	r.LinkClicks, r.Engagements = new(mt.Clicks), new(mt.Engagements())
+	r.LinkClicks, r.Engagements, r.Interactions = new(mt.Clicks), new(mt.Engagements()), new(mt.Interactions())
 	if mt.Reach > 0 {
 		r.EngagementRate = new(mt.EngagementRate)
 	}
@@ -209,6 +215,8 @@ type Totals struct {
 	Shares      int `json:"shares"`
 	LinkClicks  int `json:"link_clicks"`
 	Engagements int `json:"engagements"`
+	// Interactions are reactions + comments + shares + link clicks.
+	Interactions int `json:"interactions"`
 }
 
 // Sum adds up the counts of members with figures.
@@ -223,12 +231,13 @@ func Sum(members []Member) Totals {
 		t.Shares += m.Metrics.Shares
 		t.LinkClicks += m.Metrics.Clicks
 		t.Engagements += m.Metrics.Engagements()
+		t.Interactions += m.Metrics.Interactions()
 	}
 	return t
 }
 
 // Best is the member that did best against its usual: the highest
-// against_typical, those without one after; then the most engagements, then
+// against_typical, those without one after; then the most interactions, then
 // the earliest published. Nil when no member has figures.
 func Best(members []Member) *Member {
 	var best *Member
@@ -250,8 +259,8 @@ func better(a, b *Member) bool {
 	case a.AgainstTypical != nil && *a.AgainstTypical != *b.AgainstTypical:
 		return *a.AgainstTypical > *b.AgainstTypical
 	}
-	if ea, eb := a.Metrics.Engagements(), b.Metrics.Engagements(); ea != eb {
-		return ea > eb
+	if ia, ib := a.Metrics.Interactions(), b.Metrics.Interactions(); ia != ib {
+		return ia > ib
 	}
 	return a.PublishedAt.Before(b.PublishedAt)
 }

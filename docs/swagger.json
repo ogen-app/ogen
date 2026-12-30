@@ -810,7 +810,7 @@
                     },
                     {
                         "type": "string",
-                        "description": "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions, dated by the original (by is then ignored); a message of one counted post also carries that post's account, reach and reach_still_accruing as group=post gives them",
+                        "description": "post (default) ranks each post; message ranks a set and its adaptations as one row on summed interactions (reactions + comments + shares + link clicks; engagements stays likes + comments + shares), dated by the original (by is then ignored); a message of one counted post also carries that post's account (from its social account when its analytics name none), reach and reach_still_accruing as group=post gives them",
                         "name": "group",
                         "in": "query"
                     }
@@ -860,7 +860,7 @@
                         "CookieAuth": []
                     }
                 ],
-                "description": "Each published post of a set side by side: its platform's own audience figure\n(seen_by, never summed), its counts, engagement rate and how it did against\nits platform's usual (engagement-rate basis), with the counts summed over the\nset and the post that did best.",
+                "description": "Each published post of a set side by side: its platform's own audience figure\n(seen_by, never summed), its counts, engagement rate and how it did against\nits platform's usual (engagement-rate basis), with the counts summed over the\nset and the post that did best. interactions = reactions + comments + shares +\nlink clicks; engagements = reactions + comments + shares.",
                 "produces": [
                     "application/json"
                 ],
