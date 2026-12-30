@@ -32,6 +32,9 @@ const (
 	EmailLogLeft               EmailLogStatus = "left"
 	EmailLogSkippedJourneyOff  EmailLogStatus = "skipped_journey_off"
 	EmailLogSkippedStepRemoved EmailLogStatus = "skipped_step_removed"
+	// EmailLogSkippedStopped is a broadcast email whose broadcast was stopped
+	// before it went out.
+	EmailLogSkippedStopped EmailLogStatus = "skipped_stopped"
 	// EmailLogDelivered / EmailLogOpened / EmailLogClicked are the positive
 	// delivery-lifecycle states written by the Resend webhook as
 	// email.delivered / email.opened / email.clicked events arrive.
@@ -64,7 +67,7 @@ func (s EmailLogStatus) Rank() int {
 	case EmailLogClicked:
 		return 5
 	case EmailLogSkippedDisabled, EmailLogSkippedSuppressed, EmailLogSkippedTopicOff, EmailLogSkippedUnconfirmed,
-		EmailLogSkippedRule, EmailLogLeft, EmailLogSkippedJourneyOff, EmailLogSkippedStepRemoved:
+		EmailLogSkippedRule, EmailLogLeft, EmailLogSkippedJourneyOff, EmailLogSkippedStepRemoved, EmailLogSkippedStopped:
 		return 6
 	case EmailLogFailed:
 		return 7
@@ -120,6 +123,9 @@ type EmailLog struct {
 	// and the step uid it was sent for.
 	JourneyID   string `bun:"journey_id,nullzero"   json:"journey_id,omitempty"`
 	JourneyStep string `bun:"journey_step,nullzero" json:"journey_step,omitempty"`
+	// BroadcastID is set on a broadcast's own emails; its test sends carry
+	// none.
+	BroadcastID string `bun:"broadcast_id,nullzero" json:"broadcast_id,omitempty"`
 
 	// CON-298 engagement rollup, denormalised from email_events for cheap list
 	// queries. LastEvent/LastEventAt track the most recent event of any type;

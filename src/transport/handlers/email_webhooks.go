@@ -109,6 +109,10 @@ type resendEvent struct {
 		Cc          []string `json:"cc"`
 		Bcc         []string `json:"bcc"`
 		ReceivedFor []string `json:"received_for"`
+		// Click is set on email.clicked: the link that was clicked.
+		Click struct {
+			Link string `json:"link"`
+		} `json:"click"`
 	} `json:"data"`
 }
 
@@ -164,22 +168,22 @@ func (h *ResendWebhookHandler) Handle(c *fiber.Ctx) error {
 	case "email.bounced":
 		sideErr = errors.Join(
 			h.suppressAll(ctx, evt.Data.To, models.EmailSuppressionReasonBounce),
-			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventBounced, occurredAt),
+			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventBounced, occurredAt, nil),
 			h.connectInviteBounced(ctx, evt.Data.EmailID, occurredAt),
 		)
 	case "email.complained":
 		sideErr = errors.Join(
 			h.suppressAll(ctx, evt.Data.To, models.EmailSuppressionReasonComplaint),
-			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventComplained, occurredAt),
+			h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventComplained, occurredAt, nil),
 		)
 	case "email.delivered":
-		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventDelivered, occurredAt)
+		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventDelivered, occurredAt, nil)
 	case "email.opened":
-		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventOpened, occurredAt)
+		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventOpened, occurredAt, nil)
 	case "email.clicked":
-		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventClicked, occurredAt)
+		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventClicked, occurredAt, clickMetadata(evt.Data.Click.Link))
 	case "email.delivery_delayed":
-		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventDelayed, occurredAt)
+		sideErr = h.recordEvent(ctx, evt.Data.EmailID, svixID, models.EmailEventDelayed, occurredAt, nil)
 	case "email.received":
 		sideErr = h.receiptReceived(ctx, evt.Data.EmailID, slices.Concat(evt.Data.To, evt.Data.Cc, evt.Data.Bcc, evt.Data.ReceivedFor))
 	default:
@@ -235,7 +239,7 @@ func (h *ResendWebhookHandler) suppressAll(ctx context.Context, addrs []string, 
 // not an error (returns nil, so a webhook for a pruned/foreign message can't
 // cause a retry storm); only a real persistence failure is returned, blocking
 // the ack so Resend retries. Ingestion is idempotent on svix_id.
-func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageID, svixID string, typ models.EmailEventType, occurredAt time.Time) error {
+func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageID, svixID string, typ models.EmailEventType, occurredAt time.Time, metadata map[string]any) error {
 	if providerMessageID == "" || h.logs == nil || h.events == nil {
 		return nil
 	}
@@ -258,6 +262,7 @@ func (h *ResendWebhookHandler) recordEvent(ctx context.Context, providerMessageI
 		Type:              typ,
 		OccurredAt:        occurredAt,
 		SvixID:            svixID,
+		Metadata:          metadata,
 	}); err != nil {
 		slog.WarnContext(ctx, "email_event record failed", logging.AttrComponent, "handlers.resend_webhook", logging.AttrError, err)
 		return err
@@ -368,4 +373,13 @@ func verifySvixSignature(secret, id, timestamp, signatureHeader string, body []b
 		}
 	}
 	return errInvalidSignature
+}
+
+// clickMetadata keeps the clicked link, which a broadcast's report counts
+// clicks by.
+func clickMetadata(link string) map[string]any {
+	if link == "" {
+		return nil
+	}
+	return map[string]any{"link": link}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -323,3 +324,50 @@ func (r *emailContactRepository) Confirm(ctx context.Context, id, address string
 
 // importChunk bounds the rows one import statement carries.
 const importChunk = 1000
+
+// BroadcastReach is who an audience reaches as a topic. Each contact counts
+// once, under the first reason that keeps them out: suppressed, then
+// unconfirmed, then the topic off.
+type BroadcastReach struct {
+	Total       int `bun:"total"`
+	Reachable   int `bun:"reachable"`
+	Suppressed  int `bun:"suppressed"`
+	Unconfirmed int `bun:"unconfirmed"`
+	TopicOff    int `bun:"topic_off"`
+}
+
+// suppressedSQL is whether the contact's address is suppressed at all.
+const suppressedSQL = `EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email = ec.email)`
+
+func (r *emailContactRepository) BroadcastReach(ctx context.Context, audienceID, topic string) (BroadcastReach, error) {
+	var out BroadcastReach
+	w, err := r.where(ctx, ContactQuery{AudienceID: audienceID})
+	if err != nil {
+		return out, err
+	}
+	err = r.db.NewRaw(`SELECT count(*) AS total,
+		count(*) FILTER (WHERE `+suppressedSQL+`) AS suppressed,
+		count(*) FILTER (WHERE NOT `+suppressedSQL+` AND ec.confirmed_at IS NULL) AS unconfirmed,
+		count(*) FILTER (WHERE `+reachableSQL+` AND NOT COALESCE(t.archived_at IS NULL AND `+topicOnSQL+`, FALSE)) AS topic_off,
+		count(*) FILTER (WHERE `+reachableSQL+` AND COALESCE(t.archived_at IS NULL AND `+topicOnSQL+`, FALSE)) AS reachable
+		FROM email_contacts ec LEFT JOIN email_topics t ON t.key = ? WHERE `+w.sql, append([]any{topic}, w.args...)...).Scan(ctx, &out)
+	return out, err
+}
+
+func (r *emailContactRepository) ReachableIDs(ctx context.Context, audienceID, topic, after string, limit int) ([]string, error) {
+	if audienceID == "" || topic == "" {
+		return nil, nil
+	}
+	w, err := r.where(ctx, ContactQuery{AudienceID: audienceID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil // the audience was deleted: it reaches nobody
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	err = r.db.NewRaw(`SELECT ec.id FROM email_contacts ec JOIN email_topics t ON t.key = ? AND t.archived_at IS NULL
+		WHERE `+w.sql+` AND `+reachableSQL+` AND `+topicOnSQL+` AND ec.id > ? ORDER BY ec.id LIMIT ?`,
+		append(append([]any{topic}, w.args...), after, limit)...).Scan(ctx, &ids)
+	return ids, err
+}
