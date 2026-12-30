@@ -156,9 +156,8 @@ func (r *emailContactRepository) Count(ctx context.Context, q ContactQuery) (Con
 	if err != nil {
 		return ContactCounts{}, err
 	}
-	out := ContactCounts{Reach: map[string]int{}}
-	if err := r.db.NewSelect().TableExpr("email_contacts AS ec").ColumnExpr("count(*)").
-		Where(w.sql, w.args...).Scan(ctx, &out.Total); err != nil {
+	var out ContactCounts
+	if out.Total, err = r.total(ctx, w); err != nil {
 		return out, err
 	}
 	if err := r.db.NewSelect().TableExpr("email_contacts AS ec").
@@ -168,17 +167,47 @@ func (r *emailContactRepository) Count(ctx context.Context, q ContactQuery) (Con
 		Where(w.sql, w.args...).Scan(ctx, &out.Workspaces); err != nil {
 		return out, err
 	}
-	var reach []struct {
+	out.Reach, err = r.reach(ctx, w)
+	return out, err
+}
+
+func (r *emailContactRepository) Total(ctx context.Context, q ContactQuery) (int, error) {
+	w, err := r.where(ctx, q)
+	if err != nil {
+		return 0, err
+	}
+	return r.total(ctx, w)
+}
+
+func (r *emailContactRepository) Reach(ctx context.Context, q ContactQuery) (map[string]int, error) {
+	w, err := r.where(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return r.reach(ctx, w)
+}
+
+func (r *emailContactRepository) total(ctx context.Context, w sqlPart) (int, error) {
+	var n int
+	err := r.db.NewSelect().TableExpr("email_contacts AS ec").ColumnExpr("count(*)").
+		Where(w.sql, w.args...).Scan(ctx, &n)
+	return n, err
+}
+
+// reach counts the contacts w selects that each active topic reaches.
+func (r *emailContactRepository) reach(ctx context.Context, w sqlPart) (map[string]int, error) {
+	var rows []struct {
 		Key string `bun:"key"`
 		N   int    `bun:"n"`
 	}
 	if err := r.db.NewRaw(`SELECT t.key, count(ec.id) AS n FROM email_topics t
 		LEFT JOIN email_contacts ec ON `+w.sql+` AND `+reachableSQL+` AND `+topicOnSQL+`
-		WHERE t.archived_at IS NULL GROUP BY t.key`, w.args...).Scan(ctx, &reach); err != nil {
-		return out, err
+		WHERE t.archived_at IS NULL GROUP BY t.key`, w.args...).Scan(ctx, &rows); err != nil {
+		return nil, err
 	}
-	for _, rc := range reach {
-		out.Reach[rc.Key] = rc.N
+	out := make(map[string]int, len(rows))
+	for _, rc := range rows {
+		out[rc.Key] = rc.N
 	}
 	return out, nil
 }

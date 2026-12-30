@@ -226,15 +226,25 @@ func (s *marketingAdminService) ListTopics(ctx context.Context, _ *emailv1.ListT
 	if err != nil {
 		return nil, s.internal(ctx, "list topics", err)
 	}
-	counts, err := s.d.Contacts.Count(ctx, repository.ContactQuery{})
+	reach, err := s.d.Contacts.Reach(ctx, repository.ContactQuery{})
 	if err != nil {
 		return nil, s.internal(ctx, "topic reach", err)
 	}
 	out := &emailv1.ListTopicsResponse{}
 	for i := range topics {
-		out.Topics = append(out.Topics, topicProto(&topics[i], counts.Reach[topics[i].Key]))
+		out.Topics = append(out.Topics, topicProto(&topics[i], reach[topics[i].Key]))
 	}
 	return out, nil
+}
+
+// topicWithReach is a saved topic with the contacts it reaches now; an
+// archived topic reaches none.
+func (s *marketingAdminService) topicWithReach(ctx context.Context, t *models.EmailTopic) (*emailv1.Topic, error) {
+	reach, err := s.d.Contacts.Reach(ctx, repository.ContactQuery{})
+	if err != nil {
+		return nil, s.internal(ctx, "topic reach", err)
+	}
+	return topicProto(t, reach[t.Key]), nil
 }
 
 // topicKeyPattern is a topic key: a lowercase letter, then letters, digits
@@ -255,7 +265,11 @@ func (s *marketingAdminService) CreateTopic(ctx context.Context, req *emailv1.Cr
 		}
 		return nil, s.internal(ctx, "create topic", err)
 	}
-	return &emailv1.CreateTopicResponse{Topic: topicProto(t, 0)}, nil
+	p, err := s.topicWithReach(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return &emailv1.CreateTopicResponse{Topic: p}, nil
 }
 
 func (s *marketingAdminService) UpdateTopic(ctx context.Context, req *emailv1.UpdateTopicRequest) (*emailv1.UpdateTopicResponse, error) {
@@ -270,7 +284,11 @@ func (s *marketingAdminService) UpdateTopic(ctx context.Context, req *emailv1.Up
 	if err := s.d.Topics.Update(ctx, t); err != nil {
 		return nil, s.notFoundOr(ctx, "update topic", err, "topic not found")
 	}
-	return &emailv1.UpdateTopicResponse{Topic: topicProto(t, 0)}, nil
+	p, err := s.topicWithReach(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	return &emailv1.UpdateTopicResponse{Topic: p}, nil
 }
 
 func (s *marketingAdminService) ArchiveTopic(ctx context.Context, req *emailv1.ArchiveTopicRequest) (*emailv1.ArchiveTopicResponse, error) {
@@ -467,11 +485,11 @@ func (s *marketingAdminService) PreviewAudience(ctx context.Context, req *emailv
 }
 
 func (s *marketingAdminService) audienceWithCount(ctx context.Context, a *models.EmailAudience) (*emailv1.Audience, error) {
-	counts, err := s.d.Contacts.Count(ctx, repository.ContactQuery{AudienceID: a.ID})
+	total, err := s.d.Contacts.Total(ctx, repository.ContactQuery{AudienceID: a.ID})
 	if err != nil {
 		return nil, s.queryErr(ctx, "count audience", err)
 	}
-	return audienceProto(a, counts.Total), nil
+	return audienceProto(a, total), nil
 }
 
 // --- Import ------------------------------------------------------------------

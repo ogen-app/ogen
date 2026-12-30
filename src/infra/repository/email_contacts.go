@@ -47,6 +47,10 @@ type EmailContactRepository interface {
 	// Count counts what q selects (paging ignored), its workspaces and its
 	// reach per active topic.
 	Count(ctx context.Context, q ContactQuery) (ContactCounts, error)
+	// Total is Count's total alone.
+	Total(ctx context.Context, q ContactQuery) (int, error)
+	// Reach is Count's reach per active topic alone.
+	Reach(ctx context.Context, q ContactQuery) (map[string]int, error)
 	// Workspaces lists each account's memberships.
 	Workspaces(ctx context.Context, accountIDs []string) (map[string][]ContactWorkspace, error)
 
