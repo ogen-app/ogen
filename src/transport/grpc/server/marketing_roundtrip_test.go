@@ -206,6 +206,27 @@ func TestMarketingAdminTopics(t *testing.T) {
 	}
 	_, err = cli.ArchiveTopic(ctx, &emailv1.ArchiveTopicRequest{Key: "nope"})
 	wantCode(t, "archive unknown", err, codes.NotFound)
+
+	// A saved topic carries the reach the list shows: a new topic that
+	// subscribes new contacts already reaches those who haven't chosen it.
+	first := list.Topics[0]
+	saved, err := cli.UpdateTopic(ctx, &emailv1.UpdateTopicRequest{Key: first.Key, Name: first.Name, Description: first.Description, Position: first.Position})
+	if err != nil || saved.Topic.Reach != first.Reach {
+		t.Fatalf("update reach = %+v, %v; want %d", saved, err, first.Reach)
+	}
+	launches, err := cli.CreateTopic(ctx, &emailv1.CreateTopicRequest{Key: "launches", Name: "Launches", SubscribeNew: true})
+	if err != nil || launches.Topic.Reach == 0 {
+		t.Fatalf("create reach = %+v, %v", launches, err)
+	}
+	relisted, err := cli.ListTopics(ctx, &emailv1.ListTopicsRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tp := range relisted.Topics {
+		if tp.Key == "launches" && tp.Reach != launches.Topic.Reach {
+			t.Fatalf("listed reach %d, created reach %d", tp.Reach, launches.Topic.Reach)
+		}
+	}
 }
 
 func TestMarketingAdminAudiences(t *testing.T) {
