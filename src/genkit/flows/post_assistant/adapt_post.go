@@ -539,11 +539,11 @@ func adaptStillHolds(ctx context.Context, in CreateAdaptationsInput) (CreateAdap
 	for _, d := range in.Drafts {
 		name := platformName(st.platforms, d.PlatformID)
 		switch {
+		case d.SocialAccountID != "" && !slices.ContainsFunc(accounts, func(a models.SocialAccount) bool { return a.ID == d.SocialAccountID }):
+			changes = append(changes, assistantkit.Change{Reason: "the " + name + " account was disconnected", Code: assistantkit.ChangeOther, Item: "post", Count: 1})
 		case taken[piece.AccountKey(d.SocialAccountID, d.PlatformID)]:
 			changes = append(changes, assistantkit.Change{Reason: "the " + name + " account got an adaptation meanwhile", Code: assistantkit.ChangeOther, Item: "post", Count: 1})
 			joined = append(joined, d)
-		case d.SocialAccountID != "" && !slices.ContainsFunc(accounts, func(a models.SocialAccount) bool { return a.ID == d.SocialAccountID }):
-			changes = append(changes, assistantkit.Change{Reason: "the " + name + " account was disconnected", Code: assistantkit.ChangeOther, Item: "post", Count: 1})
 		default:
 			fresh.Drafts = append(fresh.Drafts, d)
 		}

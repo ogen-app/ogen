@@ -345,6 +345,17 @@ func TestAdaptStillHolds_KeptRows(t *testing.T) {
 		t.Errorf("fresh card's kept rows = %v", kept)
 	}
 
+	// An account that got an adaptation and was then disconnected is gone,
+	// not a skip with no name.
+	f.accounts.active = slices.DeleteFunc(f.accounts.active, func(a models.SocialAccount) bool { return a.ID == "x1" })
+	fresh, changes, err := adaptStillHolds(ctx, in)
+	if err != nil || slices.ContainsFunc(fresh.Skipped, func(s AdaptSkip) bool { return s.SocialAccountID == "x1" }) {
+		t.Fatalf("skipped %+v, err %v", fresh.Skipped, err)
+	}
+	if !slices.ContainsFunc(changes, func(c assistantkit.Change) bool { return c.Reason == "the X account was disconnected" }) {
+		t.Errorf("changes = %+v", changes)
+	}
+
 	// Nothing changed: the offer stands as it was, kept rows and all.
 	same, changes, err := adaptStillHolds(ctx, CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: in.SourceDigest,
 		Drafts: in.Drafts[:1], Skipped: in.Skipped, Failed: in.Failed})
