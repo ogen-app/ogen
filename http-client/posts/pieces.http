@@ -104,7 +104,12 @@ Content-Type: application/json
 }
 
 ### What changed in the original  [protected]
-# 409 not_behind while the adaptation is in step.
+# 409 not_behind while the adaptation is in step. changed_by is the member who
+# last changed the original's text (null when unknown); each run's paragraph is
+# where its new lines start in the original, 1-based (null for a removal):
+# {"from_version_id": "…", "to_version_id": null,
+#  "changed_by": {"id": "…", "name": "Marta Kovalenko"},
+#  "diff": [{"before": [], "after": ["What replaced them…"], "paragraph": 2}]}
 GET {{baseUrl}}/api/posts/{{adaptationId}}/original-diff
 Accept: application/json
 

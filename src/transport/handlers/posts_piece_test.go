@@ -418,16 +418,25 @@ var _ = Describe("sets: clone with link, read, link, unlink, original, suggestio
 		var diff struct {
 			FromVersionID string  `json:"from_version_id"`
 			ToVersionID   *string `json:"to_version_id"`
-			Diff          []struct {
-				Before []string `json:"before"`
-				After  []string `json:"after"`
+			ChangedBy     *struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"changed_by"`
+			Diff []struct {
+				Before    []string `json:"before"`
+				After     []string `json:"after"`
+				Paragraph *int     `json:"paragraph"`
 			} `json:"diff"`
 		}
 		decode(resp, &diff)
 		Expect(diff.FromVersionID).NotTo(BeEmpty())
 		Expect(diff.ToVersionID).To(BeNil())
+		Expect(diff.ChangedBy).NotTo(BeNil())
+		Expect(diff.ChangedBy.ID).To(Equal(userID))
+		Expect(diff.ChangedBy.Name).To(Equal("Setter"))
 		Expect(diff.Diff).To(HaveLen(1))
 		Expect(diff.Diff[0].After).To(Equal([]string{"A new body"}))
+		Expect(diff.Diff[0].Paragraph).To(HaveValue(Equal(1)))
 
 		resp = call("POST", "/api/posts/"+a.ID+"/carry-over", nil)
 		Expect(resp.StatusCode).To(Equal(fiber.StatusOK))

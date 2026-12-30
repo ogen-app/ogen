@@ -65,20 +65,35 @@ func rejectDrift(c *fiber.Ctx, err error) error {
 type lineChange struct {
 	Before []string `json:"before"`
 	After  []string `json:"after"`
+	// Paragraph is the 1-based paragraph (a run of non-blank lines) of the
+	// original's current text where After starts; null for lines removed
+	// and for a text too long to compare by lines.
+	Paragraph *int `json:"paragraph" extensions:"x-nullable"`
+}
+
+// diffAuthor is the member who last changed the original's text.
+type diffAuthor struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 type originalDiffResponse struct {
 	FromVersionID string `json:"from_version_id"`
 	// ToVersionID is the original's latest version when it holds its current
 	// text; null otherwise.
-	ToVersionID *string      `json:"to_version_id" extensions:"x-nullable"`
-	Diff        []lineChange `json:"diff"`
+	ToVersionID *string `json:"to_version_id" extensions:"x-nullable"`
+	// ChangedBy is the member who last changed the original's text; null
+	// when none is known or they were removed from the workspace.
+	ChangedBy *diffAuthor  `json:"changed_by" extensions:"x-nullable"`
+	Diff      []lineChange `json:"diff"`
 }
 
 // OriginalDiff godoc
 // @Summary      What changed in the original
 // @Description  Every change of the original's text since the version this adaptation was
-// @Description  made from, as runs of lines before and after. Writes nothing.
+// @Description  made from, as runs of lines before and after, each with the paragraph of the
+// @Description  original it starts at, and the member who last changed the text. Writes
+// @Description  nothing.
 // @Tags         posts
 // @Produce      json
 // @Security     CookieAuth
@@ -98,7 +113,10 @@ func (h *PostsHandler) OriginalDiff(c *fiber.Ctx) error {
 	}
 	out := originalDiffResponse{FromVersionID: d.FromVersionID, ToVersionID: d.ToVersionID, Diff: make([]lineChange, len(d.Changes))}
 	for i, ch := range d.Changes {
-		out.Diff[i] = lineChange(ch)
+		out.Diff[i] = lineChange{Before: ch.Before, After: ch.After, Paragraph: ch.Paragraph}
+	}
+	if d.ChangedBy != nil {
+		out.ChangedBy = &diffAuthor{ID: d.ChangedBy.UserID, Name: d.ChangedBy.Name}
 	}
 	return c.JSON(out)
 }

@@ -14752,7 +14752,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Every change of the original's text since the version this adaptation was\nmade from, as runs of lines before and after. Writes nothing.",
+                "description": "Every change of the original's text since the version this adaptation was\nmade from, as runs of lines before and after, each with the paragraph of the\noriginal it starts at, and the member who last changed the text. Writes\nnothing.",
                 "produces": [
                     "application/json"
                 ],
@@ -22272,6 +22272,17 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.diffAuthor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
         "handlers.distillAnswerBody": {
             "type": "object",
             "properties": {
@@ -23236,6 +23247,11 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "paragraph": {
+                    "description": "Paragraph is the 1-based paragraph (a run of non-blank lines) of the\noriginal's current text where After starts; null for lines removed\nand for a text too long to compare by lines.",
+                    "type": "integer",
+                    "x-nullable": true
                 }
             }
         },
@@ -23413,6 +23429,15 @@ const docTemplate = `{
         "handlers.originalDiffResponse": {
             "type": "object",
             "properties": {
+                "changed_by": {
+                    "description": "ChangedBy is the member who last changed the original's text; null\nwhen none is known or they were removed from the workspace.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/handlers.diffAuthor"
+                        }
+                    ],
+                    "x-nullable": true
+                },
                 "diff": {
                     "type": "array",
                     "items": {

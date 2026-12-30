@@ -14,9 +14,14 @@ const MaxLines = 400
 // Change is a run of lines rewritten: Before the lines it had, After the
 // lines it has now. Before is empty for lines added, After for lines
 // removed; a blank line is "", so adding one and removing one differ.
+// At is the index in the new text's lines where After starts, or where the
+// lines were when After is empty; -1 for the one change of the whole past
+// MaxLines. JSON leaves it out, so a writer given changes reads them as
+// before.
 type Change struct {
 	Before []string `json:"before"`
 	After  []string `json:"after"`
+	At     int      `json:"-"`
 }
 
 // Lines is how after's lines differ from before's, in order: the lines
@@ -27,7 +32,7 @@ func Lines(before, after string) []Change {
 	}
 	a, b := split(before), split(after)
 	if len(a) > MaxLines || len(b) > MaxLines {
-		return []Change{{Before: lines(a), After: lines(b)}}
+		return []Change{{Before: lines(a), After: lines(b), At: -1}}
 	}
 	// keep[i][j] is the length of the longest run a[i:] and b[j:] share.
 	keep := make([][]int, len(a)+1)
@@ -45,13 +50,15 @@ func Lines(before, after string) []Change {
 	}
 	var out []Change
 	var was, now []string
+	i, j := 0, 0
+	// A run's new lines are b's lines just before j: a shared line flushes
+	// the run before it.
 	flush := func() {
 		if len(was) > 0 || len(now) > 0 {
-			out = append(out, Change{Before: lines(was), After: lines(now)})
+			out = append(out, Change{Before: lines(was), After: lines(now), At: j - len(now)})
 			was, now = nil, nil
 		}
 	}
-	i, j := 0, 0
 	for i < len(a) || j < len(b) {
 		switch {
 		case i < len(a) && j < len(b) && a[i] == b[j]:

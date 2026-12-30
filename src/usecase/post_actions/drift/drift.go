@@ -8,11 +8,13 @@
 package drift
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/uptrace/bun"
 
@@ -201,7 +203,20 @@ type Diff struct {
 	// ToVersionID is the original's latest version when it holds the
 	// original's current text; nil otherwise (a read never saves one).
 	ToVersionID *string
-	Changes     []textdiff.Change
+	// ChangedBy is the member who last changed the original's text; nil
+	// when none is recorded or they are no longer a member. Count is unused.
+	ChangedBy *models.ChangedBy
+	Changes   []Change
+}
+
+// Change is a run of the original's lines that changed, with the paragraph
+// of the original's current text it starts at.
+type Change struct {
+	textdiff.Change
+	// Paragraph is the 1-based paragraph, a run of non-blank lines, where
+	// the run's new lines start; nil for lines removed and for the one
+	// change of the whole past textdiff.MaxLines.
+	Paragraph *int
 }
 
 // Diff shows every change of the original's text since the version
@@ -214,7 +229,18 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 	if !st.behind() {
 		return nil, ErrNotBehind
 	}
-	d := &Diff{FromVersionID: st.from.ID, Changes: textdiff.Lines(st.from.Content, st.original.Content)}
+	d := &Diff{FromVersionID: st.from.ID}
+	current := strings.Split(st.original.Content, "\n")
+	for _, ch := range textdiff.Lines(st.from.Content, st.original.Content) {
+		c := Change{Change: ch}
+		if len(ch.After) > 0 {
+			c.Paragraph = paragraphAt(current, ch.At)
+		}
+		d.Changes = append(d.Changes, c)
+	}
+	if d.ChangedBy, err = textAuthor(ctx, s.db, st.original.ID); err != nil {
+		return nil, err
+	}
 	var latest models.PostVersion
 	err = s.db.NewSelect().Model(&latest).
 		Column("pv.id", "pv.content").
@@ -231,6 +257,54 @@ func (s *Service) Diff(ctx context.Context, postID string) (*Diff, error) {
 	}
 	return d, nil
 }
+
+// textAuthor is the member who last changed post postID's text
+// (posts.content_changed_by, kept by the content trigger), looked up among
+// the post's workspace's members; nil when none is recorded or they were
+// removed since.
+func textAuthor(ctx context.Context, db bun.IDB, postID string) (*models.ChangedBy, error) {
+	var by struct {
+		ID    string `bun:"id"`
+		Name  string `bun:"name"`
+		Email string `bun:"email"`
+	}
+	err := db.NewSelect().Model((*models.Post)(nil)).
+		ColumnExpr("u.id, u.name, u.email").
+		Join("JOIN users AS u ON u.id = po.content_changed_by AND u.tenant_id = po.tenant_id").
+		Where("po.id = ?", postID).
+		Scan(ctx, &by)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read who changed the original: %w", err)
+	}
+	return &models.ChangedBy{UserID: by.ID, Name: cmp.Or(by.Name, by.Email)}, nil
+}
+
+// paragraphAt is the 1-based paragraph of lines, a run of non-blank lines,
+// that line at starts; from a blank line, the paragraph after it. nil when
+// at is out of range or no non-blank line follows.
+func paragraphAt(lines []string, at int) *int {
+	if at < 0 || at >= len(lines) {
+		return nil
+	}
+	n := 0
+	for i, line := range lines {
+		if blank(line) {
+			continue
+		}
+		if i == 0 || blank(lines[i-1]) {
+			n++
+		}
+		if i >= at {
+			return &n
+		}
+	}
+	return nil
+}
+
+func blank(line string) bool { return strings.TrimSpace(line) == "" }
 
 // Keep records that adaptation postID stays as it is: it is in step with
 // the original's current text from now on. A post that isn't behind is
