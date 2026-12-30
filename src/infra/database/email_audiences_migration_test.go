@@ -4,7 +4,8 @@ import "testing"
 
 // TestEmailAudiencesMergeKeepsLists checks an account email change that
 // merges into an imported contact carries the import's list memberships
-// over, and that the down migration restores the trigger it replaced.
+// over, and that after the down migration a merge still works without the
+// membership table.
 func TestEmailAudiencesMergeKeepsLists(t *testing.T) {
 	ctx := t.Context()
 	db, m := throwawayDB(t, "email_audiences")
@@ -29,9 +30,10 @@ func TestEmailAudiencesMergeKeepsLists(t *testing.T) {
 		t.Fatal("a segment without rules was accepted")
 	}
 
-	q.execFile("migrations/20261230100002_email_audiences.down.sql")
-	q.exec(`UPDATE accounts SET name = 'Ann B' WHERE id = 'a1'`)
-	if got := q.scanString(`SELECT name FROM email_contacts WHERE account_id = 'a1'`); got != "Ann B" {
-		t.Fatalf("after down, the trigger left the name at %q", got)
+	q.execFile(emailAudiencesDown)
+	q.exec(`INSERT INTO email_contacts (id, email, source, confirmed_at) VALUES ('imp2', 'ann@home.test', 'import', now())`)
+	q.exec(`UPDATE accounts SET email = 'ann@home.test' WHERE id = 'a1'`)
+	if got := q.scanString(`SELECT id || '|' || email FROM email_contacts WHERE account_id = 'a1'`); got != own+"|ann@home.test" {
+		t.Fatalf("after down, the merge left %q", got)
 	}
 }
