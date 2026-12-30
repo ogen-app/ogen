@@ -45,6 +45,13 @@ type MarketingAdmin struct {
 	// numbers. A nil Journeys leaves the journey calls Unimplemented.
 	Journeys    *journeys.Service
 	JourneyRepo repository.EmailJourneyRepository
+
+	// Broadcasts changes broadcasts; BroadcastRepo and BroadcastReport read
+	// them and the Sent log; Library holds images and saved blocks.
+	Broadcasts      *marketing.Broadcasts
+	BroadcastRepo   repository.EmailBroadcastRepository
+	BroadcastReport repository.EmailBroadcastReportRepository
+	Library         *marketing.Library
 }
 
 // WeeklyReportSwitch turns a membership's weekly report on or off.
@@ -57,7 +64,8 @@ type WeeklyReportSwitch interface {
 // so nothing here is tenant-scoped.
 type marketingAdminService struct {
 	emailv1.UnimplementedMarketingAdminServiceServer
-	d MarketingAdmin
+	d      MarketingAdmin
+	emails *emailAdminService
 }
 
 // --- Contacts --------------------------------------------------------------

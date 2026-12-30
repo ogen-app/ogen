@@ -16,6 +16,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log"
@@ -36,6 +37,7 @@ import (
 	"github.com/ogen-app/ogen/src/infra/email/resend"
 	"github.com/ogen-app/ogen/src/infra/eventhub"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/infra/sanity"
 	"github.com/ogen-app/ogen/src/infra/secrets"
 	"github.com/ogen-app/ogen/src/infra/storage"
 	"github.com/ogen-app/ogen/src/jobs/outbox"
@@ -45,6 +47,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/memlimit"
 	"github.com/ogen-app/ogen/src/kernel/telemetry"
+	jobsclient "github.com/ogen-app/ogen/src/transport/grpc/client/jobs"
 	grpcserver "github.com/ogen-app/ogen/src/transport/grpc/server"
 	"github.com/ogen-app/ogen/src/transport/server"
 	"github.com/ogen-app/ogen/src/usecase/feedback"
@@ -230,25 +233,60 @@ func initSecrets(ctx context.Context, cfg *config.Config, db *bun.DB) (secrets.S
 	return store, cipher, nil
 }
 
-// marketingAdmin builds Harbor's marketing audience surface. Import
-// confirmations go through the job outbox like the other admin emails.
-func marketingAdmin(db *bun.DB, enqueuer *queues.Enqueuer) *grpcserver.MarketingAdmin {
+// marketingAdmin builds Harbor's marketing surface: the audience and the
+// broadcasts. Import confirmations, broadcast dispatches and test sends go
+// through the job outbox like the other admin emails. Previews render with
+// the send path's renderer and link signing. Without object storage or
+// EMAIL_ASSETS_PUBLIC_URL, image uploads are off; without river-service, a
+// cancel leaves a delivered dispatch to find its broadcast cancelled.
+func marketingAdmin(cfg *config.Config, db *bun.DB, store secrets.Store, enqueuer *queues.Enqueuer) *grpcserver.MarketingAdmin {
 	topics := repository.NewEmailTopicRepository(db)
 	contacts := repository.NewEmailContactRepository(db)
 	audiences := repository.NewEmailAudienceRepository(db)
 	suppressions := repository.NewEmailSuppressionRepository(db)
+	broadcastRepo := repository.NewEmailBroadcastRepository(db)
+	broadcastReport := repository.NewEmailBroadcastReportRepository(db)
+	mail := queues.EmailDeps{
+		Contacts: contacts, Topics: topics, Broadcasts: broadcastRepo,
+		From: cfg.EmailFrom, ReplyTo: cfg.EmailReplyTo, MarketingFrom: cfg.MarketingFrom, PostalAddress: cfg.MarketingPostalAddress,
+		AppBaseURL: cfg.AppBaseURL, LinkBaseURL: cmp.Or(cfg.EmailLinkBaseURL, cfg.AppBaseURL),
+		LinkSecret: func(ctx context.Context) (string, error) { return store.Get(ctx, secrets.NameEmailLinkSecret) },
+	}
+	riverJobs, err := jobsclient.New(jobsclient.Config{Addr: cfg.RiverServiceAddr, Token: cfg.RiverServiceAuthToken})
+	if err != nil {
+		slog.Error("marketing admin: river-service client init failed; cancels only withdraw undelivered dispatches", logging.AttrComponent, "boot", logging.AttrError, err)
+	}
+	var canceller marketing.JobCanceller
+	if riverJobs != nil {
+		canceller = riverJobs
+	}
+	objects, err := storage.New(cfg)
+	if err != nil {
+		slog.Error("marketing admin: storage init failed; email image uploads disabled", logging.AttrComponent, "boot", logging.AttrError, err)
+	}
+	var images marketing.ImageStore
+	if objects != nil {
+		images = objects
+	}
 	return &grpcserver.MarketingAdmin{
-		Topics:       topics,
-		Contacts:     contacts,
-		Audiences:    audiences,
-		Suppressions: suppressions,
-		Logs:         repository.NewEmailLogRepository(db),
-		Groups:       repository.NewTenantGroupRepository(db),
-		Weekly:       repository.NewWeeklyReportRepository(db),
-		Prefs:        marketing.New(db, topics, contacts, suppressions),
-		Importer:     marketing.NewImporter(db, topics, contacts, suppressions, audiences, enqueuer),
-		Journeys:     server.NewJourneys(db, enqueuer),
-		JourneyRepo:  repository.NewEmailJourneyRepository(db),
+		Broadcasts: marketing.NewBroadcasts(marketing.BroadcastsDeps{
+			Repo: broadcastRepo, Report: broadcastReport, Contacts: contacts, Topics: topics, Audiences: audiences,
+			Mail: mail, Jobs: enqueuer, Cancel: canceller, Releases: sanity.New(""),
+		}),
+		BroadcastRepo:   broadcastRepo,
+		BroadcastReport: broadcastReport,
+		Library:         marketing.NewLibrary(repository.NewEmailLibraryRepository(db), broadcastRepo, images, cfg.EmailAssetsPublicURL),
+		Topics:          topics,
+		Contacts:        contacts,
+		Audiences:       audiences,
+		Suppressions:    suppressions,
+		Logs:            repository.NewEmailLogRepository(db),
+		Groups:          repository.NewTenantGroupRepository(db),
+		Weekly:          repository.NewWeeklyReportRepository(db),
+		Prefs:           marketing.New(db, topics, contacts, suppressions),
+		Importer:        marketing.NewImporter(db, topics, contacts, suppressions, audiences, enqueuer),
+		Journeys:        server.NewJourneys(db, enqueuer),
+		JourneyRepo:     repository.NewEmailJourneyRepository(db),
 	}
 }
 
@@ -331,7 +369,7 @@ func startInternalGRPC(cfg *config.Config, db, analyticsDB *bun.DB, store secret
 		AdminEmailEnqueuer: adminEmailEnqueuer,
 		HarborBaseURL:      cfg.HarborBaseURL,
 		Announcements:      repository.NewAnnouncementRepository(db),
-		Marketing:          marketingAdmin(db, adminEmailEnqueuer),
+		Marketing:          marketingAdmin(cfg, db, store, adminEmailEnqueuer),
 		Feedback:           feedbackAdmin(cfg, db, analyticsDB, hub, adminEmailEnqueuer),
 		Billing:            billingAdmin,
 		TenantInvites:      server.NewSignupAccessService(db, cfg, adminEmailEnqueuer),

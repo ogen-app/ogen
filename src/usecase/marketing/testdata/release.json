@@ -1,0 +1,35 @@
+{
+  "ms": 4,
+  "query": "…",
+  "result": {
+    "number": 9,
+    "date": "2027-01-05",
+    "title": "Write once, post everywhere",
+    "summary": "Content sets adapt one post for every account, and campaigns get a language.",
+    "cover": {"url": "https://cdn.sanity.io/images/s5ikqvpd/production/cover-1200x630.png", "alt": "One post as three platform versions"},
+    "highlights": [
+      {
+        "title": "Content sets",
+        "availability": "everyone",
+        "text": "Write a post once and Ogen adapts it for every connected account.\n\nSee how the message did across platforms side by side.",
+        "media": {"url": "https://cdn.sanity.io/images/s5ikqvpd/production/sets-1200x675.png", "alt": "A set of three posts"}
+      },
+      {
+        "title": "Telegram",
+        "availability": "rolling-out",
+        "text": "Publish to Telegram channels and groups.",
+        "media": {"url": "", "alt": ""}
+      },
+      {
+        "title": "Assistant memory",
+        "availability": "beta",
+        "text": "",
+        "media": {"url": "https://cdn.sanity.io/images/s5ikqvpd/production/poster.png?rect=0,0,10,10", "alt": "The assistant"}
+      }
+    ],
+    "fixes": [
+      "Scheduled threads keep their order after a reschedule.",
+      "The calendar shows posts on the right day in every time zone."
+    ]
+  }
+}

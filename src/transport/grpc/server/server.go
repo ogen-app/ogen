@@ -137,9 +137,9 @@ func New(d Deps) (*grpc.Server, error) {
 		afterPublish = checkProductsAfterPublish(d.Billing)
 	}
 	registerPlanAdmin(srv, d.TierVersions, d.TierAssignments, catalog, resolver, d.Hub, afterPublish)
-	registerEmailAdmin(srv, d.EmailLogs, d.EmailEvents, d.EmailBodies, d.LiveEmailBodies, d.Tenants, d.Users, d.AdminEmailEnqueuer, d.HarborBaseURL)
+	emailAdmin := registerEmailAdmin(srv, d.EmailLogs, d.EmailEvents, d.EmailBodies, d.LiveEmailBodies, d.Tenants, d.Users, d.AdminEmailEnqueuer, d.HarborBaseURL)
 	registerAnnouncementAdmin(srv, d.Announcements)
-	registerMarketingAdmin(srv, d.Marketing)
+	registerMarketingAdmin(srv, d.Marketing, emailAdmin)
 	registerFeedbackAdmin(srv, d.Feedback)
 	registerBillingAdmin(srv, d.Billing)
 	registerTenantInviteAdmin(srv, d.TenantInvites)

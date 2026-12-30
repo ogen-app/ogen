@@ -10,7 +10,8 @@ import (
 // registerEmailAdmin wires the CON-298 EmailAdminService onto the internal gRPC
 // server, alongside Secrets + TenantAdmin + PlatformAdmin + PlanAdmin. The
 // tenants/users/enqueuer/harborBaseURL deps power the CON-229 send RPC
-// (NotifyOperatorsTenantRegistered); all are nil/empty-safe.
+// (NotifyOperatorsTenantRegistered); all are nil/empty-safe. It returns the
+// service, whose email detail the Sent log reuses.
 func registerEmailAdmin(
 	srv *grpc.Server,
 	logs repository.EmailLogRepository,
@@ -21,6 +22,8 @@ func registerEmailAdmin(
 	users repository.UserRepository,
 	enqueuer AdminEmailEnqueuer,
 	harborBaseURL string,
-) {
-	emailv1.RegisterEmailAdminServiceServer(srv, newEmailAdminService(logs, events, bodyStore, liveBody, tenants, users, enqueuer, harborBaseURL))
+) *emailAdminService {
+	s := newEmailAdminService(logs, events, bodyStore, liveBody, tenants, users, enqueuer, harborBaseURL)
+	emailv1.RegisterEmailAdminServiceServer(srv, s)
+	return s
 }
