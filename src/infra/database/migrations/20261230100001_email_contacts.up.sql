@@ -60,6 +60,13 @@ CREATE FUNCTION email_contacts_stricter(a JSONB, b JSONB) RETURNS JSONB
     FROM (SELECT jsonb_object_keys(a) UNION SELECT jsonb_object_keys(b)) AS keys (k)
 $$;
 
+-- email_contacts_absorb moves what refers to contact p_from onto p_into,
+-- before p_from is deleted in a merge.
+CREATE FUNCTION email_contacts_absorb(p_into TEXT, p_from TEXT) RETURNS void
+    LANGUAGE sql AS $$
+    UPDATE email_logs SET contact_id = p_into WHERE contact_id = p_from;
+$$;
+
 -- An account's contact follows the account on every write path (signup,
 -- invite accept, a member added by an owner, profile edits). A new account
 -- takes over an imported contact at its address. An email change onto an
@@ -99,7 +106,7 @@ BEGIN
     END IF;
 
     IF v_other.id IS NOT NULL THEN
-        UPDATE email_logs SET contact_id = v_own.id WHERE contact_id = v_other.id;
+        PERFORM email_contacts_absorb(v_own.id, v_other.id);
         DELETE FROM email_contacts WHERE id = v_other.id;
         v_own.topics := email_contacts_stricter(v_own.topics, v_other.topics);
         v_own.consent := COALESCE(v_own.consent, v_other.consent);
