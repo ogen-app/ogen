@@ -27,11 +27,13 @@ type EmailContactRepository interface {
 	// contact: it is the same mailbox. sql.ErrNoRows when the account is gone.
 	ForAccount(ctx context.Context, accountID string) (*models.EmailContact, error)
 	// ChooseTopics records choices on a contact, replacing earlier choices
-	// for the same topics and leaving the rest. With lift set, it also
-	// removes the address's marketing suppression and records lift, in the
-	// same statement: of concurrent calls only the one that removes the
-	// suppression records lift, so none overwrites another's choice. It
-	// reports whether it lifted; sql.ErrNoRows when the contact is gone.
+	// for the same topics and leaving the rest. A non-nil lift, even an
+	// empty one when every topic is being turned on, also removes the
+	// address's marketing suppression and records lift, in the same
+	// statement: of concurrent calls only the one that removes the
+	// suppression records lift, so none overwrites another's choice. A nil
+	// lift never touches the suppression. It reports whether it lifted;
+	// sql.ErrNoRows when the contact is gone.
 	ChooseTopics(ctx context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error)
 }
 
@@ -104,6 +106,6 @@ func (r *emailContactRepository) ChooseTopics(ctx context.Context, id string, ch
 		       updated_at = now()
 		 WHERE id = ?
 		RETURNING EXISTS (SELECT 1 FROM lifted)`,
-		len(lift) > 0, id, string(liftPatch), string(patch), id).Scan(ctx, &lifted)
+		lift != nil, id, string(liftPatch), string(patch), id).Scan(ctx, &lifted)
 	return lifted, err
 }

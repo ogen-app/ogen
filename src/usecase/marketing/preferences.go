@@ -113,7 +113,8 @@ func (s *Service) SetTopics(ctx context.Context, c *models.EmailContact, set map
 		choices[key] = choice(on)
 	}
 	// Turning a topic on may lift an unsubscribe from everything; the
-	// repository decides atomically whether there is one to lift.
+	// repository decides atomically whether there is one to lift. lift stays
+	// non-nil even when every topic is being turned on and it is empty.
 	var lift map[string]models.TopicChoice
 	if turnsOn {
 		lift = map[string]models.TopicChoice{}
