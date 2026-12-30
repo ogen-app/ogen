@@ -185,6 +185,40 @@ func TestPack_CarryOverConfirmAfterAnEdit(t *testing.T) {
 	}
 }
 
+// A confirm after one of two adaptations was edited offers the other afresh,
+// its card repeating the first card's kept rows with the edited one among
+// them.
+func TestPack_CarryOverOfferedAfreshKeepsKeptRows(t *testing.T) {
+	f := carryFixture()
+	f.posts.behind["in"] = true
+	f.drift.content["in"] = "Ships Thursday on Pinterest."
+	f.versions.rows = []models.PostVersion{{ID: "v8", PostID: "o", Content: "Ships Thursday."}}
+	turns := newSetTurns(t, f, "o",
+		fakemodel.Tools(fakemodel.Call{Name: "carryOverEdits", Input: map[string]any{}}),
+		fakemodel.Answer(`{"explanation":"Offered.","action":"answered"}`))
+	resp, err := turns.a.Run(turns.ctx, assistant.Request{Instruction: "Carry this over", View: turns.view}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.posts.posts["a"].Content = "Edited by hand."
+	resp, err = turns.a.Answer(turns.ctx, assistant.AnswerRequest{ProposalID: resp.Proposals[0].ID, Confirm: true}, nil)
+	if err != nil || len(f.drift.applied) != 0 || len(resp.Proposals) != 1 {
+		t.Fatalf("err %v, applied %v, proposals %+v", err, f.drift.applied, resp.Proposals)
+	}
+	card := resp.Proposals[0].Card
+	var rows []string
+	for _, r := range card.Rows {
+		if r.Skip != nil {
+			rows = append(rows, r.Skip.PostID+":"+r.Skip.Code)
+		} else {
+			rows = append(rows, r.Label)
+		}
+	}
+	if !slices.Equal(rows, []string{"in", "s:" + carrySkipScheduled, "p:" + carrySkipPublished, "a:" + carrySkipEdited}) {
+		t.Errorf("fresh card rows = %v", rows)
+	}
+}
+
 // "Adapt this to all my other platforms" offers the drafts; confirming
 // creates exactly them with no writing, and the turn says so.
 func TestPack_AdaptThenConfirm(t *testing.T) {

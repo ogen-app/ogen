@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
+	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/textdiff"
 	"github.com/ogen-app/ogen/src/kernel/usage"
 	"github.com/ogen-app/ogen/src/usecase/piece"
@@ -48,6 +50,10 @@ type ApplyCarryOverInput struct {
 	// PostID binds the offer to the post it was made on.
 	PostID string      `json:"postId,omitempty" jsonschema:"description=Leave empty: the server fills it in."`
 	Items  []CarryItem `json:"items"`
+	// Skipped and Failed are the offer's kept rows, so a card made afresh
+	// repeats the ones still true. Saving ignores them.
+	Skipped []CarrySkip    `json:"skipped,omitempty" jsonschema:"description=Leave empty: the server fills it in."`
+	Failed  []CarryFailure `json:"failed,omitempty" jsonschema:"description=Leave empty: the server fills it in."`
 }
 
 // CarryItem is one adaptation's new text, in step with the original's
@@ -129,7 +135,8 @@ func toolCarryOverEdits(ctx context.Context, in CarryOverEditsInput) (*CarryOver
 	args.Items, views = written, inStep
 	if len(args.Items) > 0 {
 		plan.ToVersionID = args.Items[0].ToVersionID
-		card := carryCard(views, append(skipRows(plan.Skipped), failRows(plan.Failed)...))
+		args.Skipped, args.Failed = plan.Skipped, plan.Failed
+		card := carryCard(views, carryKept(args))
 		plan.ProposalID, err = assistantkit.Offer(ctx, assistantkit.Proposal{Tool: "applyCarryOver", Args: args, Summary: carrySummary(len(args.Items)), Card: card})
 		if err != nil {
 			return nil, fmt.Errorf("offer the changes: %w", err)
@@ -363,9 +370,16 @@ func failRows(failed []CarryFailure) []assistantkit.CardRow {
 	return rows
 }
 
+// carryKept are the kept rows of in's offer: the adaptations left out, then
+// those whose change wasn't written.
+func carryKept(in ApplyCarryOverInput) []assistantkit.CardRow {
+	return append(skipRows(in.Skipped), failRows(in.Failed)...)
+}
+
 // carryGate checks a confirmed carry-over again: an adaptation edited,
 // scheduled, published or moved out since, or one whose original changed
-// again, is dropped, and the rest are offered afresh.
+// again, is dropped, and the rest are offered afresh with the kept rows
+// still true.
 var carryGate = assistantkit.Gate[ApplyCarryOverInput]{
 	Recheck: carryStillHolds,
 	Summary: func(in ApplyCarryOverInput) string { return carrySummary(len(in.Items)) },
@@ -378,12 +392,14 @@ var carryGate = assistantkit.Gate[ApplyCarryOverInput]{
 		if err != nil {
 			return nil
 		}
-		return carryCard(views, nil)
+		return carryCard(views, carryKept(in))
 	},
 }
 
 // carryStillHolds is in without the items whose adaptation or original
-// changed since the offer, with what changed.
+// changed since the offer, with what changed. An item dropped is a skip of
+// its own, and of the offer's skips and failures only those still true
+// stay.
 func carryStillHolds(ctx context.Context, in ApplyCarryOverInput) (ApplyCarryOverInput, []assistantkit.Change, error) {
 	st := getRequestState(ctx)
 	post, err := st.repos.Posts.GetByID(ctx, st.postID)
@@ -412,12 +428,17 @@ func carryStillHolds(ctx context.Context, in ApplyCarryOverInput) (ApplyCarryOve
 	if err != nil {
 		return in, nil, fmt.Errorf("read the adaptations: %w", err)
 	}
-	fresh := ApplyCarryOverInput{PostID: in.PostID}
+	fresh := in
+	fresh.Items = nil
 	var changes []assistantkit.Change
+	var dropped []CarrySkip
 	for _, it := range in.Items {
 		i := slices.IndexFunc(posts, func(p models.Post) bool { return p.ID == it.PostID })
-		if change, ok := carryChange(posts, i, post.Piece.ID, original, versions, it); ok {
+		if change, skip, ok := carryChange(posts, i, post.Piece.ID, original, versions, it); ok {
 			changes = append(changes, change)
+			if skip.Reason != "" {
+				dropped = append(dropped, skip)
+			}
 			continue
 		}
 		fresh.Items = append(fresh.Items, it)
@@ -425,42 +446,104 @@ func carryStillHolds(ctx context.Context, in ApplyCarryOverInput) (ApplyCarryOve
 	if len(fresh.Items) == 0 {
 		return in, changes, assistantkit.Refused("every adaptation changed since the offer; ask again")
 	}
+	if len(changes) > 0 {
+		fresh.Skipped, fresh.Failed = carryKeptNow(post.Piece, in.Skipped, in.Failed)
+		fresh.Skipped = append(fresh.Skipped, dropped...)
+	}
 	return fresh, changes, nil
 }
 
 // carryChange is what changed for item it since the offer: its adaptation,
 // posts[i] (i < 0 when gone), or the original, whose versions are given.
-func carryChange(posts []models.Post, i int, pieceID string, original *models.Post, versions []models.PostVersion, it CarryItem) (assistantkit.Change, bool) {
+// skip is the adaptation left out for it, with no reason when the original
+// changed.
+func carryChange(posts []models.Post, i int, pieceID string, original *models.Post, versions []models.PostVersion, it CarryItem) (change assistantkit.Change, skip CarrySkip, ok bool) {
+	skip = CarrySkip{PostID: it.PostID}
 	if i < 0 || posts[i].PieceID == nil || *posts[i].PieceID != pieceID {
-		return assistantkit.Change{Reason: it.PostID + " is no longer an adaptation of this original", Code: assistantkit.ChangeDeleted, Item: "post", Count: 1}, true
+		skip.Reason = carrySkipRemoved
+		return assistantkit.Change{Reason: it.PostID + " is no longer an adaptation of this original", Code: assistantkit.ChangeDeleted, Item: "post", Count: 1}, skip, true
 	}
 	p := posts[i]
+	skip.PlatformID, skip.SocialAccountID = p.PlatformID, p.SocialAccountID
 	switch {
 	case p.Status == models.PostStatusPublished:
-		return assistantkit.Change{Reason: it.PostID + " was published", Code: assistantkit.ChangePublished, Item: "post", Count: 1}, true
+		skip.Reason = carrySkipPublished
+		return assistantkit.Change{Reason: it.PostID + " was published", Code: assistantkit.ChangePublished, Item: "post", Count: 1}, skip, true
 	case p.Status == models.PostStatusScheduled:
-		return assistantkit.Change{Reason: it.PostID + " was scheduled, so its text is locked", Code: assistantkit.ChangeScheduled, Item: "post", Count: 1}, true
+		skip.Reason = carrySkipScheduled
+		return assistantkit.Change{Reason: it.PostID + " was scheduled, so its text is locked", Code: assistantkit.ChangeScheduled, Item: "post", Count: 1}, skip, true
 	case piece.TextDigest(p.Content) != it.BaseDigest:
-		return assistantkit.Change{Reason: it.PostID + " was edited since the change was written", Code: assistantkit.ChangeOther, Item: "post", Count: 1}, true
+		skip.Reason = carrySkipEdited
+		return assistantkit.Change{Reason: it.PostID + " was edited since the change was written", Code: assistantkit.ChangeOther, Item: "post", Count: 1}, skip, true
 	}
 	v := slices.IndexFunc(versions, func(v models.PostVersion) bool { return v.ID == it.ToVersionID })
 	if v < 0 || versions[v].Content != original.Content {
-		return assistantkit.Change{Reason: "the original changed again since the change was written", Code: assistantkit.ChangeOther, Item: "post", Count: 1}, true
+		return assistantkit.Change{Reason: "the original changed again since the change was written", Code: assistantkit.ChangeOther, Item: "post", Count: 1}, CarrySkip{}, true
 	}
-	return assistantkit.Change{}, false
+	return assistantkit.Change{}, CarrySkip{}, false
+}
+
+// carryKeptNow is an offer's skips and failures as pc now has them: one gone
+// from the set, published, in step or scheduled is a skip for that; an edit
+// skip or a failure otherwise stays as it was, and any other skip no longer
+// holds and is dropped.
+func carryKeptNow(pc *models.PieceSummary, skipped []CarrySkip, failed []CarryFailure) ([]CarrySkip, []CarryFailure) {
+	var keptSkips []CarrySkip
+	var keptFails []CarryFailure
+	for _, s := range skipped {
+		if now, ok := carrySkipNow(pc, s); ok {
+			keptSkips = append(keptSkips, now)
+		} else if s.Reason == carrySkipEdited {
+			keptSkips = append(keptSkips, s)
+		}
+	}
+	for _, f := range failed {
+		if now, ok := carrySkipNow(pc, CarrySkip{PostID: f.PostID}); ok {
+			keptSkips = append(keptSkips, now)
+		} else {
+			keptFails = append(keptFails, f)
+		}
+	}
+	return keptSkips, keptFails
+}
+
+// carrySkipNow is s with why pc leaves its adaptation out of a carry-over
+// now, as carryTargets would; ok is false when nothing does.
+func carrySkipNow(pc *models.PieceSummary, s CarrySkip) (CarrySkip, bool) {
+	if s.PostID == pc.OriginalPostID {
+		s.Reason = carrySkipInStep
+		return s, true
+	}
+	i := slices.IndexFunc(pc.Members, func(m models.PieceMember) bool { return m.PostID == s.PostID })
+	if i < 0 {
+		s.Reason = carrySkipRemoved
+		return s, true
+	}
+	m := pc.Members[i]
+	s.PlatformID, s.SocialAccountID = m.PlatformID, m.SocialAccountID
+	switch {
+	case m.Status == models.PostStatusPublished:
+		s.Reason = carrySkipPublished
+	case !m.BehindOriginal:
+		s.Reason = carrySkipInStep
+	case m.Status == models.PostStatusScheduled:
+		s.Reason = carrySkipScheduled
+	default:
+		return s, false
+	}
+	return s, true
 }
 
 // toolApplyCarryOver saves each offered change as a new version of its
 // adaptation, in step with the original. An adaptation that can't be saved
-// any more is left alone and said why.
+// any more is left alone and said why, one that fails by its code.
 func toolApplyCarryOver(ctx context.Context, in ApplyCarryOverInput) (*CarriedOverPayload, error) {
 	st := getRequestState(ctx)
 	if st.drift == nil {
 		return nil, assistantkit.Refused("carrying a change over isn't available")
 	}
 	emit(st.onEvent, SSEEventCarryOverStarted, CountEventPayload{Total: len(in.Items)})
-	out := &CarriedOverPayload{Saved: []CarriedOverPost{}, Skipped: []CarrySkip{}}
-	var notSaved []assistantkit.NotMade
+	out := &CarriedOverPayload{Saved: []CarriedOverPost{}, Skipped: []CarrySkip{}, Failed: []CarryFailure{}}
 	for _, it := range in.Items {
 		number, err := st.drift.ApplyCarryOver(ctx, it.PostID, it.Content, it.ToVersionID, it.BaseDigest, st.actor)
 		if reason, ok := carrySkipOf(err); ok {
@@ -468,24 +551,28 @@ func toolApplyCarryOver(ctx context.Context, in ApplyCarryOverInput) (*CarriedOv
 			continue
 		}
 		if err != nil {
-			notSaved = append(notSaved, assistantkit.NotMade{ID: it.PostID, Reason: err.Error()})
+			slog.WarnContext(ctx, "save a carried-over change failed", logging.AttrComponent, logComponent, "post_id", it.PostID, logging.AttrError, err)
+			out.Failed = append(out.Failed, CarryFailure{PostID: it.PostID, Code: carryFailureOf(err)})
 			continue
 		}
 		out.Saved = append(out.Saved, CarriedOverPost{PostID: it.PostID, VersionNumber: number})
 	}
-	out.MarkPartial(len(out.Saved), carryNotMade(out.Skipped, notSaved), "")
+	out.MarkPartial(len(out.Saved), carryNotMade(out.Skipped, out.Failed), "")
 	st.carriedOver = out
 	return out, nil
 }
 
-// carryNotMade is every item a save left undone: those it skipped, then
-// those that failed.
-func carryNotMade(skipped []CarrySkip, failed []assistantkit.NotMade) []assistantkit.NotMade {
+// carryNotMade is every item a save left undone, each by its code: those it
+// skipped, then those that failed.
+func carryNotMade(skipped []CarrySkip, failed []CarryFailure) []assistantkit.NotMade {
 	out := make([]assistantkit.NotMade, 0, len(skipped)+len(failed))
 	for _, s := range skipped {
-		out = append(out, assistantkit.NotMade{ID: s.PostID, Reason: carrySkipWords(s.Reason)})
+		out = append(out, assistantkit.NotMade{ID: s.PostID, Reason: s.Reason})
 	}
-	return append(out, failed...)
+	for _, f := range failed {
+		out = append(out, assistantkit.NotMade{ID: f.PostID, Reason: f.Code})
+	}
+	return out
 }
 
 // retryCarryOver offers again the items a save failed on; the ones it left
@@ -493,9 +580,7 @@ func carryNotMade(skipped []CarrySkip, failed []assistantkit.NotMade) []assistan
 func retryCarryOver(in ApplyCarryOverInput, out *CarriedOverPayload) (ApplyCarryOverInput, []assistantkit.NotMade, int, bool) {
 	retry := ApplyCarryOverInput{PostID: in.PostID}
 	for _, it := range in.Items {
-		saved := slices.ContainsFunc(out.Saved, func(s CarriedOverPost) bool { return s.PostID == it.PostID })
-		skipped := slices.ContainsFunc(out.Skipped, func(s CarrySkip) bool { return s.PostID == it.PostID })
-		if !saved && !skipped {
+		if slices.ContainsFunc(out.Failed, func(f CarryFailure) bool { return f.PostID == it.PostID }) {
 			retry.Items = append(retry.Items, it)
 		}
 	}

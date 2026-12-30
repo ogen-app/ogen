@@ -139,6 +139,11 @@ func TestAdaptPost_OneWriteFails(t *testing.T) {
 	if last := rows[len(rows)-1]; last.Kind != assistantkit.CardRowKept || last.Skip.Code != adapt.CodeWriterFailed {
 		t.Errorf("the failure isn't a kept row: %+v", rows)
 	}
+	// The offer carries its kept rows, for a card made afresh.
+	args := f.offers.rows[0].Args.(CreateAdaptationsInput)
+	if !slices.Equal(args.Skipped, plan.Skipped) || !slices.Equal(args.Failed, plan.Failed) {
+		t.Errorf("args kept %+v, %+v", args.Skipped, args.Failed)
+	}
 }
 
 // A spending limit is a refusal the client words, before the writing or
@@ -280,6 +285,83 @@ func TestAdaptStillHolds(t *testing.T) {
 	f.posts.posts["a"].Piece = &models.PieceSummary{IsOriginal: true}
 	if _, _, err := adaptStillHolds(f.ctx(t, "o"), in); err == nil {
 		t.Fatal("an offer on an original that is no longer one holds")
+	}
+}
+
+// A card made afresh repeats the offer's kept rows still true: an account
+// that joined the set is a skip of its own, as is a failed one that did; a
+// platform still off and an account still to reconnect stay; an account
+// reconnected or disconnected since is dropped.
+func TestAdaptStillHolds_KeptRows(t *testing.T) {
+	f := adaptFixture()
+	f.post("b", "pTG", "tg1", models.PostStatusDraft, "The launch on Telegram.")
+	f.link("o", "a", "b")
+	f.accounts.active = append(f.accounts.active, models.SocialAccount{ID: "x2", Platform: "twitter", Username: "acme2", NeedsReconnect: new(true)})
+	in := CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: piece.TextDigest("The launch."),
+		Drafts: []AdaptDraft{
+			{PlatformID: "pLI", SocialAccountID: "li2", Content: "a"},
+			{PlatformID: "pX", SocialAccountID: "x1", Content: "b"},
+		},
+		Skipped: []AdaptSkip{
+			{PlatformID: "pLI", PlatformName: "LinkedIn", SocialAccountID: "li1", AccountName: "Marta Diaz", Code: adaptSkipInPiece},
+			{PlatformID: "pFB", PlatformName: "Facebook", Code: adaptSkipUnavailable},
+			{PlatformID: "pTH", PlatformName: "Threads", SocialAccountID: "th1", AccountName: "@acme.th", Code: adaptSkipReconnect},
+			{PlatformID: "pX", PlatformName: "X", SocialAccountID: "x2", AccountName: "@acme2", Code: adaptSkipReconnect},
+			{PlatformID: "pX", PlatformName: "X", SocialAccountID: "x9", Code: adaptSkipReconnect},
+		},
+		Failed: []AdaptFailure{
+			{PlatformID: "pPI", SocialAccountID: "pi1", Code: adapt.CodeWriterFailed},
+			{PlatformID: "pTG", SocialAccountID: "tg1", Code: adapt.CodeTimeout},
+			{PlatformID: "pTG", SocialAccountID: "tg9", Code: adapt.CodeWriterFailed},
+		},
+	}
+	ctx := f.ctx(t, "o")
+	fresh, _, err := adaptStillHolds(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fresh.Drafts) != 1 || fresh.Drafts[0].SocialAccountID != "li2" {
+		t.Fatalf("drafts = %+v", fresh.Drafts)
+	}
+	if !slices.Equal(fresh.Skipped, []AdaptSkip{
+		{PlatformID: "pLI", PlatformName: "LinkedIn", SocialAccountID: "li1", AccountName: "Marta Diaz", Code: adaptSkipInPiece},
+		{PlatformID: "pFB", PlatformName: "Facebook", Code: adaptSkipUnavailable},
+		{PlatformID: "pX", PlatformName: "X", SocialAccountID: "x2", AccountName: "@acme2", Code: adaptSkipReconnect},
+		{PlatformID: "pTG", PlatformName: "Telegram", SocialAccountID: "tg1", AccountName: "Acme News", Code: adaptSkipInPiece},
+		{PlatformID: "pX", PlatformName: "X", SocialAccountID: "x1", AccountName: "@acme", Code: adaptSkipInPiece},
+	}) {
+		t.Errorf("skipped = %+v", fresh.Skipped)
+	}
+	if !slices.Equal(fresh.Failed, []AdaptFailure{{PlatformID: "pPI", SocialAccountID: "pi1", Code: adapt.CodeWriterFailed}}) {
+		t.Errorf("failed = %+v", fresh.Failed)
+	}
+	card := adaptGate.Card(ctx, fresh)
+	var kept []string
+	for _, r := range card.Rows[1:] {
+		kept = append(kept, r.Skip.SocialAccountID+":"+r.Skip.Code)
+	}
+	if !slices.Equal(kept, []string{"li1:" + adaptSkipInPiece, ":" + adaptSkipUnavailable, "x2:" + adaptSkipReconnect,
+		"tg1:" + adaptSkipInPiece, "x1:" + adaptSkipInPiece, "pi1:" + adapt.CodeWriterFailed}) {
+		t.Errorf("fresh card's kept rows = %v", kept)
+	}
+
+	// Nothing changed: the offer stands as it was, kept rows and all.
+	same, changes, err := adaptStillHolds(ctx, CreateAdaptationsInput{PostID: "o", SourcePostID: "o", SourceDigest: in.SourceDigest,
+		Drafts: in.Drafts[:1], Skipped: in.Skipped, Failed: in.Failed})
+	if err != nil || len(changes) != 0 || !slices.Equal(same.Skipped, in.Skipped) || !slices.Equal(same.Failed, in.Failed) {
+		t.Fatalf("same %+v, changes %+v, err %v", same, changes, err)
+	}
+}
+
+// A retry offers only the drafts it tries again, without the first offer's
+// kept rows.
+func TestRetryAdaptations_DropsKeptRows(t *testing.T) {
+	in := CreateAdaptationsInput{SourcePostID: "o", Drafts: []AdaptDraft{{PlatformID: "pTH", SocialAccountID: "th1"}},
+		Skipped: []AdaptSkip{{PlatformID: "pFB", Code: adaptSkipUnavailable}}, Failed: []AdaptFailure{{PlatformID: "pPI", SocialAccountID: "pi1", Code: adapt.CodeWriterFailed}}}
+	out := &AdaptationsPayload{Failed: []AdaptFailure{{PlatformID: "pTH", SocialAccountID: "th1", Code: adapt.CodeTimeout}}}
+	retry, _, _, ok := retryAdaptations(in, out)
+	if !ok || len(retry.Drafts) != 1 || retry.Skipped != nil || retry.Failed != nil {
+		t.Fatalf("retry = %+v", retry)
 	}
 }
 
