@@ -103,14 +103,6 @@ func (s *Service) SetTopics(ctx context.Context, c *models.EmailContact, set map
 		}
 		turnsOn = turnsOn || on
 	}
-	lift := false
-	if turnsOn {
-		sup, err := s.suppressions.Standing(ctx, c.Email)
-		if err != nil {
-			return err
-		}
-		lift = sup.Marketing
-	}
 
 	at := s.now()
 	choice := func(on bool) models.TopicChoice {
@@ -120,25 +112,28 @@ func (s *Service) SetTopics(ctx context.Context, c *models.EmailContact, set map
 	for key, on := range set {
 		choices[key] = choice(on)
 	}
-	if lift {
+	// Turning a topic on may lift an unsubscribe from everything; the
+	// repository decides atomically whether there is one to lift.
+	var lift map[string]models.TopicChoice
+	if turnsOn {
+		lift = map[string]models.TopicChoice{}
 		for _, t := range all {
 			if _, named := set[t.Key]; !named && t.Active() {
-				choices[t.Key] = choice(false)
+				lift[t.Key] = choice(false)
 			}
 		}
 	}
-	// Choices first: if lifting the suppression then fails, the contact stays
-	// unsubscribed and a retry finishes the job.
-	if err := s.contacts.MergeTopics(ctx, s.db, c.ID, choices); err != nil {
+	lifted, err := s.contacts.ChooseTopics(ctx, c.ID, choices, lift)
+	if err != nil {
 		return err
 	}
 	if c.Topics == nil {
 		c.Topics = map[string]models.TopicChoice{}
 	}
-	maps.Copy(c.Topics, choices)
-	if lift {
-		return s.suppressions.RemoveMarketing(ctx, c.Email)
+	if lifted {
+		maps.Copy(c.Topics, lift)
 	}
+	maps.Copy(c.Topics, choices)
 	return nil
 }
 

@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/uptrace/bun"
 
@@ -20,11 +22,17 @@ type EmailContactRepository interface {
 	// sql.ErrNoRows when there is none.
 	GetByEmail(ctx context.Context, email string) (*models.EmailContact, error)
 	// ForAccount returns an account's contact, creating it the way the
-	// trigger does if it is missing; sql.ErrNoRows when the account is gone.
+	// trigger does if it is missing. An account whose address another
+	// account's contact holds (the same address in another case) shares that
+	// contact: it is the same mailbox. sql.ErrNoRows when the account is gone.
 	ForAccount(ctx context.Context, accountID string) (*models.EmailContact, error)
-	// MergeTopics records choices on a contact, replacing earlier choices for
-	// the same topics and leaving the rest.
-	MergeTopics(ctx context.Context, db bun.IDB, id string, choices map[string]models.TopicChoice) error
+	// ChooseTopics records choices on a contact, replacing earlier choices
+	// for the same topics and leaving the rest. With lift set, it also
+	// removes the address's marketing suppression and records lift, in the
+	// same statement: of concurrent calls only the one that removes the
+	// suppression records lift, so none overwrites another's choice. It
+	// reports whether it lifted; sql.ErrNoRows when the contact is gone.
+	ChooseTopics(ctx context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error)
 }
 
 type emailContactRepository struct {
@@ -62,24 +70,40 @@ func (r *emailContactRepository) ForAccount(ctx context.Context, accountID strin
 		return nil, err
 	}
 	c := new(models.EmailContact)
-	if err := r.db.NewSelect().Model(c).Where("ec.account_id = ?", accountID).Scan(ctx); err != nil {
+	err := r.db.NewSelect().Model(c).Where("ec.account_id = ?", accountID).Scan(ctx)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return c, err
+	}
+	err = r.db.NewSelect().Model(c).
+		Where("lower(ec.email) = (SELECT lower(btrim(a.email)) FROM accounts a WHERE a.id = ?)", accountID).
+		Scan(ctx)
+	if err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-func (r *emailContactRepository) MergeTopics(ctx context.Context, db bun.IDB, id string, choices map[string]models.TopicChoice) error {
-	if len(choices) == 0 {
-		return nil
-	}
+func (r *emailContactRepository) ChooseTopics(ctx context.Context, id string, choices, lift map[string]models.TopicChoice) (bool, error) {
 	patch, err := json.Marshal(choices)
 	if err != nil {
-		return err
+		return false, err
 	}
-	res, err := db.NewUpdate().Model((*models.EmailContact)(nil)).
-		Set("topics = topics || ?::jsonb", string(patch)).
-		Set("updated_at = now()").
-		Where("id = ?", id).
-		Exec(ctx)
-	return oneRow(res, err)
+	liftPatch, err := json.Marshal(lift)
+	if err != nil {
+		return false, err
+	}
+	// A concurrent call waits on the suppression row the first one deletes,
+	// then finds it gone and records only its own choices.
+	var lifted bool
+	err = r.db.NewRaw(`WITH lifted AS (
+			DELETE FROM email_suppressions s USING email_contacts c
+			 WHERE ? AND c.id = ? AND s.email = c.email AND s.scope = 'marketing'
+			RETURNING 1)
+		UPDATE email_contacts
+		   SET topics = topics || CASE WHEN EXISTS (SELECT 1 FROM lifted) THEN ?::jsonb ELSE '{}'::jsonb END || ?::jsonb,
+		       updated_at = now()
+		 WHERE id = ?
+		RETURNING EXISTS (SELECT 1 FROM lifted)`,
+		len(lift) > 0, id, string(liftPatch), string(patch), id).Scan(ctx, &lifted)
+	return lifted, err
 }

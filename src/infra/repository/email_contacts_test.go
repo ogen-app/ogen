@@ -3,11 +3,14 @@ package repository_test
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/pgtest"
 )
 
 func TestEmailContactRepository(t *testing.T) {
@@ -32,15 +35,15 @@ func TestEmailContactRepository(t *testing.T) {
 	}
 
 	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
-	if err := repo.MergeTopics(ctx, db, c.ID, map[string]models.TopicChoice{
+	if _, err := repo.ChooseTopics(ctx, c.ID, map[string]models.TopicChoice{
 		models.TopicProductUpdates: {On: false, Source: models.TopicChoiceLink, At: at, EmailLogID: "el1"},
 		models.TopicOffersEvents:   {On: true, Source: models.TopicChoiceUser, At: at},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.MergeTopics(ctx, db, c.ID, map[string]models.TopicChoice{
+	if _, err := repo.ChooseTopics(ctx, c.ID, map[string]models.TopicChoice{
 		models.TopicOffersEvents: {On: false, Source: models.TopicChoiceUser, At: at},
-	}); err != nil {
+	}, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := repo.GetByEmail(ctx, " ANN@x.test")
@@ -51,8 +54,17 @@ func TestEmailContactRepository(t *testing.T) {
 	if pu.On || pu.EmailLogID != "el1" || !pu.At.Equal(at) || oe.On || len(got.Topics) != 2 {
 		t.Fatalf("topics after merges = %+v", got.Topics)
 	}
-	if err := repo.MergeTopics(ctx, db, "nope", map[string]models.TopicChoice{"x": {}}); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("merge into unknown contact: %v", err)
+	if _, err := repo.ChooseTopics(ctx, "nope", map[string]models.TopicChoice{"x": {}}, nil); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("choose on an unknown contact: %v", err)
+	}
+
+	// An account whose address another account's contact holds in another
+	// case shares that contact.
+	if _, err := db.ExecContext(ctx, `INSERT INTO accounts (id, email, password_hash, name) VALUES ('a2', 'ANN@x.test', 'x', 'Ann twin')`); err != nil {
+		t.Fatal(err)
+	}
+	if twin, err := repo.ForAccount(ctx, "a2"); err != nil || twin.ID != c.ID {
+		t.Fatalf("case twin = %+v, %v", twin, err)
 	}
 
 	supp := repository.NewEmailSuppressionRepository(db)
@@ -118,5 +130,53 @@ func TestWeeklyReportOwnerMemberships(t *testing.T) {
 	got, err := repository.NewWeeklyReportRepository(db).OwnerMemberships(ctx, "acc")
 	if err != nil || len(got) != 1 || got[0].UserID != "u-own" || got[0].TenantName != "Owned" || !got[0].OptedOut {
 		t.Fatalf("owner memberships = %+v, %v", got, err)
+	}
+}
+
+// TestChooseTopicsLiftsOnce turns two different topics on at once for a
+// contact unsubscribed from everything: exactly one call lifts the
+// unsubscribe, and both choices stand.
+func TestChooseTopicsLiftsOnce(t *testing.T) {
+	db := pgtest.MustDB()
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	repo := repository.NewEmailContactRepository(db)
+	supp := repository.NewEmailSuppressionRepository(db)
+
+	for round := range 5 {
+		id := fmt.Sprintf("c%d", round)
+		addr := id + "@x.test"
+		if _, err := db.ExecContext(ctx, `INSERT INTO email_contacts (id, email, source, confirmed_at) VALUES (?, ?, 'import', now())`, id, addr); err != nil {
+			t.Fatal(err)
+		}
+		if err := supp.Upsert(ctx, &models.EmailSuppression{ID: "s" + id, Email: addr, Scope: models.EmailSuppressionScopeMarketing, Reason: models.EmailSuppressionReasonUnsubscribe, Source: models.EmailSuppressionSourceUser}); err != nil {
+			t.Fatal(err)
+		}
+		on := models.TopicChoice{On: true, Source: models.TopicChoiceUser}
+		off := models.TopicChoice{On: false, Source: models.TopicChoiceUser}
+		calls := []struct{ choose, lift map[string]models.TopicChoice }{
+			{map[string]models.TopicChoice{models.TopicProductUpdates: on}, map[string]models.TopicChoice{models.TopicTipsOnboarding: off, models.TopicOffersEvents: off}},
+			{map[string]models.TopicChoice{models.TopicOffersEvents: on}, map[string]models.TopicChoice{models.TopicTipsOnboarding: off, models.TopicProductUpdates: off}},
+		}
+		var wg sync.WaitGroup
+		lifts := make([]bool, len(calls))
+		errs := make([]error, len(calls))
+		for i, call := range calls {
+			wg.Go(func() { lifts[i], errs[i] = repo.ChooseTopics(ctx, id, call.choose, call.lift) })
+		}
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil || lifts[0] == lifts[1] {
+			t.Fatalf("round %d: lifts %v, errs %v", round, lifts, errs)
+		}
+		c, err := repo.GetByID(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Topics[models.TopicProductUpdates].On || !c.Topics[models.TopicOffersEvents].On || c.Topics[models.TopicTipsOnboarding].On {
+			t.Fatalf("round %d: topics %+v", round, c.Topics)
+		}
+		if st, _ := supp.Standing(ctx, addr); st.Marketing {
+			t.Fatalf("round %d: still unsubscribed", round)
+		}
 	}
 }
