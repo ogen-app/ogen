@@ -17,6 +17,11 @@ const (
 	EmailLogFailed            EmailLogStatus = "failed"
 	EmailLogSkippedSuppressed EmailLogStatus = "skipped_suppressed"
 	EmailLogSkippedDisabled   EmailLogStatus = "skipped_disabled"
+	// EmailLogSkippedTopicOff is a marketing email whose topic is off for
+	// the contact; EmailLogSkippedUnconfirmed is one to an imported contact
+	// who hasn't confirmed yet.
+	EmailLogSkippedTopicOff    EmailLogStatus = "skipped_topic_off"
+	EmailLogSkippedUnconfirmed EmailLogStatus = "skipped_unconfirmed"
 	// EmailLogDelivered / EmailLogOpened / EmailLogClicked are the positive
 	// delivery-lifecycle states written by the Resend webhook as
 	// email.delivered / email.opened / email.clicked events arrive.
@@ -48,7 +53,7 @@ func (s EmailLogStatus) Rank() int {
 		return 4
 	case EmailLogClicked:
 		return 5
-	case EmailLogSkippedDisabled, EmailLogSkippedSuppressed:
+	case EmailLogSkippedDisabled, EmailLogSkippedSuppressed, EmailLogSkippedTopicOff, EmailLogSkippedUnconfirmed:
 		return 6
 	case EmailLogFailed:
 		return 7
@@ -81,6 +86,10 @@ type EmailLog struct {
 	ProviderMessageID string         `bun:"provider_message_id,nullzero"                 json:"provider_message_id,omitempty"`
 	IdempotencyKey    string         `bun:"idempotency_key,nullzero"                     json:"idempotency_key,omitempty"`
 	Error             string         `bun:"error,nullzero"                               json:"error,omitempty"`
+	// ContactID and Topic are set for marketing email: the contact it went
+	// to and the topic it belongs to.
+	ContactID string `bun:"contact_id,nullzero" json:"contact_id,omitempty"`
+	Topic     string `bun:"topic,nullzero"      json:"topic,omitempty"`
 
 	// CON-298 engagement rollup, denormalised from email_events for cheap list
 	// queries. LastEvent/LastEventAt track the most recent event of any type;

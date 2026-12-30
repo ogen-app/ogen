@@ -43,6 +43,14 @@ func VerifyUnsubscribe(secret, token string, now time.Time) (string, error) {
 // ScopeWeeklyReport authorises turning off one membership's weekly report.
 const ScopeWeeklyReport = "weekly_report"
 
+// TopicScope authorises turning off one email topic for an address. The
+// subject is the normalised address.
+func TopicScope(topic string) string { return "topic:" + topic }
+
+// ScopeContactConfirm authorises confirming an imported contact. The subject
+// is the contact id.
+const ScopeContactConfirm = "contact_confirm"
+
 // SignScoped is SignUnsubscribe for a capability other than the marketing
 // unsubscribe. The signature also covers scope, so a scoped token never
 // verifies as a marketing token or as another scope's, and vice versa.

@@ -88,6 +88,8 @@ type repos struct {
 	autoPublishAllowlistRepo repository.AutoPublishAllowlistRepository
 	emailTemplateRepo        repository.EmailTemplateRepository
 	emailSuppressionRepo     repository.EmailSuppressionRepository
+	emailTopicRepo           repository.EmailTopicRepository
+	emailContactRepo         repository.EmailContactRepository
 	emailLogRepo             repository.EmailLogRepository
 	emailEventRepo           repository.EmailEventRepository
 	emailBodyRepo            repository.EmailBodyRepository
@@ -174,6 +176,8 @@ func wireRepositories(db, analyticsDB *bun.DB) *repos {
 		autoPublishAllowlistRepo: repository.NewAutoPublishAllowlistRepository(db),
 		emailTemplateRepo:        repository.NewEmailTemplateRepository(db),
 		emailSuppressionRepo:     repository.NewEmailSuppressionRepository(db),
+		emailTopicRepo:           repository.NewEmailTopicRepository(db),
+		emailContactRepo:         repository.NewEmailContactRepository(db),
 		emailLogRepo:             repository.NewEmailLogRepository(db),
 		emailEventRepo:           repository.NewEmailEventRepository(db),
 		emailBodyRepo:            repository.NewEmailBodyRepository(db),

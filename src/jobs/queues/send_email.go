@@ -52,6 +52,13 @@ type SendEmailTask struct {
 	// Feedback is the items a feedback email lists. Nil for every other
 	// template.
 	Feedback *models.FeedbackEmailView `json:"feedback,omitempty"`
+	// ContactID is the marketing contact the email goes to, when the sender
+	// knows it; otherwise the contact is found by address at send time.
+	ContactID string `json:"contact_id,omitempty"`
+	// Topic is the email topic a marketing email belongs to. The email goes
+	// out only when the topic is on for the contact, and its unsubscribe
+	// link turns off just this topic. See emailTopic for the default.
+	Topic string `json:"topic,omitempty"`
 }
 
 // Kind implements JobArgs.
@@ -118,6 +125,7 @@ func (p *SendEmailProcessor) Prepare(ctx context.Context, t SendEmailTask) (*Pre
 // message, stores its rendered body beside the log.
 func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) {
 	ctx = tenantctx.With(ctx, prep.Log.TenantID)
+	p.fillContact(ctx, &prep.Log)
 	id := p.writeLog(ctx, prep.Log, status, providerMsgID, errMsg)
 	if status == models.EmailLogSent || status == models.EmailLogFailed {
 		p.writeBody(ctx, id, prep.Rendered, prep.Message.From, prep.Message.ReplyTo)
@@ -126,6 +134,9 @@ func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEm
 
 func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
 	return models.EmailLog{
+		ID:             emailLogID(t.IdempotencyKey),
+		ContactID:      t.ContactID,
+		Topic:          emailTopic(t),
 		TenantID:       t.TenantID,
 		UserID:         t.UserID,
 		TemplateID:     t.TemplateKey,
@@ -187,6 +198,15 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 		slog.InfoContext(ctx, "send_email skipped: suppressed", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "kind", string(t.EmailKind))
 		return nil, nil
 	}
+	skip, err := p.contactGate(ctx, t, rcpt.email, &logBase)
+	if err != nil {
+		return nil, err // transient (DB)
+	}
+	if skip != "" {
+		p.writeLog(ctx, logBase, skip, "", "")
+		slog.InfoContext(ctx, "send_email skipped: "+string(skip), logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "topic", logBase.Topic)
+		return nil, nil
+	}
 
 	tmpl, err := dep.Templates.GetByKey(ctx, t.TemplateKey)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -198,7 +218,7 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 		return nil, err // transient (DB)
 	}
 
-	headers, unsubURL, ok, err := p.unsubscribeHeaders(ctx, t, rcpt.email)
+	headers, unsubURL, ok, err := p.unsubscribeHeaders(ctx, t, rcpt.email, logBase.ID)
 	if err != nil {
 		return nil, err // transient (secret read)
 	}
@@ -315,9 +335,11 @@ func (p *SendEmailProcessor) resolveRecipient(ctx context.Context, t SendEmailTa
 
 // unsubscribeHeaders builds the one-click unsubscribe headers marketing mail
 // and the weekly report must carry, returning the unsubscribe URL for the
-// template. Other mail gets no headers. ok is false when there is no link
-// secret to sign the URL with; err is a transient secret-read failure.
-func (p *SendEmailProcessor) unsubscribeHeaders(ctx context.Context, t SendEmailTask, toEmail string) (headers map[string]string, unsubURL string, ok bool, err error) {
+// template. Marketing mail with a topic links to turning off that topic,
+// carrying logID so the change can be traced to this email. Other mail gets
+// no headers. ok is false when there is no link secret to sign the URL with;
+// err is a transient secret-read failure.
+func (p *SendEmailProcessor) unsubscribeHeaders(ctx context.Context, t SendEmailTask, toEmail, logID string) (headers map[string]string, unsubURL string, ok bool, err error) {
 	headers = map[string]string{}
 	weekly := t.TemplateKey == templates.KeyWeeklyReport && t.UserID != ""
 	if t.EmailKind != models.EmailKindMarketing && !weekly {
@@ -332,9 +354,12 @@ func (p *SendEmailProcessor) unsubscribeHeaders(ctx context.Context, t SendEmail
 	if secret == "" {
 		return nil, "", false, nil
 	}
-	if weekly {
+	switch topic := emailTopic(t); {
+	case weekly:
 		unsubURL = p.Deps.weeklyReportUnsubscribeURL(secret, t.UserID)
-	} else {
+	case topic != "":
+		unsubURL = p.Deps.topicUnsubscribeURL(secret, toEmail, topic, logID)
+	default:
 		unsubURL = p.Deps.unsubscribeURL(secret, toEmail)
 	}
 	headers["List-Unsubscribe"] = "<" + unsubURL + ">"
@@ -431,13 +456,15 @@ func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog,
 	if p.Deps.Logs == nil {
 		return ""
 	}
-	id, err := models.NewID()
-	if err != nil {
-		slog.WarnContext(ctx, "email_log id gen failed", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
-		return ""
-	}
 	row := base
-	row.ID = id
+	if row.ID == "" {
+		id, err := models.NewID()
+		if err != nil {
+			slog.WarnContext(ctx, "email_log id gen failed", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
+			return ""
+		}
+		row.ID = id
+	}
 	row.Status = status
 	row.ProviderMessageID = providerMsgID
 	row.Error = errMsg
@@ -445,7 +472,7 @@ func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog,
 		slog.WarnContext(ctx, "email_log insert failed (best-effort)", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
 		return "" // no committed parent row → don't attempt the body write
 	}
-	return id
+	return row.ID
 }
 
 // writeBody best-effort persists the rendered body against a just-written
@@ -507,7 +534,7 @@ func emailActivityType(status models.EmailLogStatus) string {
 		return "email_sent"
 	case models.EmailLogFailed:
 		return "email_send_failed"
-	case models.EmailLogSkippedSuppressed, models.EmailLogSkippedDisabled:
+	case models.EmailLogSkippedSuppressed, models.EmailLogSkippedDisabled, models.EmailLogSkippedTopicOff, models.EmailLogSkippedUnconfirmed:
 		return "email_skipped"
 	default:
 		// Defensive: the job only ever logs the statuses above, but keep a

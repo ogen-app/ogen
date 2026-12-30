@@ -12,7 +12,6 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 
-	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
 )
 
@@ -36,12 +35,8 @@ func (f *fakeReportPrefs) SetOptOut(_ context.Context, userID string, optOut boo
 
 func weeklyReportApp(prefs *fakeReportPrefs) *fiber.App {
 	app := fiber.New()
-	auth := func(c *fiber.Ctx) error {
-		c.Locals("session", &models.Session{UserID: "u1", TenantID: "t1"})
-		return c.Next()
-	}
 	secret := func(context.Context) (string, error) { return "link-secret", nil }
-	NewWeeklyReportEmailHandler(prefs, secret, auth).Register(app)
+	NewWeeklyReportEmailHandler(prefs, secret).Register(app)
 	return app
 }
 
@@ -97,20 +92,5 @@ func TestWeeklyReportUnsubscribeRejectsBadTokens(t *testing.T) {
 	}
 	if code, _ := doReq(t, app, "POST", "/api/email/weekly-report/unsubscribe/confirm", "token="+gone, fiber.MIMEApplicationForm); code != 400 {
 		t.Fatalf("deleted membership: %d", code)
-	}
-}
-
-func TestEmailPreferences(t *testing.T) {
-	prefs := &fakeReportPrefs{out: map[string]bool{"u1": false}}
-	app := weeklyReportApp(prefs)
-
-	if code, body := doReq(t, app, "GET", "/api/me/email-preferences", "", ""); code != 200 || body != `{"weekly_report":true}` {
-		t.Fatalf("get: %d %s", code, body)
-	}
-	if code, body := doReq(t, app, "PATCH", "/api/me/email-preferences", `{"weekly_report":false}`, fiber.MIMEApplicationJSON); code != 200 || body != `{"weekly_report":false}` || !prefs.out["u1"] {
-		t.Fatalf("patch: %d %s", code, body)
-	}
-	if code, _ := doReq(t, app, "PATCH", "/api/me/email-preferences", `{"weekly_report":"no"}`, fiber.MIMEApplicationJSON); code != 400 {
-		t.Fatalf("bad body: %d", code)
 	}
 }

@@ -553,6 +553,7 @@ func (e *Enqueuer) EnqueueDripTx(ctx context.Context, tx *sql.Tx, userID, tenant
 			TenantID:       tenantID,
 			TemplateKey:    step.Key,
 			EmailKind:      models.EmailKindMarketing,
+			Topic:          models.TopicTipsOnboarding,
 			IdempotencyKey: step.Key + ":" + userID,
 		}, &EnqueueOpts{ScheduledAt: now.Add(step.Offset)}); err != nil {
 			return err

@@ -18,41 +18,30 @@ type WeeklyReportPrefs interface {
 }
 
 // WeeklyReportEmailHandler serves the weekly report's opt-out: the public,
-// token-gated unsubscribe pages linked from the email, and the signed-in
-// preference endpoint behind the settings toggle. Like the marketing
-// unsubscribe, the link (GET) only renders a confirmation page, so a link
+// token-gated unsubscribe pages linked from the email. The signed-in switch
+// is in EmailPreferencesHandler. Like the marketing unsubscribe, the link (GET) only renders a confirmation page, so a link
 // prefetcher can't turn the report off; the change happens on a POST.
 type WeeklyReportEmailHandler struct {
 	prefs      WeeklyReportPrefs
 	linkSecret SecretResolver
-	auth       fiber.Handler
 }
 
 // NewWeeklyReportEmailHandler wires the handler.
-func NewWeeklyReportEmailHandler(prefs WeeklyReportPrefs, linkSecret SecretResolver, auth fiber.Handler) *WeeklyReportEmailHandler {
-	return &WeeklyReportEmailHandler{prefs: prefs, linkSecret: linkSecret, auth: auth}
+func NewWeeklyReportEmailHandler(prefs WeeklyReportPrefs, linkSecret SecretResolver) *WeeklyReportEmailHandler {
+	return &WeeklyReportEmailHandler{prefs: prefs, linkSecret: linkSecret}
 }
 
-// Register mounts the routes. The unsubscribe routes are public (the token is
-// the capability); the preference routes need a session.
+// Register mounts the public routes (the token is the capability).
 func (h *WeeklyReportEmailHandler) Register(app *fiber.App) {
 	app.Get("/api/email/weekly-report/unsubscribe", h.Unsubscribe)
 	app.Post("/api/email/weekly-report/unsubscribe/confirm", h.UnsubscribeConfirm)
 	app.Post("/api/email/weekly-report/unsubscribe", h.UnsubscribeOneClick)
 	app.Post("/api/email/weekly-report/resubscribe", h.Resubscribe)
-	app.Get("/api/me/email-preferences", h.auth, h.GetPreferences)
-	app.Patch("/api/me/email-preferences", h.auth, h.UpdatePreferences)
 }
 
-// emailPreferences is the signed-in member's email settings for the active
-// workspace.
-type emailPreferences struct {
+// weeklyReportState is the one-click unsubscribe's reply.
+type weeklyReportState struct {
 	WeeklyReport bool `json:"weekly_report"`
-}
-
-// emailPreferencesPatch is the PATCH body; an omitted field is left as is.
-type emailPreferencesPatch struct {
-	WeeklyReport *bool `json:"weekly_report"`
 }
 
 // Unsubscribe godoc
@@ -99,14 +88,14 @@ func (h *WeeklyReportEmailHandler) UnsubscribeConfirm(c *fiber.Ctx) error {
 // @Produce      json
 // @Param        token              query     string  true   "Signed weekly-report token"
 // @Param        List-Unsubscribe   formData  string  false  "RFC 8058 one-click marker"  Enums(One-Click)
-// @Success      200  {object}  emailPreferences
+// @Success      200  {object}  weeklyReportState
 // @Failure      400  {object}  map[string]string
 // @Router       /api/email/weekly-report/unsubscribe [post]
 func (h *WeeklyReportEmailHandler) UnsubscribeOneClick(c *fiber.Ctx) error {
 	if err := h.set(c, true); err != nil {
 		return tokenErrorJSON(err)
 	}
-	return c.JSON(emailPreferences{WeeklyReport: false})
+	return c.JSON(weeklyReportState{WeeklyReport: false})
 }
 
 // Resubscribe godoc
@@ -124,61 +113,6 @@ func (h *WeeklyReportEmailHandler) Resubscribe(c *fiber.Ctx) error {
 	}
 	return c.Type("html").SendString(brandedPage("Resubscribed", "The weekly report is back on",
 		"You'll get the report for this workspace every Monday at 9:00 your workspace time.", ""))
-}
-
-// GetPreferences godoc
-// @Summary      Email preferences
-// @Description  The signed-in member's email preferences for the active workspace.
-// @Tags         email
-// @Produce      json
-// @Security     CookieAuth
-// @Success      200  {object}  emailPreferences
-// @Failure      401  {object}  map[string]string
-// @Router       /api/me/email-preferences [get]
-func (h *WeeklyReportEmailHandler) GetPreferences(c *fiber.Ctx) error {
-	s, err := sessionFrom(c)
-	if err != nil {
-		return err
-	}
-	out, err := h.prefs.OptedOut(reqCtx(c), s.UserID)
-	if err != nil {
-		return notFound(err, "membership not found")
-	}
-	return c.JSON(emailPreferences{WeeklyReport: !out})
-}
-
-// UpdatePreferences godoc
-// @Summary      Update email preferences
-// @Description  Turns the weekly report on or off for the signed-in member in the active workspace.
-// @Tags         email
-// @Accept       json
-// @Produce      json
-// @Security     CookieAuth
-// @Param        body  body  emailPreferencesPatch  true  "Preferences to change"
-// @Success      200  {object}  emailPreferences
-// @Failure      400  {object}  map[string]string
-// @Failure      401  {object}  map[string]string
-// @Router       /api/me/email-preferences [patch]
-func (h *WeeklyReportEmailHandler) UpdatePreferences(c *fiber.Ctx) error {
-	s, err := sessionFrom(c)
-	if err != nil {
-		return err
-	}
-	var body emailPreferencesPatch
-	if err := c.BodyParser(&body); err != nil {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid body")
-	}
-	ctx := reqCtx(c)
-	if body.WeeklyReport != nil {
-		if err := h.prefs.SetOptOut(ctx, s.UserID, !*body.WeeklyReport); err != nil {
-			return notFound(err, "membership not found")
-		}
-	}
-	out, err := h.prefs.OptedOut(ctx, s.UserID)
-	if err != nil {
-		return notFound(err, "membership not found")
-	}
-	return c.JSON(emailPreferences{WeeklyReport: !out})
 }
 
 // resolve verifies the token and returns the membership it names.

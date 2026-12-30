@@ -16,6 +16,7 @@ import (
 	"github.com/ogen-app/ogen/src/kernel/config"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/transport/handlers"
+	"github.com/ogen-app/ogen/src/usecase/marketing"
 )
 
 // emailRuntime bundles the CON-154 email collaborators built at boot: the job
@@ -24,7 +25,10 @@ import (
 type emailRuntime struct {
 	Deps    queues.EmailDeps
 	Handler *handlers.EmailHandler
-	Webhook *handlers.ResendWebhookHandler
+	// Marketing changes contacts' topic choices for the public pages and the
+	// in-app settings.
+	Marketing *marketing.Service
+	Webhook   *handlers.ResendWebhookHandler
 	// LinkSecret resolves the key that signs the email's public links.
 	LinkSecret handlers.SecretResolver
 }
@@ -45,6 +49,7 @@ func initEmail(
 	eventRepo repository.EmailEventRepository,
 	bodyRepo repository.EmailBodyRepository,
 	userRepo repository.UserRepository,
+	prefs *marketing.Service,
 	activityRecorder *activity.Recorder,
 ) (emailRuntime, error) {
 	apiKey := func(ctx context.Context) (string, error) { return secretStore.Get(ctx, secrets.NameResendAPIKey) }
@@ -80,7 +85,8 @@ func initEmail(
 
 	return emailRuntime{
 		Deps:       deps,
-		Handler:    handlers.NewEmailHandler(suppressionRepo, linkSecret),
+		Handler:    handlers.NewEmailHandler(prefs, linkSecret),
+		Marketing:  prefs,
 		Webhook:    handlers.NewResendWebhookHandler(suppressionRepo, logRepo, eventRepo, webhookSecret),
 		LinkSecret: linkSecret,
 	}, nil

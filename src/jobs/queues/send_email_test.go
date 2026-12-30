@@ -121,6 +121,10 @@ func (f *fakeSuppRepo) IsSuppressed(_ context.Context, addr string, kind models.
 	}
 	return false, nil
 }
+func (f *fakeSuppRepo) Standing(_ context.Context, email string) (repository.SuppressionStanding, error) {
+	set := f.entries[repository.NormalizeEmail(email)]
+	return repository.SuppressionStanding{Marketing: set[models.EmailSuppressionScopeMarketing], All: set[models.EmailSuppressionScopeAll]}, nil
+}
 func (f *fakeSuppRepo) RemoveMarketing(_ context.Context, email string) error {
 	if set := f.entries[repository.NormalizeEmail(email)]; set != nil {
 		delete(set, models.EmailSuppressionScopeMarketing)
@@ -532,8 +536,9 @@ func TestSendEmailMarketingBuildsUnsubscribe(t *testing.T) {
 	if msg.Headers["List-Unsubscribe-Post"] != "List-Unsubscribe=One-Click" {
 		t.Errorf("one-click header: got %q", msg.Headers["List-Unsubscribe-Post"])
 	}
-	if !strings.Contains(msg.HTML, "https://app.example/api/email/unsubscribe?token=") {
-		t.Errorf("rendered html missing unsubscribe link: %q", msg.HTML)
+	// The drip belongs to Tips & onboarding, so its link turns off just that.
+	if !strings.Contains(msg.HTML, "https://app.example/api/email/unsubscribe?") || !strings.Contains(msg.HTML, "topic=tips_onboarding") {
+		t.Errorf("rendered html missing the topic unsubscribe link: %q", msg.HTML)
 	}
 }
 

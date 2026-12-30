@@ -2,8 +2,11 @@ package handlers
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"html"
+	"net/url"
+	"regexp"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
@@ -11,6 +14,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/usecase/marketing"
 )
 
 // SecretResolver resolves a named secret (e.g. email_link_secret) per call so a
@@ -18,20 +22,36 @@ import (
 // secrets.Store in server wiring.
 type SecretResolver func(ctx context.Context) (string, error)
 
-// EmailHandler serves the public marketing-unsubscribe surface.
+// MarketingPrefs reads and changes contacts' marketing choices.
+// *marketing.Service implements it.
+type MarketingPrefs interface {
+	Standing(ctx context.Context, c *models.EmailContact) (marketing.Standing, error)
+	SetTopics(ctx context.Context, c *models.EmailContact, set map[string]bool, ch marketing.Change) error
+	UnsubscribeAll(ctx context.Context, email string, source models.EmailSuppressionSource) error
+	Resubscribe(ctx context.Context, email string) error
+	ContactByEmail(ctx context.Context, email string) (*models.EmailContact, error)
+	ContactForAccount(ctx context.Context, accountID string) (*models.EmailContact, error)
+	Topic(ctx context.Context, key string) (*models.EmailTopic, error)
+}
+
+// EmailHandler serves the public unsubscribe surface linked from marketing
+// email. A link names a topic when its email had one: it turns off just that
+// topic. A link with no topic (older email) unsubscribes the address from all
+// marketing email.
+//
 // The link (GET) verifies the token and renders a confirmation page but NEVER
 // mutates — so a mail scanner / link prefetcher issuing a GET can't unsubscribe
-// a user. Suppression happens only on a POST: the confirmation form (/confirm)
-// and the RFC 8058 one-click. A resubscribe POST removes the marketing
-// suppression. The token is the capability, so no auth is required.
+// a user. Changes happen only on a POST: the confirmation form (/confirm)
+// and the RFC 8058 one-click. A resubscribe POST undoes the change. The token
+// is the capability, so no auth is required.
 type EmailHandler struct {
-	suppressions repository.EmailSuppressionRepository
-	linkSecret   SecretResolver
+	prefs      MarketingPrefs
+	linkSecret SecretResolver
 }
 
 // NewEmailHandler constructs the unsubscribe handler.
-func NewEmailHandler(suppressions repository.EmailSuppressionRepository, linkSecret SecretResolver) *EmailHandler {
-	return &EmailHandler{suppressions: suppressions, linkSecret: linkSecret}
+func NewEmailHandler(prefs MarketingPrefs, linkSecret SecretResolver) *EmailHandler {
+	return &EmailHandler{prefs: prefs, linkSecret: linkSecret}
 }
 
 // Register mounts the public routes (no auth — token-gated).
@@ -42,69 +62,86 @@ func (h *EmailHandler) Register(app *fiber.App) {
 	app.Post("/api/email/resubscribe", h.Resubscribe)
 }
 
+// unsubscribeLink is what a verified unsubscribe link names: the address,
+// and for a topic link the topic and the email it came in.
+type unsubscribeLink struct {
+	token   string
+	address string
+	topic   string
+	logID   string
+}
+
 // Unsubscribe godoc
 // @Summary      Unsubscribe landing (link)
 // @Description  Verifies a signed token and renders a confirmation page.
-// @Description  Idempotent — GET never suppresses (so prefetchers / mail
+// @Description  Idempotent — GET never changes anything (so prefetchers / mail
 // @Description  scanners can't unsubscribe a user); the form POSTs to /confirm.
+// @Description  A link with a topic asks about that topic only.
 // @Tags         email
 // @Produce      html
-// @Param        token  query  string  true  "Signed unsubscribe token"
+// @Param        token  query  string  true   "Signed unsubscribe token"
+// @Param        topic  query  string  false  "Topic the token is for"
+// @Param        e      query  string  false  "Email the link came in"
 // @Success      200  {string}  string  "Confirmation page"
 // @Failure      400  {string}  string  "Invalid or expired token"
 // @Router       /api/email/unsubscribe [get]
 func (h *EmailHandler) Unsubscribe(c *fiber.Ctx) error {
-	if _, err := h.resolve(c); err != nil {
-		if isTokenError(err) {
-			return c.Status(fiber.StatusBadRequest).Type("html").SendString(unsubscribeInvalidPage())
-		}
-		return err // secret-read / server error → 500
+	link, secret, err := h.resolve(c)
+	if err != nil {
+		return unsubscribePageError(c, err)
 	}
-	return c.Status(fiber.StatusOK).Type("html").SendString(unsubscribeConfirmPage(tokenFrom(c)))
+	if link.topic == "" {
+		return c.Type("html").SendString(unsubscribeConfirmPage(link.token))
+	}
+	return c.Type("html").SendString(topicUnsubscribeConfirmPage(link, h.topicName(reqCtx(c), link.topic), preferencesURL(secret, link.address)))
 }
 
 // UnsubscribeConfirm godoc
 // @Summary      Confirm unsubscribe (form POST)
-// @Description  Verifies the token, suppresses the address from marketing mail,
-// @Description  and renders the success page (with a resubscribe option).
+// @Description  Verifies the token and turns off the link's topic, or, for a
+// @Description  link with no topic, suppresses the address from all marketing
+// @Description  email. Renders the success page with an undo.
 // @Tags         email
 // @Accept       x-www-form-urlencoded
 // @Produce      html
-// @Param        token  formData  string  true  "Signed unsubscribe token"
+// @Param        token  formData  string  true   "Signed unsubscribe token"
+// @Param        topic  formData  string  false  "Topic the token is for"
+// @Param        e      formData  string  false  "Email the link came in"
 // @Success      200  {string}  string  "Unsubscribed page"
 // @Failure      400  {string}  string  "Invalid or expired token"
 // @Router       /api/email/unsubscribe/confirm [post]
 func (h *EmailHandler) UnsubscribeConfirm(c *fiber.Ctx) error {
-	addr, err := h.resolve(c)
-	if isTokenError(err) {
-		return c.Status(fiber.StatusBadRequest).Type("html").SendString(unsubscribeInvalidPage())
-	}
+	link, secret, err := h.resolve(c)
 	if err != nil {
-		return err // secret-read / server error → 500
+		return unsubscribePageError(c, err)
 	}
-	if err := h.suppress(reqCtx(c), addr); err != nil {
+	if err := h.unsubscribe(reqCtx(c), link); err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusOK).Type("html").SendString(unsubscribeOKPage(tokenFrom(c)))
+	if link.topic == "" {
+		return c.Type("html").SendString(unsubscribeOKPage(link.token))
+	}
+	return c.Type("html").SendString(topicUnsubscribedPage(link, h.topicName(reqCtx(c), link.topic), preferencesURL(secret, link.address)))
 }
 
 // UnsubscribeOneClick godoc
 // @Summary      One-click unsubscribe (RFC 8058)
-// @Description  The POST target advertised in the List-Unsubscribe-Post header.
+// @Description  The POST target advertised in the List-Unsubscribe-Post header:
+// @Description  turns off the link's topic, or all marketing email for a link
+// @Description  with no topic.
 // @Tags         email
 // @Param        token  query  string  false  "Signed unsubscribe token"
+// @Param        topic  query  string  false  "Topic the token is for"
+// @Param        e      query  string  false  "Email the link came in"
 // @Success      200  "Unsubscribed"
 // @Failure      400  {object}  map[string]string
 // @Router       /api/email/unsubscribe [post]
 func (h *EmailHandler) UnsubscribeOneClick(c *fiber.Ctx) error {
-	addr, err := h.resolve(c)
-	if isTokenError(err) {
-		return fiber.NewError(fiber.StatusBadRequest, "invalid or expired token")
-	}
+	link, _, err := h.resolve(c)
 	if err != nil {
-		return err
+		return tokenErrorJSON(err)
 	}
-	if err := h.suppress(reqCtx(c), addr); err != nil {
+	if err := h.unsubscribe(reqCtx(c), link); err != nil {
 		return err
 	}
 	return c.SendStatus(fiber.StatusOK)
@@ -112,37 +149,88 @@ func (h *EmailHandler) UnsubscribeOneClick(c *fiber.Ctx) error {
 
 // Resubscribe godoc
 // @Summary      Resubscribe to marketing email
-// @Description  Verifies the token and removes the marketing suppression for
-// @Description  the address (re-opt-in). Any hard-bounce/complaint suppression
-// @Description  is left in place.
+// @Description  Verifies the token and undoes the unsubscribe: turns the
+// @Description  link's topic back on, or, for a link with no topic, removes the
+// @Description  marketing suppression. A hard-bounce/complaint suppression is
+// @Description  left in place.
 // @Tags         email
 // @Accept       x-www-form-urlencoded
 // @Produce      html
-// @Param        token  formData  string  true  "Signed unsubscribe token"
+// @Param        token  formData  string  true   "Signed unsubscribe token"
+// @Param        topic  formData  string  false  "Topic the token is for"
 // @Success      200  {string}  string  "Resubscribed page"
 // @Failure      400  {string}  string  "Invalid or expired token"
 // @Router       /api/email/resubscribe [post]
 func (h *EmailHandler) Resubscribe(c *fiber.Ctx) error {
-	addr, err := h.resolve(c)
-	if isTokenError(err) {
-		return c.Status(fiber.StatusBadRequest).Type("html").SendString(unsubscribeInvalidPage())
+	link, secret, err := h.resolve(c)
+	if err != nil {
+		return unsubscribePageError(c, err)
+	}
+	ctx := reqCtx(c)
+	if link.topic == "" {
+		if err := h.prefs.Resubscribe(ctx, link.address); err != nil {
+			return err
+		}
+		return c.Type("html").SendString(resubscribeOKPage())
+	}
+	contact, err := h.prefs.ContactByEmail(ctx, link.address)
+	if errors.Is(err, sql.ErrNoRows) {
+		return unsubscribePageError(c, email.ErrInvalidToken)
 	}
 	if err != nil {
 		return err
 	}
-	if err := h.suppressions.RemoveMarketing(reqCtx(c), addr); err != nil {
+	err = h.prefs.SetTopics(ctx, contact, map[string]bool{link.topic: true}, marketing.Change{Source: models.TopicChoiceLink, EmailLogID: link.logID})
+	if errors.Is(err, marketing.ErrUnknownTopic) {
+		return unsubscribePageError(c, email.ErrInvalidToken)
+	}
+	if err != nil {
 		return err
 	}
-	return c.Status(fiber.StatusOK).Type("html").SendString(resubscribeOKPage())
+	return c.Type("html").SendString(topicResubscribedPage(h.topicName(ctx, link.topic), preferencesURL(secret, link.address)))
+}
+
+// unsubscribe turns off the link's topic, or unsubscribes the address from
+// all marketing email for a link with no topic. A topic link for an address
+// that is no longer a contact unsubscribes it from everything, the only
+// choice it can still hold; one for a topic since deleted changes nothing.
+func (h *EmailHandler) unsubscribe(ctx context.Context, link unsubscribeLink) error {
+	if link.topic == "" {
+		return h.prefs.UnsubscribeAll(ctx, link.address, models.EmailSuppressionSourceUser)
+	}
+	contact, err := h.prefs.ContactByEmail(ctx, link.address)
+	if errors.Is(err, sql.ErrNoRows) {
+		return h.prefs.UnsubscribeAll(ctx, link.address, models.EmailSuppressionSourceUser)
+	}
+	if err != nil {
+		return err
+	}
+	err = h.prefs.SetTopics(ctx, contact, map[string]bool{link.topic: false}, marketing.Change{Source: models.TopicChoiceLink, EmailLogID: link.logID})
+	if errors.Is(err, marketing.ErrUnknownTopic) {
+		return nil
+	}
+	return err
+}
+
+// topicName is a topic's display name, or its key when it can't be read.
+func (h *EmailHandler) topicName(ctx context.Context, key string) string {
+	if t, err := h.prefs.Topic(ctx, key); err == nil {
+		return t.Name
+	}
+	return key
 }
 
 // tokenFrom extracts the signed token from the query or the form body.
 func tokenFrom(c *fiber.Ctx) string {
-	token := c.Query("token")
-	if token == "" {
-		token = c.FormValue("token")
+	return paramFrom(c, "token")
+}
+
+// paramFrom reads a link parameter from the query or the form body.
+func paramFrom(c *fiber.Ctx, name string) string {
+	if v := c.Query(name); v != "" {
+		return v
 	}
-	return token
+	return c.FormValue(name)
 }
 
 // isTokenError reports whether err is a bad/expired token (→ 400), as opposed to
@@ -151,36 +239,51 @@ func isTokenError(err error) bool {
 	return errors.Is(err, email.ErrInvalidToken) || errors.Is(err, email.ErrExpiredToken)
 }
 
-// resolve extracts the token and returns the address it authorises. A
-// missing/forged/expired token yields email.ErrInvalidToken / ErrExpiredToken; a
-// secret-read failure returns that error (mapped to 500).
-func (h *EmailHandler) resolve(c *fiber.Ctx) (string, error) {
-	token := tokenFrom(c)
-	if token == "" {
-		return "", email.ErrInvalidToken
+// emailLogIDPattern bounds the unsigned e= parameter to what an email_logs id
+// looks like, so junk never reaches a stored choice.
+var emailLogIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,40}$`)
+
+// resolve verifies the link's token for its topic (or for the whole address
+// when it names none) and returns what it authorises, with the link secret
+// for building follow-on links. A missing/forged/expired token yields
+// email.ErrInvalidToken / ErrExpiredToken; a secret-read failure returns that
+// error (mapped to 500).
+func (h *EmailHandler) resolve(c *fiber.Ctx) (unsubscribeLink, string, error) {
+	link := unsubscribeLink{token: tokenFrom(c), topic: paramFrom(c, "topic")}
+	if link.token == "" {
+		return link, "", email.ErrInvalidToken
 	}
 	secret, err := h.linkSecret(reqCtx(c))
 	if err != nil {
-		return "", err
+		return link, "", err
 	}
 	if secret == "" {
-		return "", email.ErrInvalidToken
+		return link, "", email.ErrInvalidToken
 	}
-	return email.VerifyUnsubscribe(secret, token, time.Now().UTC())
+	now := time.Now().UTC()
+	if link.topic == "" {
+		link.address, err = email.VerifyUnsubscribe(secret, link.token, now)
+	} else {
+		link.address, err = email.VerifyScoped(secret, email.TopicScope(link.topic), link.token, now)
+	}
+	if e := paramFrom(c, "e"); emailLogIDPattern.MatchString(e) {
+		link.logID = e
+	}
+	return link, secret, err
 }
 
-func (h *EmailHandler) suppress(ctx context.Context, addr string) error {
-	id, err := models.NewID()
-	if err != nil {
-		return err
+// preferencesURL is the hosted preferences page for an address, relative to
+// the API host the unsubscribe pages are served from.
+func preferencesURL(secret, address string) string {
+	token := email.SignUnsubscribe(secret, repository.NormalizeEmail(address), time.Now().UTC())
+	return "/api/email/preferences?token=" + url.QueryEscape(token)
+}
+
+func unsubscribePageError(c *fiber.Ctx, err error) error {
+	if isTokenError(err) {
+		return c.Status(fiber.StatusBadRequest).Type("html").SendString(unsubscribeInvalidPage())
 	}
-	return h.suppressions.Upsert(ctx, &models.EmailSuppression{
-		ID:     id,
-		Email:  repository.NormalizeEmail(addr),
-		Scope:  models.EmailSuppressionScopeMarketing,
-		Reason: models.EmailSuppressionReasonUnsubscribe,
-		Source: models.EmailSuppressionSourceUser,
-	})
+	return err // secret-read / server error → 500
 }
 
 // --- Branded pages (Ogen / Harbor) ---------------------------------------
@@ -247,4 +350,38 @@ func unsubscribeInvalidPage() string {
 	return brandedPage("Invalid link", "This link is no longer valid",
 		"The unsubscribe link is invalid or has expired. Please use the link in a more recent email.",
 		"")
+}
+
+// topicForm is a token form that also carries the link's topic and email.
+func topicForm(action string, link unsubscribeLink, buttonLabel string) string {
+	return `<form method="post" action="` + action + `">` +
+		`<input type="hidden" name="token" value="` + html.EscapeString(link.token) + `">` +
+		`<input type="hidden" name="topic" value="` + html.EscapeString(link.topic) + `">` +
+		`<input type="hidden" name="e" value="` + html.EscapeString(link.logID) + `">` +
+		brandButton(buttonLabel) + `</form>`
+}
+
+// preferencesLink is the quiet "manage everything" link under a page's
+// action.
+func preferencesLink(prefsURL string) string {
+	return `<p style="margin:20px 0 0;font-size:14px;line-height:22px;">` +
+		`<a href="` + html.EscapeString(prefsURL) + `" style="color:#151515;">Manage all email preferences</a></p>`
+}
+
+func topicUnsubscribeConfirmPage(link unsubscribeLink, topicName, prefsURL string) string {
+	return brandedPage("Unsubscribe", "Unsubscribe from "+topicName+"?",
+		"You'll stop getting "+html.EscapeString(topicName)+" emails from Ogen. Other topics and account emails aren't affected.",
+		topicForm("/api/email/unsubscribe/confirm", link, "Unsubscribe")+preferencesLink(prefsURL))
+}
+
+func topicUnsubscribedPage(link unsubscribeLink, topicName, prefsURL string) string {
+	return brandedPage("Unsubscribed", "You're unsubscribed from "+topicName,
+		"You won't get "+html.EscapeString(topicName)+" emails from Ogen any more. Clicked by mistake?",
+		topicForm("/api/email/resubscribe", link, "Undo")+preferencesLink(prefsURL))
+}
+
+func topicResubscribedPage(topicName, prefsURL string) string {
+	return brandedPage("Resubscribed", topicName+" is back on",
+		"You'll get "+html.EscapeString(topicName)+" emails from Ogen again.",
+		preferencesLink(prefsURL))
 }
