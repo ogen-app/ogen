@@ -150,9 +150,18 @@ func (s *emailAdminService) GetTenantEmail(ctx context.Context, req *emailv1.Get
 	if log == nil {
 		return nil, status.Error(codes.NotFound, "email not found")
 	}
+	detail, err := s.detail(ctx, log)
+	if err != nil {
+		return nil, err
+	}
+	return &emailv1.GetTenantEmailResponse{Email: detail}, nil
+}
+
+// detail is one email's summary, timeline and body.
+func (s *emailAdminService) detail(ctx context.Context, log *models.EmailLog) (*emailv1.EmailDetail, error) {
 	events, err := s.events.ListByEmailLogID(ctx, log.ID)
 	if err != nil {
-		return nil, s.internal(ctx, "get tenant email events", err)
+		return nil, s.internal(ctx, "get email events", err)
 	}
 
 	detail := &emailv1.EmailDetail{
@@ -172,11 +181,10 @@ func (s *emailAdminService) GetTenantEmail(ctx context.Context, req *emailv1.Get
 	// Either way, degrade to body_available = false — summary + timeline are still
 	// returned — and log WHY so a missing body is diagnosable (§5.4) rather than a
 	// silent false.
-	if s.serveStoredBody(ctx, detail, log.ID) {
-		return &emailv1.GetTenantEmailResponse{Email: detail}, nil
+	if !s.serveStoredBody(ctx, detail, log.ID) {
+		s.serveLiveBody(ctx, detail, log)
 	}
-	s.serveLiveBody(ctx, detail, log)
-	return &emailv1.GetTenantEmailResponse{Email: detail}, nil
+	return detail, nil
 }
 
 // NotifyOperatorsTenantRegistered fans out the admin_tenant_registered
