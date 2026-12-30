@@ -7712,9 +7712,87 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/email/preferences": {
+            "get": {
+                "description": "Verifies the address token and renders a switch per topic, the weekly report of each workspace the address owns, Save and Unsubscribe from all. GET changes nothing.",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "email"
+                ],
+                "summary": "Hosted email preferences page",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Signed address token",
+                        "name": "token",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Preferences page",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or expired token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "action=save sets each topic and weekly report to its box; action=unsubscribe_all turns off all marketing email and every weekly report.",
+                "consumes": [
+                    "application/x-www-form-urlencoded"
+                ],
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "email"
+                ],
+                "summary": "Save the hosted email preferences",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Signed address token",
+                        "name": "token",
+                        "in": "formData",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "save or unsubscribe_all",
+                        "name": "action",
+                        "in": "formData",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Preferences page",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid or expired token",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/email/resubscribe": {
             "post": {
-                "description": "Verifies the token and removes the marketing suppression for\nthe address (re-opt-in). Any hard-bounce/complaint suppression\nis left in place.",
+                "description": "Verifies the token and undoes the unsubscribe: turns the\nlink's topic back on, or, for a link with no topic, removes the\nmarketing suppression. A hard-bounce/complaint suppression is\nleft in place.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -7732,6 +7810,12 @@ const docTemplate = `{
                         "name": "token",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Topic the token is for",
+                        "name": "topic",
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -7752,7 +7836,7 @@ const docTemplate = `{
         },
         "/api/email/unsubscribe": {
             "get": {
-                "description": "Verifies a signed token and renders a confirmation page.\nIdempotent — GET never suppresses (so prefetchers / mail\nscanners can't unsubscribe a user); the form POSTs to /confirm.",
+                "description": "Verifies a signed token and renders a confirmation page.\nIdempotent — GET never changes anything (so prefetchers / mail\nscanners can't unsubscribe a user); the form POSTs to /confirm.\nA link with a topic asks about that topic only.",
                 "produces": [
                     "text/html"
                 ],
@@ -7767,6 +7851,18 @@ const docTemplate = `{
                         "name": "token",
                         "in": "query",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Topic the token is for",
+                        "name": "topic",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email the link came in",
+                        "name": "e",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -7785,7 +7881,7 @@ const docTemplate = `{
                 }
             },
             "post": {
-                "description": "The POST target advertised in the List-Unsubscribe-Post header.",
+                "description": "The POST target advertised in the List-Unsubscribe-Post header:\nturns off the link's topic, or all marketing email for a link\nwith no topic.",
                 "tags": [
                     "email"
                 ],
@@ -7795,6 +7891,18 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Signed unsubscribe token",
                         "name": "token",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Topic the token is for",
+                        "name": "topic",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email the link came in",
+                        "name": "e",
                         "in": "query"
                     }
                 ],
@@ -7816,7 +7924,7 @@ const docTemplate = `{
         },
         "/api/email/unsubscribe/confirm": {
             "post": {
-                "description": "Verifies the token, suppresses the address from marketing mail,\nand renders the success page (with a resubscribe option).",
+                "description": "Verifies the token and turns off the link's topic, or, for a\nlink with no topic, suppresses the address from all marketing\nemail. Renders the success page with an undo.",
                 "consumes": [
                     "application/x-www-form-urlencoded"
                 ],
@@ -7834,6 +7942,18 @@ const docTemplate = `{
                         "name": "token",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Topic the token is for",
+                        "name": "topic",
+                        "in": "formData"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Email the link came in",
+                        "name": "e",
+                        "in": "formData"
                     }
                 ],
                 "responses": {
@@ -7957,7 +8077,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/handlers.emailPreferences"
+                            "$ref": "#/definitions/handlers.weeklyReportState"
                         }
                     },
                     "400": {
@@ -11620,7 +11740,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "The signed-in member's email preferences for the active workspace.",
+                "description": "The signed-in person's email topics, the weekly report of the active workspace (null when they don't own it), and whether delivery to their address is blocked.",
                 "produces": [
                     "application/json"
                 ],
@@ -11652,7 +11772,7 @@ const docTemplate = `{
                         "CookieAuth": []
                     }
                 ],
-                "description": "Turns the weekly report on or off for the signed-in member in the active workspace.",
+                "description": "Turns topics on or off for the signed-in person, and the weekly report of the active workspace when they own it. Turning a topic on after unsubscribing from everything leaves the other topics off.",
                 "consumes": [
                     "application/json"
                 ],
@@ -22288,6 +22408,15 @@ const docTemplate = `{
         "handlers.emailPreferences": {
             "type": "object",
             "properties": {
+                "delivery_blocked": {
+                    "type": "boolean"
+                },
+                "topics": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handlers.emailTopicPreference"
+                    }
+                },
                 "weekly_report": {
                     "type": "boolean"
                 }
@@ -22296,7 +22425,30 @@ const docTemplate = `{
         "handlers.emailPreferencesPatch": {
             "type": "object",
             "properties": {
+                "topics": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "boolean"
+                    }
+                },
                 "weekly_report": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.emailTopicPreference": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "subscribed": {
                     "type": "boolean"
                 }
             }
@@ -25343,6 +25495,14 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "handlers.weeklyReportState": {
+            "type": "object",
+            "properties": {
+                "weekly_report": {
+                    "type": "boolean"
                 }
             }
         },
