@@ -25,6 +25,11 @@ type EmailDeps struct {
 	// owner who opts out while the email is queued doesn't get it. nil skips
 	// the check.
 	ReportPrefs WeeklyReportPrefs
+	// Contacts and Topics gate marketing email per contact: an imported
+	// contact gets none until they confirm, and an email with a topic goes
+	// out only when the topic is on for them. nil skips the gate.
+	Contacts repository.EmailContactRepository
+	Topics   repository.EmailTopicRepository
 
 	// Bodies persists the rendered body at send so the operator Emails tab
 	// renders it even after the Resend message ages out of retention.
@@ -65,6 +70,19 @@ func (d EmailDeps) weeklyReportUnsubscribeURL(secret, userID string) string {
 	token := email.SignScoped(secret, email.ScopeWeeklyReport, userID, time.Now().UTC())
 	base := strings.TrimRight(d.LinkBaseURL, "/")
 	return base + "/api/email/weekly-report/unsubscribe?token=" + url.QueryEscape(token)
+}
+
+// topicUnsubscribeURL builds the link that turns off one topic for toEmail,
+// signed with secret for that topic only. logID names the email the link is
+// in; it isn't signed, and only attributes the change.
+func (d EmailDeps) topicUnsubscribeURL(secret, toEmail, topic, logID string) string {
+	token := email.SignScoped(secret, email.TopicScope(topic), repository.NormalizeEmail(toEmail), time.Now().UTC())
+	q := url.Values{"token": {token}, "topic": {topic}}
+	if logID != "" {
+		q.Set("e", logID)
+	}
+	base := strings.TrimRight(d.LinkBaseURL, "/")
+	return base + "/api/email/unsubscribe?" + q.Encode()
 }
 
 // unsubscribeURL builds the absolute one-click unsubscribe link for toEmail,

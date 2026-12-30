@@ -23,6 +23,16 @@ type EmailSuppressionRepository interface {
 	// (resubscribe, CON-155). Any `all`-scope row (hard bounce / complaint) is
 	// left in place. A no-op when no marketing row exists.
 	RemoveMarketing(ctx context.Context, email string) error
+	// Standing reports which suppressions an address has.
+	Standing(ctx context.Context, email string) (SuppressionStanding, error)
+}
+
+// SuppressionStanding is what an address's suppressions block: Marketing is
+// an unsubscribe from all marketing email, All a bounce or complaint that
+// blocks everything.
+type SuppressionStanding struct {
+	Marketing bool
+	All       bool
 }
 
 type emailSuppressionRepository struct {
@@ -57,6 +67,22 @@ func (r *emailSuppressionRepository) IsSuppressed(ctx context.Context, email str
 		q = q.Where("scope = ?", models.EmailSuppressionScopeAll)
 	}
 	return RowsExist(ctx, q)
+}
+
+func (r *emailSuppressionRepository) Standing(ctx context.Context, email string) (SuppressionStanding, error) {
+	var scopes []models.EmailSuppressionScope
+	err := r.db.NewSelect().Model((*models.EmailSuppression)(nil)).Column("scope").
+		Where("email = ?", NormalizeEmail(email)).Scan(ctx, &scopes)
+	var out SuppressionStanding
+	for _, sc := range scopes {
+		switch sc {
+		case models.EmailSuppressionScopeMarketing:
+			out.Marketing = true
+		case models.EmailSuppressionScopeAll:
+			out.All = true
+		}
+	}
+	return out, err
 }
 
 func (r *emailSuppressionRepository) RemoveMarketing(ctx context.Context, email string) error {

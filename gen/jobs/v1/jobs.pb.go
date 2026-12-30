@@ -1360,7 +1360,14 @@ type SendEmailArgs struct {
 	// once per workspace and rides every owner's email, so the numbers match.
 	// Opaque to river-service, which passes it back to ogen unchanged; ogen
 	// versions its shape. Empty for every other template.
-	Report        []byte `protobuf:"bytes,9,opt,name=report,proto3" json:"report,omitempty"`
+	Report []byte `protobuf:"bytes,9,opt,name=report,proto3" json:"report,omitempty"`
+	// The marketing contact the email goes to, when the sender knows it. A
+	// user's contact is otherwise found by address at send time.
+	ContactId string `protobuf:"bytes,10,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	// The email topic (email.v1 MarketingAdminService) a marketing email
+	// belongs to. When set, the email is sent only if the topic is on for the
+	// contact, and its unsubscribe link turns off just this topic.
+	Topic         string `protobuf:"bytes,11,opt,name=topic,proto3" json:"topic,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1456,6 +1463,20 @@ func (x *SendEmailArgs) GetReport() []byte {
 		return x.Report
 	}
 	return nil
+}
+
+func (x *SendEmailArgs) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *SendEmailArgs) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
 }
 
 // NotifyHarborTenantRegisteredArgs sends Harbor the signed new-tenant webhook.
@@ -2437,7 +2458,7 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"#DetectExpiringConnectionsTenantArgs\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
-	"profile_id\x18\x02 \x01(\tR\tprofileId\"\xeb\x02\n" +
+	"profile_id\x18\x02 \x01(\tR\tprofileId\"\xa0\x03\n" +
 	"\rSendEmailArgs\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
@@ -2448,7 +2469,11 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\bto_email\x18\x06 \x01(\tR\atoEmail\x12\x17\n" +
 	"\ato_name\x18\a \x01(\tR\x06toName\x124\n" +
 	"\x04vars\x18\b \x03(\v2 .jobs.v1.SendEmailArgs.VarsEntryR\x04vars\x12\x16\n" +
-	"\x06report\x18\t \x01(\fR\x06report\x1a7\n" +
+	"\x06report\x18\t \x01(\fR\x06report\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\n" +
+	" \x01(\tR\tcontactId\x12\x14\n" +
+	"\x05topic\x18\v \x01(\tR\x05topic\x1a7\n" +
 	"\tVarsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"?\n" +

@@ -29,6 +29,9 @@ type WeeklyReportRepository interface {
 	// SetOptOut sets a membership's opt-out flag. sql.ErrNoRows when the
 	// membership doesn't exist.
 	SetOptOut(ctx context.Context, userID string, optOut bool) error
+	// OwnerMemberships lists the workspaces an account owns that aren't
+	// deleted, oldest first, with each membership's weekly report choice.
+	OwnerMemberships(ctx context.Context, accountID string) ([]ReportMembership, error)
 
 	// Counts returns the week's tallies.
 	Counts(ctx context.Context, tenantID string, w ReportWindow) (WeeklyCounts, error)
@@ -165,6 +168,28 @@ func (r *weeklyReportRepository) OptedOut(ctx context.Context, userID string) (b
 	var out bool
 	err := r.db.NewSelect().Table("users").Column("weekly_report_opt_out").
 		Where("id = ?", userID).Scan(ctx, &out)
+	return out, err
+}
+
+// ReportMembership is an owner membership and whether its weekly report is
+// off.
+type ReportMembership struct {
+	UserID     string `bun:"user_id"`
+	TenantID   string `bun:"tenant_id"`
+	TenantName string `bun:"tenant_name"`
+	OptedOut   bool   `bun:"opted_out"`
+}
+
+func (r *weeklyReportRepository) OwnerMemberships(ctx context.Context, accountID string) ([]ReportMembership, error) {
+	var out []ReportMembership
+	err := r.db.NewSelect().TableExpr("users AS u").
+		Join("JOIN tenants AS tn ON tn.id = u.tenant_id").
+		ColumnExpr("u.id AS user_id, u.tenant_id, tn.name AS tenant_name, u.weekly_report_opt_out AS opted_out").
+		Where("u.account_id = ?", accountID).
+		Where("u.role = ?", models.RoleOwner).
+		Where("tn.deleted_at IS NULL").
+		OrderExpr("u.created_at ASC, u.id ASC").
+		Scan(ctx, &out)
 	return out, err
 }
 

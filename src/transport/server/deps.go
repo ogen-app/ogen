@@ -43,6 +43,7 @@ import (
 	"github.com/ogen-app/ogen/src/usecase/connectinvite"
 	"github.com/ogen-app/ogen/src/usecase/ideas"
 	"github.com/ogen-app/ogen/src/usecase/loginsecurity"
+	"github.com/ogen-app/ogen/src/usecase/marketing"
 	"github.com/ogen-app/ogen/src/usecase/notes"
 	"github.com/ogen-app/ogen/src/usecase/notify"
 	"github.com/ogen-app/ogen/src/usecase/oauthlogin"
@@ -272,11 +273,14 @@ func (d *deps) initJobs(ctx context.Context) error {
 	}
 	r := d.r
 	var err error
-	d.email, err = initEmail(ctx, d.cfg, d.secretStore, r.emailTemplateRepo, r.emailSuppressionRepo, r.emailLogRepo, r.emailEventRepo, r.emailBodyRepo, r.userRepo, d.activity.recorder)
+	prefs := marketing.New(d.db, r.emailTopicRepo, r.emailContactRepo, r.emailSuppressionRepo)
+	d.email, err = initEmail(ctx, d.cfg, d.secretStore, r.emailTemplateRepo, r.emailSuppressionRepo, r.emailLogRepo, r.emailEventRepo, r.emailBodyRepo, r.userRepo, prefs, d.activity.recorder)
 	if err != nil {
 		return err
 	}
 	d.email.Deps.ReportPrefs = r.weeklyReportRepo
+	d.email.Deps.Contacts = r.emailContactRepo
+	d.email.Deps.Topics = r.emailTopicRepo
 	d.ensureEnqueuer()
 	// Forwarded receipts reach Harbor through its webhook, so without a
 	// Harbor webhook URL nothing is queued.
