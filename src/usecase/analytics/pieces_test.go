@@ -197,7 +197,7 @@ func TestPieceStats(t *testing.T) {
 	if !res.Posts[0].IsOriginal || res.Posts[0].SeenBy.Metric != "impressions" {
 		t.Errorf("original row = %+v", res.Posts[0])
 	}
-	if res.Totals.Reactions != 40 || res.Totals.Engagements != 44 || res.Totals.LinkClicks != 4 {
+	if res.Totals.Reactions != 40 || res.Totals.Engagements != 44 || res.Totals.LinkClicks != 4 || res.Totals.Interactions != 48 {
 		t.Errorf("totals = %+v", res.Totals)
 	}
 	// No baseline for either: the most engagements wins.
@@ -308,6 +308,65 @@ func TestPerformersByMessageFindsUnmeasuredOriginals(t *testing.T) {
 	sc := &Scope{ids: map[string]bool{"tg": true}, slugs: map[string]bool{"telegram": true}}
 	if _, reason, _ := f.svc.PerformersByMessage(context.Background(), window(1, 10), sc, 5); reason != ReasonNoData {
 		t.Errorf("Telegram only = %q, want no data", reason)
+	}
+}
+
+type setAccounts struct {
+	repository.SocialAccountRepository
+	accounts []models.SocialAccount
+}
+
+func (r setAccounts) ListByIDs(_ context.Context, ids []string) ([]models.SocialAccount, error) {
+	var out []models.SocialAccount
+	for _, a := range r.accounts {
+		if slices.Contains(ids, a.ID) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// A one-post message whose analytics row names no account is labelled from
+// the post's own social account; one the row names keeps it; a post with no
+// social account keeps an empty account.
+func TestPerformersByMessageLabelsLoneAccounts(t *testing.T) {
+	f := newSetFixture()
+	pub := models.PostStatusPublished
+	f.post("nameless", "", "c1", "li", pub, dec(3), "z", 30)
+	f.post("named", "", "c1", "x", pub, dec(4), "z", 20)
+	f.post("manual", "", "c1", "th", pub, dec(5), "z", 10)
+	f.posts.posts[0].SocialAccountID = "acc_nw"
+	f.posts.posts[1].SocialAccountID = "acc_post"
+	named := f.rows["named"]
+	named.PlatformAnalytics = models.PlatformAnalyticsList{{Platform: "x", AccountID: "acc_row", AccountUsername: "row_handle"}}
+	f.rows["named"] = named
+	f.svc.Accounts = setAccounts{accounts: []models.SocialAccount{
+		{ID: "acc_nw", Username: "northwind", DisplayName: "Northwind", AvatarKey: "nw.png"},
+		{ID: "acc_row", Username: "row_handle", DisplayName: "Row Account", AvatarKey: "row.png"},
+		{ID: "acc_post", Username: "post_handle", DisplayName: "Post Account", AvatarKey: "post.png"},
+	}}
+	f.svc.AvatarURL = func(_ context.Context, key string) string { return "https://cdn/" + key }
+
+	res, _, err := f.svc.PerformersByMessage(context.Background(), window(1, 10), nil, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts := map[string]string{}
+	for _, r := range res.Best {
+		if r.Account == nil {
+			t.Fatalf("%s carries no account", r.PostID)
+		}
+		accounts[r.PostID] = fmt.Sprintf("%s|%s|%s|%s", r.Account.ID, r.Account.Username, r.Account.DisplayName, r.Account.AvatarURL)
+	}
+	want := map[string]string{
+		"nameless": "acc_nw|northwind|Northwind|https://cdn/nw.png",
+		"named":    "acc_row|row_handle|Row Account|https://cdn/row.png",
+		"manual":   "|||",
+	}
+	for id, w := range want {
+		if accounts[id] != w {
+			t.Errorf("%s account = %q, want %q", id, accounts[id], w)
+		}
 	}
 }
 

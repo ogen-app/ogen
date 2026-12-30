@@ -127,15 +127,20 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 		posts := data["posts"].([]any)
 		Expect(posts).To(HaveLen(2))
 		seen := map[string]string{}
+		interactions := map[string]float64{}
 		for _, p := range posts {
 			row := p.(map[string]any)
 			seen[row["post_id"].(string)] = row["seen_by"].(map[string]any)["metric"].(string)
+			interactions[row["post_id"].(string)] = row["interactions"].(float64)
 			Expect(row["metrics_state"]).To(Equal("ready"))
 		}
 		Expect(seen).To(Equal(map[string]string{"o": "impressions", "t": "views"}))
+		// Link clicks count towards interactions, not engagements.
+		Expect(interactions).To(Equal(map[string]float64{"o": 14, "t": 34}))
 		totals := data["totals"].(map[string]any)
 		Expect(totals["reactions"]).To(BeEquivalentTo(40))
 		Expect(totals["engagements"]).To(BeEquivalentTo(44))
+		Expect(totals["interactions"]).To(BeEquivalentTo(48))
 		Expect(totals).NotTo(HaveKey("reach"))
 		Expect(totals).NotTo(HaveKey("impressions"))
 		Expect(data["best_post_id"]).To(Equal("t"))
@@ -184,11 +189,13 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 		Expect(top["post_id"]).To(Equal("o"))
 		Expect(top["campaign_id"]).To(Equal(campaignID))
 		Expect(top["engagements"]).To(BeEquivalentTo(44))
+		Expect(top["interactions"]).To(BeEquivalentTo(48))
 
 		_, out = get("/api/analytics/performers?window=28d&group=message&platform=threads")
 		data = out["data"].(map[string]any)
 		Expect(data["total_messages"]).To(BeEquivalentTo(1))
 		Expect(data["best"].([]any)[0].(map[string]any)["engagements"]).To(BeEquivalentTo(32))
+		Expect(data["best"].([]any)[0].(map[string]any)["interactions"]).To(BeEquivalentTo(34))
 
 		// By message, by is ignored, even when it is no basis at all.
 		status, out = get("/api/analytics/performers?window=28d&group=message&by=bogus")
@@ -211,6 +218,9 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 		piece("s1", "o")
 		post("t", "s1", threads, "th-acc", "Threads", 30, models.PostAnalytics{Views: 900, Reach: 400, PlatformAnalytics: on("th-acc")})
 		post("solo", "", xTwitter, "x-acc", "X (Twitter)", 5, models.PostAnalytics{Impressions: 300, Reach: 200, PlatformAnalytics: on("x-acc")})
+		// An analytics row that names no account.
+		account("li-acc")
+		post("bare", "", linkedIn, "li-acc", "LinkedIn", 3, models.PostAnalytics{Impressions: 150, Reach: 100})
 
 		_, out := get("/api/analytics/performers?window=28d&group=post")
 		byPost := map[string]map[string]any{}
@@ -232,9 +242,15 @@ var _ = Describe("analytics by message: /pieces/:id, /performers?group=message, 
 			row := r.(map[string]any)
 			rows[row["post_id"].(string)] = row
 		}
-		Expect(rows).To(HaveLen(2))
+		Expect(rows).To(HaveLen(3))
 		same(rows["solo"], "solo")
 		Expect(rows["solo"]["reach"]).To(BeEquivalentTo(200))
+		// The post's own social account labels a row that names none.
+		bare := rows["bare"]["account"].(map[string]any)
+		Expect(bare["id"]).To(Equal("li-acc"))
+		Expect(bare["username"]).To(Equal("li-acc"))
+		Expect(bare["display_name"]).To(Equal("li-acc"))
+		Expect(rows["bare"]["reach"]).To(BeEquivalentTo(100))
 		for _, key := range []string{"account", "reach", "reach_still_accruing"} {
 			Expect(rows["o"]).NotTo(HaveKey(key))
 		}

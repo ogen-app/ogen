@@ -19,9 +19,12 @@ type MessageRow struct {
 	CampaignID string `json:"campaign_id"`
 	Title      string `json:"title"`
 	// Platforms are the platforms of its members counted.
-	Platforms   []string  `json:"platforms"`
-	Engagements int       `json:"engagements"`
-	PublishedAt time.Time `json:"published_at"`
+	Platforms   []string `json:"platforms"`
+	Engagements int      `json:"engagements"`
+	// Interactions are its members' reactions + comments + shares + link
+	// clicks; the board ranks on them.
+	Interactions int       `json:"interactions"`
+	PublishedAt  time.Time `json:"published_at"`
 	// BestPlatformID is the platform of its best member (see Best).
 	BestPlatformID *string `json:"best_platform_id"`
 	// Account, Reach and ReachStillAccruing are a message of one member's
@@ -48,7 +51,7 @@ func KeepMembers(msg Message, keep func(Member) bool) (Message, bool) {
 	return msg, len(msg.Members) > 0
 }
 
-// BuildMessages ranks msgs on their summed engagements, then the later date,
+// BuildMessages ranks msgs on their summed interactions, then the later date,
 // then post id, and splits them into the top and the bottom limit (default
 // 5, at most 20), the bottom weakest first, as the board by post does.
 func BuildMessages(msgs []Message, limit int) MessagesResult {
@@ -63,7 +66,7 @@ func BuildMessages(msgs []Message, limit int) MessagesResult {
 		rows[i] = messageRow(msg)
 	}
 	slices.SortStableFunc(rows, func(a, b MessageRow) int {
-		return cmp.Or(cmp.Compare(b.Engagements, a.Engagements), b.PublishedAt.Compare(a.PublishedAt), cmp.Compare(a.PostID, b.PostID))
+		return cmp.Or(cmp.Compare(b.Interactions, a.Interactions), b.PublishedAt.Compare(a.PublishedAt), cmp.Compare(a.PostID, b.PostID))
 	})
 	res.TotalMessages = len(rows)
 	nb := min(limit, len(rows))
@@ -84,8 +87,9 @@ func BuildMessages(msgs []Message, limit int) MessagesResult {
 func messageRow(msg Message) MessageRow {
 	members := slices.Clone(msg.Members)
 	sortMembers(members)
+	t := Sum(members)
 	row := MessageRow{PostID: msg.PostID, CampaignID: msg.CampaignID, Title: msg.Title, PublishedAt: msg.Date,
-		Engagements: Sum(members).Engagements, Platforms: []string{}}
+		Engagements: t.Engagements, Interactions: t.Interactions, Platforms: []string{}}
 	if msg.PieceID != "" {
 		row.PieceID = new(msg.PieceID)
 	}

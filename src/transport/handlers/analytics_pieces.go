@@ -24,7 +24,8 @@ func (h *AnalyticsHandler) WithPieces(pieces repository.PieceRepository) *Analyt
 // @Description  Each published post of a set side by side: its platform's own audience figure
 // @Description  (seen_by, never summed), its counts, engagement rate and how it did against
 // @Description  its platform's usual (engagement-rate basis), with the counts summed over the
-// @Description  set and the post that did best.
+// @Description  set and the post that did best. interactions = reactions + comments + shares +
+// @Description  link clicks; engagements = reactions + comments + shares.
 // @Tags         analytics
 // @Produce      json
 // @Security     CookieAuth
