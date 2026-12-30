@@ -453,7 +453,8 @@ func defineTools(g *genkit.Genkit) []assistantkit.Spec {
 		spec(genkit.DefineTool(g, "adaptPost",
 			"Writes the original's copy for each connected account that has no adaptation yet, or for the platforms and accounts named, "+
 				"picks each one's time, and offers the drafts for the user to confirm. Accounts that already have an adaptation, need "+
-				"reconnecting or are on a platform switched off come back as skipped. Nothing is created until the user confirms.",
+				"reconnecting or are on a platform switched off come back as skipped, and so does Pinterest while the original has no "+
+				"image (no_source_image). Nothing is created until the user confirms.",
 			assistantkit.Wrap(toolAdaptPost), ai.WithStrictSchema(false)), assistantkit.TierRead,
 			`Call this for "adapt this to all my other platforms", "make a version for every account", "adapt this for LinkedIn and X". It always writes from the original. Omit targets to cover every connected account on the campaign's platforms that has no adaptation yet; pass targets only for the platforms, and accounts, the user named. Pass schedule same_time or unscheduled only when the user asks; spread is the default. It offers the drafts: relay the platforms, accounts, times and notes, and the skipped accounts with why, in one short message, and say they are created once the user confirms. Writing them is paid for even when the offer is dismissed, so don't call it again without a reason.`),
 		free(spec(genkit.DefineTool(g, "createAdaptations",

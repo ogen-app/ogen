@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ogen-app/ogen/src/domain/entitlements"
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/domain/viewcontext"
 	"github.com/ogen-app/ogen/src/genkit/flows/internal/assistantkit"
@@ -304,19 +305,21 @@ func (t *toolSet) recordOutcome(ctx context.Context, p *models.AssistantProposal
 
 // reopenUnrun opens again an offer that was answered to claim it but whose
 // run did nothing: a value typed into the option that the work refused,
-// e.g. a link that isn't a page, so another can be given; or a run that
-// found the offer changed, which says what changed.
+// e.g. a link that isn't a page, so another can be given; work the plan's
+// cap stopped before it made anything, to confirm once the plan allows it;
+// or a run that found the offer changed, which says what changed.
 func (t *toolSet) reopenUnrun(ctx context.Context, st *turnState, p *models.AssistantProposal, optionID string, result any, runErr error) error {
 	o, ok := p.Option(optionID)
 	refusedInput := ok && o.Input != nil && refusedRun(result, runErr)
+	_, overCap := errors.AsType[*entitlements.QuotaExceededError](runErr)
 	changes, replacedBy, stale := staleResult(result)
-	if !refusedInput && (runErr != nil || !stale) {
+	if !refusedInput && !overCap && (runErr != nil || !stale) {
 		return nil
 	}
 	if _, err := t.deps.Proposals.Reopen(ctx, p.ID); err != nil {
 		return fmt.Errorf("reopen proposal: %w", err)
 	}
-	if refusedInput {
+	if refusedInput || overCap {
 		st.unresolve(p.ID)
 		return nil
 	}

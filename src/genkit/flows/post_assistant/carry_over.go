@@ -142,6 +142,7 @@ func toolCarryOverEdits(ctx context.Context, in CarryOverEditsInput) (*CarryOver
 			return nil, fmt.Errorf("offer the changes: %w", err)
 		}
 	}
+	plan.Step = postsStep(len(plan.Items))
 	st.carryOverPlan = plan
 	return plan, nil
 }
@@ -558,6 +559,7 @@ func toolApplyCarryOver(ctx context.Context, in ApplyCarryOverInput) (*CarriedOv
 		out.Saved = append(out.Saved, CarriedOverPost{PostID: it.PostID, VersionNumber: number})
 	}
 	out.MarkPartial(len(out.Saved), carryNotMade(out.Skipped, out.Failed), "")
+	out.Step = postsStep(len(out.Saved))
 	st.carriedOver = out
 	return out, nil
 }

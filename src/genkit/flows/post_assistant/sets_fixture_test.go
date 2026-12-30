@@ -257,6 +257,8 @@ type setFixture struct {
 	offers   *offers
 	events   map[SSEEventKind][]any
 	eventsMu sync.Mutex
+	// attachments is nil until a test attaches something: no repository.
+	attachments *setAttachments
 }
 
 func newSetFixture() *setFixture {
@@ -296,7 +298,35 @@ func (f *setFixture) link(original string, ids ...string) {
 }
 
 func (f *setFixture) repos() PostAssistantRepos {
-	return PostAssistantRepos{Posts: f.posts, Accounts: f.accounts, Campaigns: oneCampaign{c: f.campaign}, Versions: f.versions, Platforms: catalog{}}
+	r := PostAssistantRepos{Posts: f.posts, Accounts: f.accounts, Campaigns: oneCampaign{c: f.campaign}, Versions: f.versions, Platforms: catalog{}}
+	if f.attachments != nil {
+		r.Attachments = f.attachments
+	}
+	return r
+}
+
+// setAttachments are the fixture posts' attachments, by post.
+type setAttachments struct {
+	repository.PostAttachmentRepository
+	byPost map[string][]models.PostAttachment
+}
+
+func (a *setAttachments) ListByPostID(_ context.Context, postID string) ([]models.PostAttachment, error) {
+	return a.byPost[postID], nil
+}
+
+// noMedia gives the fixture an attachments repository with nothing in it.
+func (f *setFixture) noMedia() {
+	f.attachments = &setAttachments{byPost: map[string][]models.PostAttachment{}}
+}
+
+// attach gives post id an attachment of mimeType, and the fixture an
+// attachments repository.
+func (f *setFixture) attach(id, mimeType string) {
+	if f.attachments == nil {
+		f.noMedia()
+	}
+	f.attachments.byPost[id] = append(f.attachments.byPost[id], models.PostAttachment{PostID: id, MimeType: mimeType})
 }
 
 func (f *setFixture) config() PostAssistantFlowConfig {

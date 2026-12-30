@@ -47,6 +47,8 @@ func newEntitlementLimiter(cfg *config.Config, r *repos, resolver *entitlements.
 			return r.pieceRepo.CountByType(ctx, models.AssetTypeURL)
 		})).
 		Register("media_storage_bytes", tenantScoped(r.mediaStorageBytes)).
+		// A lifetime total: deleted posts still count.
+		Register("posts_total", entitlements.CounterFunc(r.postRepo.CountCreated)).
 		// Connected social accounts are the paid resource behind a workspace;
 		// the cap is checked before a connect link is issued.
 		Register("connected_accounts", entitlements.CounterFunc(r.billingRepo.CountConnectedAccounts)).

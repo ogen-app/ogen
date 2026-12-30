@@ -72,6 +72,8 @@ type AdaptPlanPayload struct {
 	Targets      []AdaptTarget  `json:"targets"`
 	Skipped      []AdaptSkip    `json:"skipped"`
 	Failed       []AdaptFailure `json:"failed"`
+	// Step counts the drafts written and offered.
+	Step *assistantkit.Step `json:"step,omitempty"`
 }
 
 // AdaptTarget is an offered draft. ScheduledAt is RFC 3339, null when it
@@ -97,7 +99,7 @@ type AdaptSkip struct {
 	PlatformName    string `json:"platformName"`
 	SocialAccountID string `json:"socialAccountId"`
 	AccountName     string `json:"accountName"`
-	Code            string `json:"code" enums:"account_already_in_piece,reconnect,platform_unavailable"`
+	Code            string `json:"code" enums:"account_already_in_piece,reconnect,platform_unavailable,no_source_image"`
 }
 
 // AdaptFailure is a target whose draft wasn't written or created.
@@ -112,6 +114,8 @@ type AdaptFailure struct {
 type AdaptationsPayload struct {
 	Posts  []AdaptedPost  `json:"posts"`
 	Failed []AdaptFailure `json:"failed"`
+	// Step counts the drafts created.
+	Step *assistantkit.Step `json:"step,omitempty"`
 	assistantkit.Partial
 }
 
@@ -156,6 +160,8 @@ type CarryOverPlanPayload struct {
 	Items          []CarryPlanItem `json:"items"`
 	Skipped        []CarrySkip     `json:"skipped"`
 	Failed         []CarryFailure  `json:"failed"`
+	// Step counts the posts offered with a change.
+	Step *assistantkit.Step `json:"step,omitempty"`
 }
 
 // CarryPlanItem is an adaptation the offer changes: its thread length (0
@@ -196,6 +202,8 @@ type CarriedOverPayload struct {
 	Saved   []CarriedOverPost `json:"saved"`
 	Skipped []CarrySkip       `json:"skipped"`
 	Failed  []CarryFailure    `json:"failed"`
+	// Step counts the posts saved.
+	Step *assistantkit.Step `json:"step,omitempty"`
 	assistantkit.Partial
 }
 

@@ -27,6 +27,7 @@ const (
 	adaptSkipInPiece     = "account_already_in_piece"
 	adaptSkipReconnect   = "reconnect"
 	adaptSkipUnavailable = "platform_unavailable"
+	adaptSkipNoImage     = "no_source_image"
 )
 
 // AdaptPostInput is the input for the adaptPost tool.
@@ -110,7 +111,8 @@ func toolAdaptPost(ctx context.Context, in AdaptPostInput) (*AdaptPlanPayload, e
 	if err != nil {
 		return nil, err
 	}
-	offered, skipped := classifyCandidates(source, cands, time.Now())
+	media := st.sourceMedia(ctx, source.ID)
+	offered, skipped := classifyCandidates(source, cands, media, time.Now())
 	if len(offered) > adapt.MaxTargets {
 		names := make([]string, len(offered))
 		for i, c := range offered {
@@ -144,7 +146,7 @@ func toolAdaptPost(ctx context.Context, in AdaptPostInput) (*AdaptPlanPayload, e
 	if err != nil {
 		return nil, adaptRefusal(err)
 	}
-	plan, args, err := st.adaptPlanOf(ctx, source, campaign, offered, skipped, schedule, res)
+	plan, args, err := st.adaptPlanOf(source, campaign, offered, skipped, schedule, media, res)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +157,26 @@ func toolAdaptPost(ctx context.Context, in AdaptPostInput) (*AdaptPlanPayload, e
 			return nil, fmt.Errorf("offer the drafts: %w", err)
 		}
 	}
+	plan.Step = draftsStep(len(args.Drafts))
 	st.adaptPlan = plan
 	return plan, nil
+}
+
+// draftsStep is a step that wrote or created n drafts; nil for none, so its
+// line keeps the tool's plain label.
+func draftsStep(n int) *assistantkit.Step {
+	if n == 0 {
+		return nil
+	}
+	return &assistantkit.Step{Drafts: n}
+}
+
+// postsStep is a step that changed or saved n posts; nil for none.
+func postsStep(n int) *assistantkit.Step {
+	if n == 0 {
+		return nil
+	}
+	return &assistantkit.Step{Posts: n}
 }
 
 // adaptSource is the turn's post's original: the post itself when it is the
@@ -261,8 +281,9 @@ func accountsOn(accounts []models.SocialAccount, p *models.Platform) []string {
 
 // classifyCandidates splits cands into the ones to offer and the ones left
 // out, with why: an account that already has a post in source's set, one
-// that needs reconnecting, or a platform switched off.
-func classifyCandidates(source *models.Post, cands []adaptCandidate, now time.Time) ([]adaptCandidate, []AdaptSkip) {
+// that needs reconnecting, a platform switched off, or Pinterest while
+// source, whose attachments media counts, has nothing to pin.
+func classifyCandidates(source *models.Post, cands []adaptCandidate, media map[string]int, now time.Time) ([]adaptCandidate, []AdaptSkip) {
 	taken := map[string]bool{piece.AccountKey(source.SocialAccountID, source.PlatformID): true}
 	if source.Piece != nil {
 		for _, m := range source.Piece.Members {
@@ -280,6 +301,8 @@ func classifyCandidates(source *models.Post, cands []adaptCandidate, now time.Ti
 			code = adaptSkipInPiece
 		case c.account != nil && connhealth.Stage(connhealth.FromAccount(*c.account), now, 0) == connhealth.StageActionRequired:
 			code = adaptSkipReconnect
+		case nothingToPin(c.platform, media):
+			code = adaptSkipNoImage
 		default:
 			offered = append(offered, c)
 			continue
@@ -288,6 +311,12 @@ func classifyCandidates(source *models.Post, cands []adaptCandidate, now time.Ti
 			AccountName: candidateAccount(c), Code: code})
 	}
 	return offered, skipped
+}
+
+// nothingToPin reports whether p is Pinterest and media, read, holds no
+// image or video: every pin needs one, so no draft is written for it.
+func nothingToPin(p *models.Platform, media map[string]int) bool {
+	return p != nil && p.ZernioID == platforms.ZernioPinterest && media != nil && media[platforms.KindImage]+media[platforms.KindVideo] == 0
 }
 
 func candidateAccount(c adaptCandidate) string {
@@ -324,6 +353,8 @@ func adaptSkipWords(code string) string {
 		return "already has an adaptation"
 	case adaptSkipReconnect:
 		return "needs reconnecting"
+	case adaptSkipNoImage:
+		return "has no image on the original yet"
 	}
 	return "isn't available in this workspace"
 }
@@ -346,9 +377,10 @@ func adaptRefusal(err error) error {
 	return err
 }
 
-// adaptPlanOf is the offer of res's drafts, and the call that creates them.
-// It refuses when every target failed on the spending limit.
-func (st *requestState) adaptPlanOf(ctx context.Context, source *models.Post, campaign *models.Campaign, offered []adaptCandidate, skipped []AdaptSkip, schedule string, res *adapt.Result) (*AdaptPlanPayload, CreateAdaptationsInput, error) {
+// adaptPlanOf is the offer of res's drafts, and the call that creates them;
+// media counts the original's attachments. It refuses when every target
+// failed on the spending limit.
+func (st *requestState) adaptPlanOf(source *models.Post, campaign *models.Campaign, offered []adaptCandidate, skipped []AdaptSkip, schedule string, media map[string]int, res *adapt.Result) (*AdaptPlanPayload, CreateAdaptationsInput, error) {
 	plan := &AdaptPlanPayload{SourcePostID: source.ID, SourceDigest: piece.TextDigest(source.Content), Schedule: schedule,
 		Targets: []AdaptTarget{}, Skipped: skipped, Failed: []AdaptFailure{}}
 	args := CreateAdaptationsInput{PostID: st.postID, SourcePostID: source.ID, SourceDigest: plan.SourceDigest}
@@ -358,7 +390,6 @@ func (st *requestState) adaptPlanOf(ctx context.Context, source *models.Post, ca
 	if len(res.Drafts) == 0 && len(plan.Failed) > 0 && !slices.ContainsFunc(plan.Failed, func(f AdaptFailure) bool { return f.Code != adapt.CodeUsageLimit }) {
 		return nil, args, assistantkit.RefusedCode(adapt.CodeUsageLimit, "the workspace has reached its AI spending limit, so nothing was written")
 	}
-	media := st.sourceMedia(ctx, source.ID)
 	for _, d := range res.Drafts {
 		i := slices.IndexFunc(offered, func(c adaptCandidate) bool {
 			return c.key() == piece.AccountKey(d.Target.SocialAccountID, d.Target.PlatformID)
@@ -387,17 +418,17 @@ func preview(content string) string {
 	return textgist.Clean(threadsplit.JoinBody(content))
 }
 
-// sourceMedia is how many images and videos the original carries. Best
-// effort: without attachments it reads as none.
+// sourceMedia is how many images and videos the original carries; nil when
+// they can't be read, which counts none but skips nothing for want of them.
 func (st *requestState) sourceMedia(ctx context.Context, postID string) map[string]int {
-	out := map[string]int{}
 	if st.repos.Attachments == nil {
-		return out
+		return nil
 	}
 	atts, err := st.repos.Attachments.ListByPostID(ctx, postID)
 	if err != nil {
-		return out
+		return nil
 	}
+	out := map[string]int{}
 	for _, a := range atts {
 		out[platforms.AttachmentKind(a.MimeType)]++
 	}
@@ -552,18 +583,19 @@ func adaptStillHolds(ctx context.Context, in CreateAdaptationsInput) (CreateAdap
 		return in, changes, assistantkit.Refused("none of the drafts can be created any more")
 	}
 	if len(changes) > 0 {
-		fresh.Skipped, fresh.Failed = st.adaptKeptNow(in, joined, taken, accounts, time.Now())
+		fresh.Skipped, fresh.Failed = st.adaptKeptNow(in, joined, taken, accounts, st.sourceMedia(ctx, source.ID), time.Now())
 	}
 	return fresh, changes, nil
 }
 
 // adaptKeptNow is an offer's skips and failures as they hold now, given the
-// accounts in the original's set (taken) and those connected, then a skip
-// for each draft whose account joined the set. A skip is classified again as
-// classifyCandidates would; one that no longer holds, or whose account was
-// disconnected, is dropped. A failure whose account joined the set is a skip
-// for that; one whose account was disconnected is dropped.
-func (st *requestState) adaptKeptNow(in CreateAdaptationsInput, joined []AdaptDraft, taken map[string]bool, accounts []models.SocialAccount, now time.Time) ([]AdaptSkip, []AdaptFailure) {
+// accounts in the original's set (taken), those connected and the
+// original's media, then a skip for each draft whose account joined the set.
+// A skip is classified again as classifyCandidates would; one that no longer
+// holds, or whose account was disconnected, is dropped. A failure whose
+// account joined the set is a skip for that; one whose account was
+// disconnected is dropped.
+func (st *requestState) adaptKeptNow(in CreateAdaptationsInput, joined []AdaptDraft, taken map[string]bool, accounts []models.SocialAccount, media map[string]int, now time.Time) ([]AdaptSkip, []AdaptFailure) {
 	find := func(id string) *models.SocialAccount {
 		if i := slices.IndexFunc(accounts, func(a models.SocialAccount) bool { return a.ID == id }); i >= 0 {
 			return &accounts[i]
@@ -582,6 +614,8 @@ func (st *requestState) adaptKeptNow(in CreateAdaptationsInput, joined []AdaptDr
 			s.Code = adaptSkipInPiece
 		case a != nil && connhealth.Stage(connhealth.FromAccount(*a), now, 0) == connhealth.StageActionRequired:
 			s.Code = adaptSkipReconnect
+		case nothingToPin(p, media):
+			s.Code = adaptSkipNoImage
 		default:
 			continue
 		}
@@ -663,6 +697,7 @@ func toolCreateAdaptations(ctx context.Context, in CreateAdaptationsInput) (*Ada
 			Platform: platformName(st.platforms, f.Target.PlatformID), Reason: f.Code})
 	}
 	out.MarkPartial(len(out.Posts), notMade, "")
+	out.Step = draftsStep(len(out.Posts))
 	st.adaptations = out
 	return out, nil
 }

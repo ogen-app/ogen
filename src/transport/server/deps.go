@@ -368,7 +368,8 @@ func (d *deps) initServices(context.Context) error {
 			}
 			return d.genkit.EnforceSpend(ctx)
 		}).
-		WithWriterCheck(func() bool { return d.genkit != nil && d.genkit.CanAdapt() })
+		WithWriterCheck(func() bool { return d.genkit != nil && d.genkit.CanAdapt() }).
+		WithLimiter(d.entitlements.limiter)
 
 	// A deleted post leaves its set in the same transaction.
 	d.svc.withdraw = withdraw.New(d.db, r.postRepo, r.campaignRepo, r.postLogRepo, d.enqueuer, d.activity.recorder).
