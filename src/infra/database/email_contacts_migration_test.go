@@ -7,6 +7,8 @@ const (
 	emailContactsDown  = "migrations/20261230100001_email_contacts.down.sql"
 	emailAudiencesUp   = "migrations/20261230100002_email_audiences.up.sql"
 	emailAudiencesDown = "migrations/20261230100002_email_audiences.down.sql"
+	emailBroadcastsUp   = "migrations/20261230120001_email_broadcasts.up.sql"
+	emailBroadcastsDown = "migrations/20261230120001_email_broadcasts.down.sql"
 )
 
 // TestEmailContactsBackfillAndTrigger checks every account becomes a contact
@@ -21,12 +23,15 @@ func TestEmailContactsBackfillAndTrigger(t *testing.T) {
 	}
 	q := newMigrationSQL(t, db)
 
-	// Step down in reverse order: the audiences migration depends on contacts.
+	// Step down in reverse order: broadcasts depend on audiences, which
+	// depend on contacts.
+	q.execFile(emailBroadcastsDown)
 	q.execFile(emailAudiencesDown)
 	q.execFile(emailContactsDown)
 	q.exec(`INSERT INTO accounts (id, email, password_hash, name) VALUES ('old', ' Old@X.test ', 'x', 'Old')`)
 	q.execFile(emailContactsUp)
 	q.execFile(emailAudiencesUp)
+	q.execFile(emailBroadcastsUp)
 
 	if got := q.scanString(`SELECT email || '|' || source || '|' || topics::text || '|' || (confirmed_at IS NOT NULL)::text FROM email_contacts WHERE account_id = 'old'`); got != "old@x.test|account|{}|true" {
 		t.Fatalf("backfilled contact = %q", got)
