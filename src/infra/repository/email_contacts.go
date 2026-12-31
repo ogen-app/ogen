@@ -51,8 +51,8 @@ type EmailContactRepository interface {
 	Total(ctx context.Context, q ContactQuery) (int, error)
 	// Reach is Count's reach per active topic alone.
 	Reach(ctx context.Context, q ContactQuery) (map[string]int, error)
-	// BroadcastReach counts who an audience reaches as a topic now. An
-	// unknown audience is sql.ErrNoRows.
+	// BroadcastReach counts who an audience reaches as a topic now. No
+	// audience, or a deleted one, reaches nobody and leaves nobody out.
 	BroadcastReach(ctx context.Context, audienceID, topic string) (BroadcastReach, error)
 	// ReachableIDs returns, in id order after after, up to limit contacts of
 	// the audience a send as topic reaches now: confirmed, not suppressed,

@@ -72,9 +72,11 @@ type EmailBroadcastRepository interface {
 	// scheduled, sending or sent. A scheduled broadcast turns to sending,
 	// with reach as who the audience reached when it started.
 	ClaimPage(ctx context.Context, id, runID string, at time.Time, reach *models.BroadcastReach) (bool, error)
-	// RecordPage counts n emails of the page after cursor that ends at
-	// last. A page counted already isn't counted again.
-	RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error
+	// RecordPage records ids as the page after cursor and counts them. A
+	// page another attempt recorded already is neither recorded nor counted
+	// again, and its contacts are returned instead, so every attempt of a
+	// page queues the same contacts.
+	RecordPage(ctx context.Context, id, runID, cursor string, ids []string) ([]string, error)
 	// FinishSending turns a sending broadcast of run runID to sent.
 	FinishSending(ctx context.Context, id, runID string, at time.Time) error
 	// ReserveTestSends numbers n more test emails and returns the first
@@ -250,17 +252,35 @@ func (r *emailBroadcastRepository) ClaimPage(ctx context.Context, id, runID stri
 	return n > 0, err
 }
 
-func (r *emailBroadcastRepository) RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error {
-	if n == 0 {
-		return nil
+func (r *emailBroadcastRepository) RecordPage(ctx context.Context, id, runID, cursor string, ids []string) ([]string, error) {
+	if ids == nil {
+		ids = []string{}
 	}
-	_, err := r.db.NewUpdate().Model((*models.EmailBroadcast)(nil)).
-		Set("dispatched = dispatched + ?", n).
-		Set("dispatch_cursor = ?", last).
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	res, err := r.db.NewUpdate().Model((*models.EmailBroadcast)(nil)).
+		Set("dispatched = dispatched + ?", len(ids)).
+		Set("page_cursor = ?", cursor).
+		Set("page_contacts = ?::jsonb", string(raw)).
 		Where("id = ?", id).Where("outbox_id = ?", runID).
-		Where("dispatch_cursor IS NOT DISTINCT FROM NULLIF(?, '')", cursor).
+		Where("page_cursor IS DISTINCT FROM ?", cursor).
 		Exec(ctx)
-	return err
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return ids, err
+	}
+	b := new(models.EmailBroadcast)
+	if err := r.db.NewSelect().Model(b).Column("page_cursor", "page_contacts").Where("eb.id = ?", id).Scan(ctx); err != nil {
+		return nil, err
+	}
+	if b.PageCursor == nil || *b.PageCursor != cursor {
+		return nil, ErrBroadcastState // another run took the broadcast over
+	}
+	return b.PageContacts, nil
 }
 
 func (r *emailBroadcastRepository) FinishSending(ctx context.Context, id, runID string, at time.Time) error {

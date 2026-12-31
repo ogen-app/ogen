@@ -48,12 +48,16 @@ func (f *fakeBroadcasts) ClaimPage(_ context.Context, id, run string, at time.Ti
 	return true, nil
 }
 
-func (f *fakeBroadcasts) RecordPage(_ context.Context, id, run, cursor, last string, n int) error {
-	if f.b.ID == id && f.b.OutboxID == run && f.b.DispatchCursor == cursor {
-		f.b.Dispatched += n
-		f.b.DispatchCursor = last
+func (f *fakeBroadcasts) RecordPage(_ context.Context, id, run, cursor string, ids []string) ([]string, error) {
+	if f.b.ID != id || f.b.OutboxID != run {
+		return nil, repository.ErrBroadcastState
 	}
-	return nil
+	if f.b.PageCursor != nil && *f.b.PageCursor == cursor {
+		return f.b.PageContacts, nil
+	}
+	f.b.Dispatched += len(ids)
+	f.b.PageCursor, f.b.PageContacts = &cursor, ids
+	return ids, nil
 }
 
 func (f *fakeBroadcasts) FinishSending(_ context.Context, id, run string, at time.Time) error {
@@ -178,6 +182,29 @@ func TestBroadcastDispatchPaging(t *testing.T) {
 	}
 	if r := store.b.ReachAtSend; r == nil || r.Suppressed != 4 || r.TopicOff != 3 {
 		t.Errorf("reach at send = %+v, want the audience's exclusions from the first page", r)
+	}
+}
+
+// TestBroadcastDispatchRetryReusesItsPage changes the audience between two
+// attempts of a page: the second queues the contacts the first recorded,
+// ends at the same contact, and isn't counted again, so later pages count.
+func TestBroadcastDispatchRetryReusesItsPage(t *testing.T) {
+	store, audience := scheduled(), &fakeAudience{ids: contactIDs(600)}
+	p := &BroadcastDispatchProcessor{Deps: BroadcastDeps{Store: store, Audiences: audience}}
+	task := BroadcastDispatchTask{BroadcastID: "b1", RunID: "run1"}
+
+	c1, _, next1 := sends(t, dispatchStep(t, p, task))
+	audience.ids = audience.ids[10:] // ten contacts unsubscribe before the retry
+	c2, _, next2 := sends(t, dispatchStep(t, p, task))
+	if !slices.Equal(c1, c2) || next1 == nil || next2 == nil || *next1 != *next2 {
+		t.Fatalf("the retry queued %d contacts and next %+v; the first attempt %d and %+v", len(c2), next2, len(c1), next1)
+	}
+	rest, _, last := sends(t, dispatchStep(t, p, *next1))
+	if last != nil || len(rest) != 100 {
+		t.Fatalf("the last page queued %d with next %+v, want the 100 after the first page", len(rest), last)
+	}
+	if store.b.Dispatched != 600 {
+		t.Errorf("dispatched = %d, want 600: each page once", store.b.Dispatched)
 	}
 }
 
@@ -322,8 +349,9 @@ func TestBroadcastEmailGates(t *testing.T) {
 			t.Fatalf("prepare = %v, %v", prep, err)
 		}
 		// Logged, so the broadcast's settled count reaches its dispatched one.
-		if len(logs.rows) != 1 || logs.rows[0].Status != models.EmailLogFailed || logs.rows[0].BroadcastID != "b1" {
-			t.Fatalf("logs = %+v, want one failed row for the broadcast", logs.rows)
+		// It names no contact: the deleted one can't be referenced.
+		if len(logs.rows) != 1 || logs.rows[0].Status != models.EmailLogFailed || logs.rows[0].BroadcastID != "b1" || logs.rows[0].ContactID != "" {
+			t.Fatalf("logs = %+v, want one failed row for the broadcast with no contact", logs.rows)
 		}
 	})
 }

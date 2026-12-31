@@ -27,7 +27,9 @@ const BroadcastContentVersion = 1
 // EmailBroadcast is a one-off marketing send to an audience as a topic.
 // Content is the BlockNote document Harbor's editor saves. OutboxID is the
 // first dispatch page's outbox row, and names the run: a dispatch page whose
-// run isn't the broadcast's does nothing.
+// run isn't the broadcast's does nothing. PageCursor and PageContacts are the
+// latest dispatch page (nil before the first): the cursor it started after
+// and the contacts it queued.
 type EmailBroadcast struct {
 	bun.BaseModel `bun:"table:email_broadcasts,alias:eb" swaggerignore:"true"`
 
@@ -49,7 +51,8 @@ type EmailBroadcast struct {
 	FinishedAt     *time.Time      `bun:"finished_at"                                  json:"finished_at,omitempty"`
 	OutboxID       string          `bun:"outbox_id,nullzero"                           json:"-"`
 	Dispatched     int             `bun:"dispatched,notnull"                           json:"dispatched"`
-	DispatchCursor string          `bun:"dispatch_cursor,nullzero"                     json:"-"`
+	PageCursor     *string         `bun:"page_cursor"                                  json:"-"`
+	PageContacts   []string        `bun:"page_contacts,type:jsonb"                     json:"-"`
 	ReachAtSend    *BroadcastReach `bun:"reach_at_send,type:jsonb"                     json:"reach_at_send,omitempty"`
 	TestSends      int             `bun:"test_sends,notnull"                           json:"-"`
 	CreatedBy      string          `bun:"created_by,notnull"                           json:"created_by"`
