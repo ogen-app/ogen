@@ -492,6 +492,26 @@ func TestProposals_AnswerFromTheCardOverThePlanCap(t *testing.T) {
 	}
 }
 
+// A typed yes the plan's cap stops fails the turn with the cap itself, not a
+// model failure, and leaves the offer open as the card's does.
+func TestProposals_ConfirmInChatOverThePlanCap(t *testing.T) {
+	h, store, ran := proposalHarness(t)
+	store.rows = []*models.AssistantProposal{
+		{ID: "capped", ScopeKind: models.AssistantScopeWorkspace, Tool: "bulkThing", Args: models.JSONMap{"n": float64(overCapBulk)},
+			Summary: "Do 18 things", Status: models.ProposalPending, ExpiresAt: time.Now().Add(time.Hour)},
+	}
+	home := viewOf(t, `{"version":1,"screen":"home","scope":{"kind":"workspace"}}`)
+	_, _, _, err := h.turn(home, "yes",
+		fakemodel.Tools(fakemodel.Call{Name: "confirmOffer", Input: map[string]any{"proposalId": "capped"}}),
+		fakemodel.Answer(`{"explanation":"Done.","action":"answered"}`))
+	if qe, ok := errors.AsType[*entitlements.QuotaExceededError](err); !ok || qe.Limit != 50 || qe.Current != 49 {
+		t.Fatalf("err = %v, want the plan's cap", err)
+	}
+	if *ran != 0 || store.rows[0].Status != models.ProposalPending {
+		t.Fatalf("ran = %d, status = %s", *ran, store.rows[0].Status)
+	}
+}
+
 // Confirmed work that refuses to run is a conflict, not "Done"; the offer is
 // recorded as answered so the card and the thread don't wait on it.
 func TestProposals_CardConfirmRefusedIsConflict(t *testing.T) {

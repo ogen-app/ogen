@@ -200,6 +200,20 @@ func (l *Limiter) DispatchCrossing(ctx context.Context, tenantID string, dec Dec
 	l.notifier.NotifyLimit(ctx, tenantID, *dec.event)
 }
 
+// DispatchCrossingMade is DispatchCrossing for a create that checked room
+// for several units but committed only made of them: the crossing is worked
+// out again from what was made, so a part-done create never reports more
+// usage than it added. Like the check, a create that ends over the cap (warn
+// mode) raises none. Nil-safe.
+func (l *Limiter) DispatchCrossingMade(ctx context.Context, tenantID string, dec Decision, made int64) {
+	if l == nil || l.notifier == nil || dec.Limit == nil || made < 1 || dec.Current+made > *dec.Limit {
+		return
+	}
+	if ev := l.crossingEvent(dec.Key, *dec.Limit, dec.Current, dec.Current+made); ev != nil {
+		l.notifier.NotifyLimit(ctx, tenantID, *ev)
+	}
+}
+
 // RequireGate checks a boolean capability and returns a *FeatureNotAvailableError
 // when it is off in enforce mode (nil otherwise). Callers apply their own
 // contextual precondition before calling (e.g. only for a non-Evergreen type).

@@ -304,6 +304,46 @@ func TestLimiterNearLimitEventShape(t *testing.T) {
 	}
 }
 
+// A create checked for several units that made fewer reports the crossing
+// of what it made.
+func TestLimiterDispatchCrossingMade(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name          string
+		current, want int64
+		asked, made   int64
+		state         LimitState
+	}{
+		{"all made fills the cap", 48, 50, 2, 2, LimitReached},
+		{"one of two made stops short of the cap, in the band already", 48, 0, 2, 1, ""},
+		{"made into the band warns", 43, 45, 7, 2, LimitApproaching},
+		{"made below the band is silent", 40, 0, 7, 1, ""},
+		{"none made is silent", 48, 0, 2, 0, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			spy := &spyNotifier{}
+			l := NewLimiter(fakeResolver{res: resWith(map[string]any{"posts_total": float64(50)})}, nil, ModeEnforce).
+				WithNotifier(spy, 90)
+			l.Register("posts_total", fixedCount(tc.current))
+			dec, err := l.RequireAmount(ctx, "tn-1", "posts_total", tc.asked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.DispatchCrossingMade(ctx, "tn-1", dec, tc.made)
+			if tc.state == "" {
+				if len(spy.events) != 0 {
+					t.Fatalf("events = %+v, want none", spy.events)
+				}
+				return
+			}
+			if len(spy.events) != 1 || spy.events[0].State != tc.state || spy.events[0].Current != tc.want {
+				t.Fatalf("events = %+v, want %s at %d", spy.events, tc.state, tc.want)
+			}
+		})
+	}
+}
+
 func TestLimiterWithNotifierClampsThreshold(t *testing.T) {
 	for in, want := range map[int]int{0: 90, -5: 90, 101: 90, 1: 1, 50: 50, 100: 100} {
 		l := NewLimiter(fakeResolver{res: resWith(nil)}, nil, ModeEnforce).WithNotifier(&spyNotifier{}, in)

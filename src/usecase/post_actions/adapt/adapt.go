@@ -296,9 +296,7 @@ func (s *Service) Adapt(ctx context.Context, postID string, in Input) (*Result, 
 	for _, o := range outcomes {
 		res.add(o)
 	}
-	if len(res.Posts) > 0 {
-		s.dispatchCrossing(ctx, quota)
-	}
+	s.dispatchCrossing(ctx, quota, len(res.Posts))
 	return res, nil
 }
 
@@ -323,11 +321,11 @@ func (s *Service) readyCreate(ctx context.Context, originalID string, n int, in 
 	return snap, quota, nil
 }
 
-// dispatchCrossing tells the workspace it neared or reached its posts cap,
-// once the posts are made.
-func (s *Service) dispatchCrossing(ctx context.Context, quota entitlements.Decision) {
+// dispatchCrossing tells the workspace it neared or reached its posts cap
+// with the made posts it checked room for.
+func (s *Service) dispatchCrossing(ctx context.Context, quota entitlements.Decision, made int) {
 	if tenantID, ok := tenantctx.From(ctx); ok {
-		s.limiter.DispatchCrossing(ctx, tenantID, quota)
+		s.limiter.DispatchCrossingMade(ctx, tenantID, quota, int64(made))
 	}
 }
 
