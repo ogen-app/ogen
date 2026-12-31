@@ -480,7 +480,7 @@ func trimTrailingEmpty(doc Document) Document {
 
 func align(props map[string]any) string {
 	switch a := str(props, "textAlignment"); a {
-	case "center", "right":
+	case "center", "right", "justify":
 		return a
 	}
 	return "left"

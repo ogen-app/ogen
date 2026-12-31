@@ -148,6 +148,24 @@ func TestRenderLinks(t *testing.T) {
 	}
 }
 
+// TestRenderKeepsAlignment renders each alignment validation accepts as
+// itself.
+func TestRenderKeepsAlignment(t *testing.T) {
+	for _, a := range []string{"left", "center", "right", "justify"} {
+		doc, err := Parse([]byte(`[{"id":"p","type":"paragraph","props":{"textAlignment":"` + a + `"},"content":[{"type":"text","text":"x"}]}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := Render(doc, opts())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.HTML, `align="`+a+`"`) {
+			t.Errorf("%s alignment wasn't kept", a)
+		}
+	}
+}
+
 func TestRenderFallbacks(t *testing.T) {
 	o := opts()
 	o.Recipient = Recipient{}
