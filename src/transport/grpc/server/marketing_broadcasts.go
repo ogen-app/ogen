@@ -586,7 +586,7 @@ func (s *marketingAdminService) broadcastErr(ctx context.Context, op string, err
 	switch {
 	case errors.Is(err, marketing.ErrInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, marketing.ErrNotReady):
+	case errors.Is(err, marketing.ErrNotReady), errors.Is(err, marketing.ErrChanged):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, repository.ErrBroadcastState):
 		return status.Error(codes.FailedPrecondition, "the broadcast's status doesn't allow this: only a draft can be edited, scheduled or deleted, a scheduled broadcast cancelled, and a scheduled or sending one stopped")

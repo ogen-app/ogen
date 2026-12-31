@@ -27,6 +27,8 @@ var (
 	ErrInvalid = errors.New("marketing: invalid broadcast input")
 	// ErrNotReady is a schedule a blocking check refuses.
 	ErrNotReady = errors.New("marketing: broadcast isn't ready to send")
+	// ErrChanged is a schedule of a draft saved after it was reviewed.
+	ErrChanged = errors.New("marketing: the draft changed while it was reviewed; review it again")
 )
 
 // maxTestEmails is how many addresses one test send may go to.
@@ -176,10 +178,27 @@ func (s *Broadcasts) Delete(ctx context.Context, id string) error {
 }
 
 // Schedule runs the checks and schedules the draft for at (zero is now).
-// The checks run on the draft as locked for the change, so a save made
-// meanwhile is either reviewed or waits until the broadcast is scheduled
-// and then can't change it. ErrNotReady wraps the first blocking check.
+// ErrNotReady wraps the first blocking check. The checks read the draft as
+// it is now; scheduling then locks it and goes ahead only if it wasn't saved
+// meanwhile, or answers ErrChanged so it is reviewed again. The checks run
+// before the lock, so their reads never wait on a connection the lock holds.
 func (s *Broadcasts) Schedule(ctx context.Context, id string, at time.Time, actor string) (*models.EmailBroadcast, []Check, error) {
+	b, err := s.d.Repo.Get(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !b.Editable() {
+		return nil, nil, repository.ErrBroadcastState
+	}
+	review, err := s.review(ctx, b)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, c := range review.Checks {
+		if c.Level == CheckError {
+			return nil, review.Checks, fmt.Errorf("%w: %s", ErrNotReady, c.Message)
+		}
+	}
 	if now := s.d.Now(); at.Before(now) {
 		at = now
 	}
@@ -187,27 +206,19 @@ func (s *Broadcasts) Schedule(ctx context.Context, id string, at time.Time, acto
 	if err != nil {
 		return nil, nil, err
 	}
-	var checks []Check
-	check := func(ctx context.Context, b *models.EmailBroadcast) error {
-		review, err := s.review(ctx, b)
-		if err != nil {
-			return err
-		}
-		checks = review.Checks
-		for _, c := range checks {
-			if c.Level == CheckError {
-				return fmt.Errorf("%w: %s", ErrNotReady, c.Message)
-			}
+	unchanged := func(_ context.Context, cur *models.EmailBroadcast) error {
+		if !cur.UpdatedAt.Equal(b.UpdatedAt) {
+			return ErrChanged
 		}
 		return nil
 	}
-	out, err := s.d.Repo.Schedule(ctx, id, runID, actor, at, check, func(ctx context.Context, tx *sql.Tx) error {
+	out, err := s.d.Repo.Schedule(ctx, id, runID, actor, at, unchanged, func(ctx context.Context, tx *sql.Tx) error {
 		return s.d.Jobs.EnqueueBroadcastDispatchTx(ctx, tx, queues.BroadcastDispatchTask{BroadcastID: id, RunID: runID}, at)
 	})
 	if err != nil {
-		return nil, checks, err
+		return nil, review.Checks, err
 	}
-	return out, checks, nil
+	return out, review.Checks, nil
 }
 
 // Cancel returns a scheduled broadcast to draft before it starts. A dispatch
