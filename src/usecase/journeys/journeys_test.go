@@ -199,7 +199,7 @@ func (h *harness) journey() *models.EmailJourney {
 // save makes steps the onboarding journey's next version.
 func (h *harness) save(steps []models.JourneyStep) {
 	h.t.Helper()
-	if _, err := h.svc.SaveVersion(h.t.Context(), journeys.SaveInput{ID: onboarding, Base: h.journey().CurrentVersion, Steps: steps, Actor: "op@ogen.test"}); err != nil {
+	if _, err := h.svc.SaveVersion(h.t.Context(), journeys.SaveInput{ID: onboarding, Base: new(h.journey().CurrentVersion), Steps: steps, Actor: "op@ogen.test"}); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -423,7 +423,7 @@ func TestSaveJourneyVersionChecksSteps(t *testing.T) {
 			t.Errorf("saved %+v", bad)
 		}
 	}
-	j, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Base: 1, Name: "Welcome", Steps: []models.JourneyStep{
+	j, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Base: new(1), Name: "Welcome", Steps: []models.JourneyStep{
 		{TemplateKey: "welcome"},
 		{TemplateKey: "drip_day2", Topic: models.TopicTipsOnboarding, Skip: []models.JourneyRule{{Rule: models.RuleBillingStatusIn, Params: []string{"active"}}}},
 	}})
@@ -433,7 +433,7 @@ func TestSaveJourneyVersionChecksSteps(t *testing.T) {
 	if cur := j.Current(); j.CurrentVersion != 2 || cur == nil || cur.Version != 2 || cur.Steps[0].UID == "" || cur.Steps[0].UID == cur.Steps[1].UID || j.Name != "Welcome" {
 		t.Fatalf("saved = %+v", j)
 	}
-	if _, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Base: 1, Steps: j.Current().Steps}); !errors.Is(err, repository.ErrJourneyVersionConflict) {
+	if _, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Base: new(1), Steps: j.Current().Steps}); !errors.Is(err, repository.ErrJourneyVersionConflict) {
 		t.Fatalf("a stale save = %v", err)
 	}
 }

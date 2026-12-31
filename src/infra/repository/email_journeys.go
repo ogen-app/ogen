@@ -90,12 +90,13 @@ type EmailJourneyRepository interface {
 	Running(ctx context.Context, trigger models.JourneyTrigger) ([]models.EmailJourney, error)
 	// Create inserts a journey.
 	Create(ctx context.Context, j *models.EmailJourney) error
-	// SaveVersion appends v as the next version and makes it current, with
-	// name and description when they aren't empty. v.Version is set from
-	// the journey. base other than 0 must be the current version, and the
+	// SaveVersion appends v as the next version and makes it current. A
+	// non-empty name renames the journey and a non-nil description replaces
+	// its description. v.Version is set from the journey. A non-nil base
+	// must be the current version (0 before the first save), and the
 	// journey must not be archived, or ErrJourneyVersionConflict;
 	// sql.ErrNoRows when unknown.
-	SaveVersion(ctx context.Context, id string, base int, v models.JourneyVersion, name, description string) (*models.EmailJourney, error)
+	SaveVersion(ctx context.Context, id string, base *int, v models.JourneyVersion, name string, description *string) (*models.EmailJourney, error)
 	// SetStatus sets the status; sql.ErrNoRows when unknown.
 	SetStatus(ctx context.Context, id string, status models.JourneyStatus) (*models.EmailJourney, error)
 	// Stats returns each journey's step numbers, by journey id.
@@ -151,19 +152,22 @@ func (r *emailJourneyRepository) Create(ctx context.Context, j *models.EmailJour
 	return err
 }
 
-func (r *emailJourneyRepository) SaveVersion(ctx context.Context, id string, base int, v models.JourneyVersion, name, description string) (*models.EmailJourney, error) {
+func (r *emailJourneyRepository) SaveVersion(ctx context.Context, id string, base *int, v models.JourneyVersion, name string, description *string) (*models.EmailJourney, error) {
 	j := new(models.EmailJourney)
-	err := r.db.NewUpdate().Model(j).
+	q := r.db.NewUpdate().Model(j).
 		Set("versions = ej.versions || jsonb_build_array(jsonb_set(?::jsonb, '{version}', to_jsonb(ej.current_version + 1)))", v).
 		Set("current_version = ej.current_version + 1").
 		Set("name = COALESCE(NULLIF(?, ''), ej.name)", name).
-		Set("description = COALESCE(NULLIF(?, ''), ej.description)", description).
 		Set("updated_at = clock_timestamp()").
 		Where("ej.id = ?", id).
-		Where("ej.status <> ?", models.JourneyArchived).
-		Where("(? = 0 OR ej.current_version = ?)", base, base).
-		Returning("*").
-		Scan(ctx)
+		Where("ej.status <> ?", models.JourneyArchived)
+	if description != nil {
+		q = q.Set("description = ?", *description)
+	}
+	if base != nil {
+		q = q.Where("ej.current_version = ?", *base)
+	}
+	err := q.Returning("*").Scan(ctx)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return j, err
 	}

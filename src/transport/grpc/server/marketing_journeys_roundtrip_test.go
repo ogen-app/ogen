@@ -46,22 +46,32 @@ func TestMarketingAdminJourneys(t *testing.T) {
 		Skip:   []*emailv1.JourneyRule{{Rule: "billing_status_in", Params: []string{"active"}}}}
 	_, err = cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, Steps: []*emailv1.JourneyStep{step, {TemplateKey: "nope"}}})
 	wantCode(t, "unknown template", err, codes.InvalidArgument)
-	saved, err := cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, Steps: []*emailv1.JourneyStep{step}, ActorEmail: "op@ogen.test"})
+	saved, err := cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{
+		Id: id, BaseVersion: new(int32(0)), Steps: []*emailv1.JourneyStep{step}, Description: new("Tips while on trial"), ActorEmail: "op@ogen.test",
+	})
 	if err != nil || saved.Journey.CurrentVersion != 1 || saved.Journey.Steps[0].Uid == "" || saved.Journey.Steps[0].Window.From != "09:00" ||
-		saved.Journey.Steps[0].Skip[0].Params[0] != "active" {
+		saved.Journey.Steps[0].Skip[0].Params[0] != "active" || saved.Journey.Description != "Tips while on trial" {
 		t.Fatalf("save = %+v, %v", saved, err)
 	}
-	_, err = cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, BaseVersion: 5, Steps: []*emailv1.JourneyStep{step}})
+	// A second editor who also opened the draft at version 0 is refused.
+	_, err = cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, BaseVersion: new(int32(0)), Steps: []*emailv1.JourneyStep{step}})
+	wantCode(t, "draft base taken", err, codes.FailedPrecondition)
+	_, err = cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, BaseVersion: new(int32(5)), Steps: []*emailv1.JourneyStep{step}})
 	wantCode(t, "stale base", err, codes.FailedPrecondition)
 	step.Uid = saved.Journey.Steps[0].Uid
 	step.Wait.Days = 2
-	v2, err := cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, BaseVersion: 1, Steps: []*emailv1.JourneyStep{step}, Name: "Trial tips v2"})
-	if err != nil || v2.Journey.CurrentVersion != 2 || v2.Journey.Name != "Trial tips v2" || v2.Journey.Steps[0].Uid != step.Uid {
+	// No description keeps it; an empty one removes it.
+	v2, err := cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, BaseVersion: new(int32(1)), Steps: []*emailv1.JourneyStep{step}, Name: "Trial tips v2"})
+	if err != nil || v2.Journey.CurrentVersion != 2 || v2.Journey.Name != "Trial tips v2" || v2.Journey.Steps[0].Uid != step.Uid || v2.Journey.Description != "Tips while on trial" {
 		t.Fatalf("save v2 = %+v, %v", v2, err)
 	}
+	v3, err := cli.SaveJourneyVersion(ctx, &emailv1.SaveJourneyVersionRequest{Id: id, Steps: []*emailv1.JourneyStep{step}, Description: new("")})
+	if err != nil || v3.Journey.CurrentVersion != 3 || v3.Journey.Description != "" || v3.Journey.Name != "Trial tips v2" {
+		t.Fatalf("save v3 = %+v, %v", v3, err)
+	}
 	versions, err := cli.ListJourneyVersions(ctx, &emailv1.ListJourneyVersionsRequest{Id: id})
-	if err != nil || len(versions.Versions) != 2 || versions.Versions[0].Version != 2 || versions.Versions[1].Steps[0].Wait.Days != 1 ||
-		versions.Versions[0].CreatedBy != "" || versions.Versions[1].CreatedBy != "op@ogen.test" {
+	if err != nil || len(versions.Versions) != 3 || versions.Versions[0].Version != 3 || versions.Versions[2].Steps[0].Wait.Days != 1 ||
+		versions.Versions[0].CreatedBy != "" || versions.Versions[2].CreatedBy != "op@ogen.test" {
 		t.Fatalf("versions = %+v, %v", versions, err)
 	}
 

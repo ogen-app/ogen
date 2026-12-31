@@ -1071,14 +1071,17 @@ type SaveJourneyVersionRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	Steps []*JourneyStep         `protobuf:"bytes,2,rep,name=steps,proto3" json:"steps,omitempty"`
-	// The version the edit started from. When set and no longer current, the
-	// save answers FailedPrecondition, so two editors don't overwrite each
-	// other. 0 skips the check.
-	BaseVersion int32 `protobuf:"varint,3,opt,name=base_version,json=baseVersion,proto3" json:"base_version,omitempty"`
-	// Rename or redescribe the journey with the save; empty keeps them.
-	Name          string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
-	Description   string `protobuf:"bytes,5,opt,name=description,proto3" json:"description,omitempty"`
-	ActorEmail    string `protobuf:"bytes,6,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	// The version the edit started from: 0 for a journey with no version yet.
+	// When set and no longer current, the save answers FailedPrecondition, so
+	// two editors don't overwrite each other. Unset skips the check.
+	BaseVersion *int32 `protobuf:"varint,3,opt,name=base_version,json=baseVersion,proto3,oneof" json:"base_version,omitempty"`
+	// Renames the journey with the save; empty keeps the name, which is
+	// required.
+	Name string `protobuf:"bytes,4,opt,name=name,proto3" json:"name,omitempty"`
+	// Replaces the description with the save, an empty string removing it;
+	// unset keeps it.
+	Description   *string `protobuf:"bytes,5,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	ActorEmail    string  `protobuf:"bytes,6,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1128,8 +1131,8 @@ func (x *SaveJourneyVersionRequest) GetSteps() []*JourneyStep {
 }
 
 func (x *SaveJourneyVersionRequest) GetBaseVersion() int32 {
-	if x != nil {
-		return x.BaseVersion
+	if x != nil && x.BaseVersion != nil {
+		return *x.BaseVersion
 	}
 	return 0
 }
@@ -1142,8 +1145,8 @@ func (x *SaveJourneyVersionRequest) GetName() string {
 }
 
 func (x *SaveJourneyVersionRequest) GetDescription() string {
-	if x != nil {
-		return x.Description
+	if x != nil && x.Description != nil {
+		return *x.Description
 	}
 	return ""
 }
@@ -1602,15 +1605,17 @@ const file_email_v1_journeys_proto_rawDesc = "" +
 	"\vactor_email\x18\x05 \x01(\tR\n" +
 	"actorEmail\"D\n" +
 	"\x15CreateJourneyResponse\x12+\n" +
-	"\ajourney\x18\x01 \x01(\v2\x11.email.v1.JourneyR\ajourney\"\xd2\x01\n" +
+	"\ajourney\x18\x01 \x01(\v2\x11.email.v1.JourneyR\ajourney\"\xfd\x01\n" +
 	"\x19SaveJourneyVersionRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12+\n" +
-	"\x05steps\x18\x02 \x03(\v2\x15.email.v1.JourneyStepR\x05steps\x12!\n" +
-	"\fbase_version\x18\x03 \x01(\x05R\vbaseVersion\x12\x12\n" +
-	"\x04name\x18\x04 \x01(\tR\x04name\x12 \n" +
-	"\vdescription\x18\x05 \x01(\tR\vdescription\x12\x1f\n" +
+	"\x05steps\x18\x02 \x03(\v2\x15.email.v1.JourneyStepR\x05steps\x12&\n" +
+	"\fbase_version\x18\x03 \x01(\x05H\x00R\vbaseVersion\x88\x01\x01\x12\x12\n" +
+	"\x04name\x18\x04 \x01(\tR\x04name\x12%\n" +
+	"\vdescription\x18\x05 \x01(\tH\x01R\vdescription\x88\x01\x01\x12\x1f\n" +
 	"\vactor_email\x18\x06 \x01(\tR\n" +
-	"actorEmail\"I\n" +
+	"actorEmailB\x0f\n" +
+	"\r_base_versionB\x0e\n" +
+	"\f_description\"I\n" +
 	"\x1aSaveJourneyVersionResponse\x12+\n" +
 	"\ajourney\x18\x01 \x01(\v2\x11.email.v1.JourneyR\ajourney\"b\n" +
 	"\x17SetJourneyStatusRequest\x12\x0e\n" +
@@ -1707,6 +1712,7 @@ func file_email_v1_journeys_proto_init() {
 	if File_email_v1_journeys_proto != nil {
 		return
 	}
+	file_email_v1_journeys_proto_msgTypes[15].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
