@@ -11,6 +11,7 @@ import (
 
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
@@ -51,9 +52,9 @@ type BroadcastProgress interface {
 	// ClaimPage reports whether a page of runID may go ahead, turning a
 	// scheduled broadcast to sending with reach as who it reached then.
 	ClaimPage(ctx context.Context, id, runID string, at time.Time, reach *models.BroadcastReach) (bool, error)
-	// RecordPage counts the n emails of the page after cursor that ends at
-	// last, once.
-	RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error
+	// RecordPage records ids as the page after cursor, once, and returns
+	// the page's contacts: ids, or those an earlier attempt recorded.
+	RecordPage(ctx context.Context, id, runID, cursor string, ids []string) ([]string, error)
 	// FinishSending turns a sending broadcast to sent.
 	FinishSending(ctx context.Context, id, runID string, at time.Time) error
 }
@@ -126,7 +127,7 @@ func (p *BroadcastDispatchProcessor) page(ctx context.Context, t BroadcastDispat
 	var reach *models.BroadcastReach
 	if b.Status == models.BroadcastScheduled {
 		r, err := d.Audiences.BroadcastReach(ctx, b.AudienceID, b.Topic)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err != nil {
 			return nil, "", err
 		}
 		reach = &r
@@ -141,14 +142,12 @@ func (p *BroadcastDispatchProcessor) page(ctx context.Context, t BroadcastDispat
 	if !ok {
 		return nil, "skipped_superseded", nil
 	}
-	ids, err := d.Audiences.ReachableIDs(ctx, b.AudienceID, b.Topic, t.Cursor, broadcastPageSize)
+	ids, err := p.pageContacts(ctx, b, t)
+	if errors.Is(err, repository.ErrBroadcastState) {
+		return nil, "skipped_superseded", nil
+	}
 	if err != nil {
 		return nil, "", err
-	}
-	if len(ids) > 0 {
-		if err := d.Store.RecordPage(ctx, b.ID, t.RunID, t.Cursor, ids[len(ids)-1], len(ids)); err != nil {
-			return nil, "", err
-		}
 	}
 	children := make([]ChildJob, 0, len(ids)+1)
 	for _, id := range ids {
@@ -170,6 +169,21 @@ func (p *BroadcastDispatchProcessor) page(ctx context.Context, t BroadcastDispat
 	}
 	slog.InfoContext(ctx, "broadcast dispatched", logging.AttrComponent, "jobs.broadcast_dispatch", "broadcast_id", b.ID)
 	return children, "dispatched_last_page", nil
+}
+
+// pageContacts is who a page sends to. A page that runs again, because its
+// children weren't queued or two attempts overlapped, gets the contacts its
+// first attempt recorded rather than counting the audience again, so it
+// queues the same emails, ends at the same contact and is counted once.
+func (p *BroadcastDispatchProcessor) pageContacts(ctx context.Context, b *models.EmailBroadcast, t BroadcastDispatchTask) ([]string, error) {
+	if b.PageCursor != nil && *b.PageCursor == t.Cursor {
+		return b.PageContacts, nil
+	}
+	ids, err := p.Deps.Audiences.ReachableIDs(ctx, b.AudienceID, b.Topic, t.Cursor, broadcastPageSize)
+	if err != nil {
+		return nil, err
+	}
+	return p.Deps.Store.RecordPage(ctx, b.ID, t.RunID, t.Cursor, ids)
 }
 
 // broadcastEmail is one contact's copy of a broadcast in its current run.

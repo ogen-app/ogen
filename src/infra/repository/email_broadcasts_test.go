@@ -100,13 +100,19 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 	if ok, err := repo.ClaimPage(ctx, "b1", "run3", now, &models.BroadcastReach{Total: 99}); err != nil || !ok {
 		t.Fatalf("a later page's claim = %v, %v", ok, err)
 	}
-	for _, page := range []struct {
-		cursor, last string
-		n            int
-	}{{"", "c2", 2}, {"", "c2", 2}, {"c2", "c3", 1}} { // the first page runs twice
-		if err := repo.RecordPage(ctx, "b1", "run3", page.cursor, page.last, page.n); err != nil {
-			t.Fatal(err)
-		}
+	// The first page runs twice and the audience changes in between: the
+	// second attempt gets the first one's contacts and isn't counted.
+	if got, err := repo.RecordPage(ctx, "b1", "run3", "", []string{"c1", "c2"}); err != nil || !slices.Equal(got, []string{"c1", "c2"}) {
+		t.Fatalf("first page = %v, %v", got, err)
+	}
+	if got, err := repo.RecordPage(ctx, "b1", "run3", "", []string{"c1", "c2", "c9"}); err != nil || !slices.Equal(got, []string{"c1", "c2"}) {
+		t.Fatalf("the first page again = %v, %v; want the contacts it recorded", got, err)
+	}
+	if got, err := repo.RecordPage(ctx, "b1", "run3", "c2", []string{"c3"}); err != nil || !slices.Equal(got, []string{"c3"}) {
+		t.Fatalf("second page = %v, %v", got, err)
+	}
+	if _, err := repo.RecordPage(ctx, "b1", "run1", "c3", []string{"c4"}); !errors.Is(err, repository.ErrBroadcastState) {
+		t.Errorf("a page of an old run recorded: %v", err)
 	}
 	if err := repo.FinishSending(ctx, "b1", "run3", now); err != nil {
 		t.Fatal(err)
@@ -182,7 +188,7 @@ func TestEmailBroadcastStopAfterLastPage(t *testing.T) {
 		if _, err := repo.ClaimPage(ctx, id, "r-"+id, time.Now(), nil); err != nil {
 			t.Fatal(err)
 		}
-		if err := repo.RecordPage(ctx, id, "r-"+id, "", "c2", 2); err != nil {
+		if _, err := repo.RecordPage(ctx, id, "r-"+id, "", []string{"c1", "c2"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := repo.FinishSending(ctx, id, "r-"+id, time.Now()); err != nil {
@@ -226,6 +232,13 @@ func TestBroadcastReachAndPaging(t *testing.T) {
 	}
 	if want := (repository.BroadcastReach{Total: 5, Reachable: 1, Suppressed: 2, Unconfirmed: 1, TopicOff: 1}); reach != want {
 		t.Errorf("offers reach = %+v, want %+v", reach, want)
+	}
+
+	// No audience, or a deleted one, reaches nobody and leaves nobody out.
+	for _, id := range []string{"", "gone"} {
+		if reach, err := contacts.BroadcastReach(ctx, id, models.TopicProductUpdates); err != nil || reach != (repository.BroadcastReach{}) {
+			t.Errorf("reach of audience %q = %+v, %v; want none", id, reach, err)
+		}
 	}
 
 	var pages [][]string

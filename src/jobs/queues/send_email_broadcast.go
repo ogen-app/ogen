@@ -118,7 +118,10 @@ func (p *SendEmailProcessor) broadcastAddressee(ctx context.Context, t SendEmail
 	if errors.Is(err, sql.ErrNoRows) {
 		// Logged with no address all the same, so the broadcast's count of
 		// settled emails reaches its dispatched count.
-		_ = p.settle(ctx, emailLogBase(t, ""), models.EmailLogFailed, "the contact was deleted before the email was sent")
+		// The row names no contact: the one deleted can't be referenced.
+		gone := emailLogBase(t, "")
+		gone.ContactID = ""
+		_ = p.settle(ctx, gone, models.EmailLogFailed, "the contact was deleted before the email was sent")
 		slog.InfoContext(ctx, "send_email skipped: contact gone", logging.AttrComponent, sendEmailComponent, "broadcast_id", t.BroadcastID)
 		return "", nil, false, nil
 	}

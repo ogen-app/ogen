@@ -3,9 +3,10 @@
 -- document (a JSON array of blocks); content_version is its schema version.
 -- outbox_id is the job_outbox row of the first dispatch page and names the
 -- run: a cancel clears it, so a page of a cancelled run does nothing.
--- dispatched counts the emails the dispatch queued, page by page;
--- dispatch_cursor is the last page's last contact, so a page that runs again
--- isn't counted twice. reach_at_send is the audience's reach when the send
+-- dispatched counts the emails the dispatch queued, page by page.
+-- page_cursor and page_contacts are the latest page: the cursor it started
+-- after and the contacts it queued, so a page that runs again queues the same
+-- contacts and isn't counted twice. reach_at_send is the audience's reach when the send
 -- started: who it left out, by reason, which no email log records.
 -- test_sends numbers the test emails, whose idempotency keys must differ.
 CREATE TABLE email_broadcasts (
@@ -28,7 +29,8 @@ CREATE TABLE email_broadcasts (
     finished_at     TIMESTAMPTZ,
     outbox_id       TEXT,
     dispatched      INTEGER     NOT NULL DEFAULT 0,
-    dispatch_cursor TEXT,
+    page_cursor     TEXT,
+    page_contacts   JSONB,
     reach_at_send   JSONB,
     test_sends      INTEGER     NOT NULL DEFAULT 0,
     created_by      TEXT        NOT NULL DEFAULT '',

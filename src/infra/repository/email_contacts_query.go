@@ -333,7 +333,13 @@ const suppressedSQL = `EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email 
 
 func (r *emailContactRepository) BroadcastReach(ctx context.Context, audienceID, topic string) (BroadcastReach, error) {
 	var out BroadcastReach
+	if audienceID == "" {
+		return out, nil // no audience reaches nobody, and leaves nobody out
+	}
 	w, err := r.where(ctx, ContactQuery{AudienceID: audienceID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, nil // a deleted audience, as above
+	}
 	if err != nil {
 		return out, err
 	}
