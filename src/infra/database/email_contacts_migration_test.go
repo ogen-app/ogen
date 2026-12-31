@@ -7,8 +7,8 @@ const (
 	emailContactsDown   = "migrations/20261230100001_email_contacts.down.sql"
 	emailAudiencesUp    = "migrations/20261230100002_email_audiences.up.sql"
 	emailAudiencesDown  = "migrations/20261230100002_email_audiences.down.sql"
-	emailBroadcastsUp   = "migrations/20261230120001_email_broadcasts.up.sql"
-	emailBroadcastsDown = "migrations/20261230120001_email_broadcasts.down.sql"
+	emailBroadcastsUp   = "migrations/20261231100663_email_broadcasts.up.sql"
+	emailBroadcastsDown = "migrations/20261231100663_email_broadcasts.down.sql"
 )
 
 // TestEmailContactsBackfillAndTrigger checks every account becomes a contact
