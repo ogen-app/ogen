@@ -59,8 +59,9 @@ func TestEnqueueRequestCoversEveryEnqueuedKind(t *testing.T) {
 }
 
 // postRiverKinds were added after River was retired, so no River job of
-// theirs can be left to move.
-var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true, ExpiringConnectionsTenantKind: true}
+// theirs can be left to move. broadcast_dispatch is in the contract this
+// branch pins; its worker lands with the broadcasts change.
+var postRiverKinds = map[string]bool{NotifyHarborReceiptKind: true, ExpiringConnectionsTenantKind: true, "broadcast_dispatch": true}
 
 func TestEnqueueRequestFields(t *testing.T) {
 	at := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
