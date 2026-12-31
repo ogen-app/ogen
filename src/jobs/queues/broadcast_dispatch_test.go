@@ -55,6 +55,9 @@ func (f *fakeBroadcasts) RecordPage(_ context.Context, id, run, cursor string, i
 	if f.b.PageCursor != nil && *f.b.PageCursor == cursor {
 		return f.b.PageContacts, nil
 	}
+	if f.b.PageCursor != nil && cursor < *f.b.PageCursor {
+		return nil, repository.ErrBroadcastState
+	}
 	f.b.Dispatched += len(ids)
 	f.b.PageCursor, f.b.PageContacts = &cursor, ids
 	return ids, nil
@@ -205,6 +208,13 @@ func TestBroadcastDispatchRetryReusesItsPage(t *testing.T) {
 	}
 	if store.b.Dispatched != 600 {
 		t.Errorf("dispatched = %d, want 600: each page once", store.b.Dispatched)
+	}
+
+	// The first page run again after the second (a rescued job whose
+	// children were queued) queues and counts nothing.
+	d := dispatchStep(t, p, task)
+	if d.Outcome != "skipped_superseded" || len(d.Enqueue) != 0 || store.b.Dispatched != 600 {
+		t.Errorf("an earlier page run again: %s with %d children, dispatched %d", d.Outcome, len(d.Enqueue), store.b.Dispatched)
 	}
 }
 

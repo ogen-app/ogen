@@ -75,7 +75,8 @@ type EmailBroadcastRepository interface {
 	// RecordPage records ids as the page after cursor and counts them. A
 	// page another attempt recorded already is neither recorded nor counted
 	// again, and its contacts are returned instead, so every attempt of a
-	// page queues the same contacts.
+	// page queues the same contacts. A page before the recorded one, or of
+	// another run, is ErrBroadcastState.
 	RecordPage(ctx context.Context, id, runID, cursor string, ids []string) ([]string, error)
 	// FinishSending turns a sending broadcast of run runID to sent.
 	FinishSending(ctx context.Context, id, runID string, at time.Time) error
@@ -265,7 +266,12 @@ func (r *emailBroadcastRepository) RecordPage(ctx context.Context, id, runID, cu
 		Set("page_cursor = ?", cursor).
 		Set("page_contacts = ?::jsonb", string(raw)).
 		Where("id = ?", id).Where("outbox_id = ?", runID).
-		Where("page_cursor IS DISTINCT FROM ?", cursor).
+		// Pages move forward in contact id order, the order ReachableIDs
+		// pages in: only a page after the one recorded is recorded. Another
+		// attempt of the recorded page gets its contacts below, and an
+		// earlier page run again (a rescued job whose children were queued)
+		// records and counts nothing.
+		Where("page_cursor IS NULL OR page_cursor < ?", cursor).
 		Exec(ctx)
 	if err != nil {
 		return nil, err
@@ -278,7 +284,7 @@ func (r *emailBroadcastRepository) RecordPage(ctx context.Context, id, runID, cu
 		return nil, err
 	}
 	if b.PageCursor == nil || *b.PageCursor != cursor {
-		return nil, ErrBroadcastState // another run took the broadcast over
+		return nil, ErrBroadcastState // an earlier page, or another run
 	}
 	return b.PageContacts, nil
 }
