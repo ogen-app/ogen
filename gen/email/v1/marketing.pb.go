@@ -5682,10 +5682,7 @@ func (x *BroadcastProblems) GetComplaintRate() float64 {
 	return 0
 }
 
-// BroadcastNotSent counts who in the audience didn't get the broadcast, by
-// reason. topic_off, suppressed and unconfirmed add the contacts the audience
-// left out when the send started, which get no email, to the emails skipped
-// at send time; stopped and failed are emails.
+// BroadcastNotSent counts the emails that weren't sent, by reason.
 type BroadcastNotSent struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TopicOff      int32                  `protobuf:"varint,1,opt,name=topic_off,json=topicOff,proto3" json:"topic_off,omitempty"`
