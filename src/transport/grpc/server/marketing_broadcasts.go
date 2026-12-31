@@ -117,8 +117,8 @@ func (s *marketingAdminService) RenderBroadcastPreview(ctx context.Context, req 
 		return nil, err
 	}
 	p, err := s.d.Broadcasts.Preview(ctx, marketing.PreviewInput{
-		ID: req.GetId(), ContentJSON: req.GetContentJson(), Topic: req.GetTopic(),
-		PreviewText: req.GetPreviewText(), Subject: req.GetSubject(), ContactID: req.GetContactId(),
+		ID: req.GetId(), ContactID: req.GetContactId(),
+		ContentJSON: req.ContentJson, Topic: req.Topic, PreviewText: req.PreviewText, Subject: req.Subject,
 	})
 	if err != nil {
 		return nil, s.broadcastErr(ctx, "render broadcast preview", err)

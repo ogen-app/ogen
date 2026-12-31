@@ -183,10 +183,12 @@ func (s *Broadcasts) From(b *models.EmailBroadcast) string {
 	return queues.FromWithName(cmp.Or(s.d.Mail.MarketingFrom, s.d.Mail.From), b.FromName)
 }
 
-// PreviewInput is what to preview: a saved broadcast, any of whose fields
-// the others replace, filled for a contact.
+// PreviewInput is what to preview: a saved broadcast, filled for a contact.
+// Each non-nil override replaces the saved field, an empty value included,
+// so a cleared field previews as cleared; a nil one keeps the saved value.
 type PreviewInput struct {
-	ID, ContentJSON, Topic, PreviewText, Subject, ContactID string
+	ID, ContactID                            string
+	ContentJSON, Topic, PreviewText, Subject *string
 }
 
 // Preview is a broadcast rendered as one contact gets it.
@@ -206,13 +208,13 @@ func (s *Broadcasts) Preview(ctx context.Context, in PreviewInput) (Preview, err
 		}
 		b = saved
 	}
-	b.Topic = cmp.Or(in.Topic, b.Topic)
-	b.PreviewText = cmp.Or(in.PreviewText, b.PreviewText)
-	b.Subject = cmp.Or(in.Subject, b.Subject)
+	override(&b.Topic, in.Topic)
+	override(&b.PreviewText, in.PreviewText)
+	override(&b.Subject, in.Subject)
 	var doc broadcast.Document
-	if in.ContentJSON != "" {
+	if in.ContentJSON != nil {
 		var err error
-		if doc, err = broadcast.Parse([]byte(in.ContentJSON)); err != nil {
+		if doc, err = broadcast.Parse([]byte(*in.ContentJSON)); err != nil {
 			return Preview{}, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 		}
 	}
@@ -232,4 +234,11 @@ func (s *Broadcasts) Preview(ctx context.Context, in PreviewInput) (Preview, err
 		return Preview{}, fmt.Errorf("%w: %s", ErrInvalid, err.Error())
 	}
 	return Preview{Subject: b.Subject, Rendered: out.Rendered}, err
+}
+
+// override sets *field to *v when v is present.
+func override(field, v *string) {
+	if v != nil {
+		*field = *v
+	}
 }
