@@ -114,6 +114,11 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 	if _, err := repo.RecordPage(ctx, "b1", "run1", "c3", []string{"c4"}); !errors.Is(err, repository.ErrBroadcastState) {
 		t.Errorf("a page of an old run recorded: %v", err)
 	}
+	// The first page run again after the second was recorded (a rescued job
+	// whose children were queued) records and counts nothing.
+	if _, err := repo.RecordPage(ctx, "b1", "run3", "", []string{"c1", "c2"}); !errors.Is(err, repository.ErrBroadcastState) {
+		t.Errorf("an earlier page run again: %v", err)
+	}
 	if err := repo.FinishSending(ctx, "b1", "run3", now); err != nil {
 		t.Fatal(err)
 	}
