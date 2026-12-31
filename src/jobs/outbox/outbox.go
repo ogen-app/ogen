@@ -90,6 +90,31 @@ func (w *Writer) Write(ctx context.Context, kind string, req *jobsv1.EnqueueRequ
 	return err
 }
 
+// Job is one job of a batch: its kind and its request.
+type Job struct {
+	Kind string
+	Req  *jobsv1.EnqueueRequest
+}
+
+// WriteAll records jobs in one transaction of their own: all of them are
+// queued, or none.
+func (w *Writer) WriteAll(ctx context.Context, jobs []Job) error {
+	tx, err := w.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("outbox: begin: %w", err)
+	}
+	for _, j := range jobs {
+		if _, err := write(ctx, tx, "", j.Kind, "", j.Req); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("outbox: commit: %w", err)
+	}
+	return nil
+}
+
 // WriteOnce is Write for a job that must be queued once per dedupeKey: while
 // a row with the same key is kept, the write is dropped and reports false.
 // An empty key always writes.

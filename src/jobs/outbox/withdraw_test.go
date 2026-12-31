@@ -10,6 +10,31 @@ import (
 	"github.com/ogen-app/ogen/src/pgtest"
 )
 
+// TestWriteAllIsAllOrNothing queues a batch in one transaction: a job that
+// can't be written leaves none of the batch queued.
+func TestWriteAllIsAllOrNothing(t *testing.T) {
+	db := pgtest.MustDB()
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	w := outbox.NewWriter(db.DB)
+	if _, err := db.ExecContext(ctx, `ALTER TABLE job_outbox ADD CONSTRAINT test_no_bad_kind CHECK (kind <> 'bad')`); err != nil {
+		t.Fatal(err)
+	}
+	err := w.WriteAll(ctx, []outbox.Job{{Kind: "send_email", Req: emailReq("u1")}, {Kind: "bad", Req: emailReq("u2")}})
+	if err == nil {
+		t.Fatal("a batch with a job that can't be written succeeded")
+	}
+	if n := pending(t, db); n != 0 {
+		t.Fatalf("a failed batch left %d rows queued, want 0", n)
+	}
+	if err := w.WriteAll(ctx, []outbox.Job{{Kind: "send_email", Req: emailReq("u1")}, {Kind: "send_email", Req: emailReq("u2")}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := pending(t, db); n != 2 {
+		t.Fatalf("a batch of two queued %d rows", n)
+	}
+}
+
 // TestWithdraw deletes a row not yet delivered, so its job never reaches
 // river-service, and hands back the job id of one already delivered.
 func TestWithdraw(t *testing.T) {

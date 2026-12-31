@@ -12,6 +12,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
 	"github.com/ogen-app/ogen/src/infra/repository"
+	"github.com/ogen-app/ogen/src/jobs/outbox"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 )
 
@@ -244,12 +245,20 @@ func (e *Enqueuer) WithdrawTx(ctx context.Context, tx *sql.Tx, id string) (int64
 	return e.outbox.Withdraw(ctx, tx, id)
 }
 
-// EnqueueEmails queues emails, failing when nothing is wired to send them.
+// EnqueueEmails queues emails in one transaction, so a failure queues none
+// of them and the caller can try the whole batch again without sending any
+// twice. It fails when nothing is wired to send them.
 func (e *Enqueuer) EnqueueEmails(ctx context.Context, emails []SendEmailTask) error {
+	if e == nil || e.outbox == nil {
+		return fmt.Errorf("jobs: no enqueuer for %s", SendEmailQueue)
+	}
+	jobs := make([]outbox.Job, 0, len(emails))
 	for _, t := range emails {
-		if err := e.enqueue(ctx, t, nil); err != nil {
+		req, err := enqueueRequest(t, nil)
+		if err != nil {
 			return err
 		}
+		jobs = append(jobs, outbox.Job{Kind: t.Kind(), Req: req})
 	}
-	return nil
+	return e.outbox.WriteAll(ctx, jobs)
 }
