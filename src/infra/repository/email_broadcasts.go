@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -53,18 +54,28 @@ type EmailBroadcastRepository interface {
 	UpdateDraft(ctx context.Context, b *models.EmailBroadcast) error
 	// DeleteDraft deletes a draft, as UpdateDraft.
 	DeleteDraft(ctx context.Context, id string) error
-	// Schedule turns a draft to scheduled for at under run runID, and runs
-	// enqueue in the same transaction. Errors as UpdateDraft.
-	Schedule(ctx context.Context, id, runID, actor string, at time.Time, enqueue TxFunc) (*models.EmailBroadcast, error)
+	// Schedule turns a draft to scheduled for at under run runID. check sees
+	// the draft as locked for the change, so what it passes is what is
+	// scheduled; an error from it is returned and nothing changes. enqueue
+	// runs in the same transaction. Errors as UpdateDraft.
+	Schedule(ctx context.Context, id, runID, actor string, at time.Time, check func(ctx context.Context, b *models.EmailBroadcast) error, enqueue TxFunc) (*models.EmailBroadcast, error)
 	// Cancel turns a scheduled broadcast back to a draft and runs withdraw,
 	// with the run's outbox id, in the same transaction. Errors as
 	// UpdateDraft.
 	Cancel(ctx context.Context, id, actor string, withdraw func(ctx context.Context, tx *sql.Tx, outboxID string) error) (*models.EmailBroadcast, error)
-	// Stop stops a scheduled or sending broadcast. Errors as UpdateDraft.
+	// Stop stops a scheduled or sending broadcast, or a sent one whose
+	// emails haven't all gone yet: fewer are logged than were dispatched.
+	// Errors as UpdateDraft.
 	Stop(ctx context.Context, id, actor string, at time.Time) (*models.EmailBroadcast, error)
-	// StartSending and FinishSending move a broadcast of run runID on; a
-	// broadcast in another run or status is left as it is.
-	StartSending(ctx context.Context, id, runID string, at time.Time) error
+	// ClaimPage lets a dispatch page of run runID go ahead, in one
+	// statement: it reports false unless the broadcast is in that run and
+	// scheduled, sending or sent. A scheduled broadcast turns to sending,
+	// with reach as who the audience reached when it started.
+	ClaimPage(ctx context.Context, id, runID string, at time.Time, reach *models.BroadcastReach) (bool, error)
+	// RecordPage counts n emails of the page after cursor that ends at
+	// last. A page counted already isn't counted again.
+	RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error
+	// FinishSending turns a sending broadcast of run runID to sent.
 	FinishSending(ctx context.Context, id, runID string, at time.Time) error
 	// ReserveTestSends numbers n more test emails and returns the first
 	// number. sql.ErrNoRows when unknown.
@@ -137,9 +148,12 @@ func (r *emailBroadcastRepository) DeleteDraft(ctx context.Context, id string) e
 	})
 }
 
-func (r *emailBroadcastRepository) Schedule(ctx context.Context, id, runID, actor string, at time.Time, enqueue TxFunc) (*models.EmailBroadcast, error) {
+func (r *emailBroadcastRepository) Schedule(ctx context.Context, id, runID, actor string, at time.Time, check func(ctx context.Context, b *models.EmailBroadcast) error, enqueue TxFunc) (*models.EmailBroadcast, error) {
 	out := new(models.EmailBroadcast)
-	err := r.inState(ctx, id, []models.BroadcastStatus{models.BroadcastDraft}, func(ctx context.Context, tx bun.Tx, _ *models.EmailBroadcast) error {
+	err := r.inState(ctx, id, []models.BroadcastStatus{models.BroadcastDraft}, func(ctx context.Context, tx bun.Tx, cur *models.EmailBroadcast) error {
+		if err := check(ctx, cur); err != nil {
+			return err
+		}
 		if _, err := tx.NewUpdate().Model(out).
 			Set("status = ?", models.BroadcastScheduled).
 			Set("scheduled_at = ?", at).
@@ -174,7 +188,18 @@ func (r *emailBroadcastRepository) Cancel(ctx context.Context, id, actor string,
 
 func (r *emailBroadcastRepository) Stop(ctx context.Context, id, actor string, at time.Time) (*models.EmailBroadcast, error) {
 	out := new(models.EmailBroadcast)
-	err := r.inState(ctx, id, []models.BroadcastStatus{models.BroadcastScheduled, models.BroadcastSending}, func(ctx context.Context, tx bun.Tx, _ *models.EmailBroadcast) error {
+	stoppable := []models.BroadcastStatus{models.BroadcastScheduled, models.BroadcastSending, models.BroadcastSent}
+	err := r.inState(ctx, id, stoppable, func(ctx context.Context, tx bun.Tx, cur *models.EmailBroadcast) error {
+		if cur.Status == models.BroadcastSent {
+			// Every page is out, but its emails may still be queued.
+			logged, err := CountRows(ctx, tx.NewSelect().Model((*models.EmailLog)(nil)).Where("broadcast_id = ?", id))
+			if err != nil {
+				return err
+			}
+			if logged >= cur.Dispatched {
+				return ErrBroadcastState
+			}
+		}
 		_, err := tx.NewUpdate().Model(out).
 			Set("status = ?", models.BroadcastStopped).
 			Set("finished_at = ?", at).
@@ -201,12 +226,39 @@ func (r *emailBroadcastRepository) inState(ctx context.Context, id string, allow
 	})
 }
 
-func (r *emailBroadcastRepository) StartSending(ctx context.Context, id, runID string, at time.Time) error {
-	_, err := r.db.NewUpdate().Model((*models.EmailBroadcast)(nil)).
-		Set("status = ?", models.BroadcastSending).
+func (r *emailBroadcastRepository) ClaimPage(ctx context.Context, id, runID string, at time.Time, reach *models.BroadcastReach) (bool, error) {
+	var reachJSON any
+	if reach != nil {
+		raw, err := json.Marshal(reach)
+		if err != nil {
+			return false, err
+		}
+		reachJSON = string(raw)
+	}
+	res, err := r.db.NewUpdate().Model((*models.EmailBroadcast)(nil)).
+		Set("status = CASE WHEN status = ? THEN ? ELSE status END", models.BroadcastScheduled, models.BroadcastSending).
 		Set("started_at = COALESCE(started_at, ?)", at).
+		Set("reach_at_send = COALESCE(reach_at_send, ?::jsonb)", reachJSON).
 		Set("updated_at = now()").
-		Where("id = ?", id).Where("outbox_id = ?", runID).Where("status = ?", models.BroadcastScheduled).
+		Where("id = ?", id).Where("outbox_id = ?", runID).
+		Where("status IN (?)", bun.List([]models.BroadcastStatus{models.BroadcastScheduled, models.BroadcastSending, models.BroadcastSent})).
+		Exec(ctx)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
+func (r *emailBroadcastRepository) RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error {
+	if n == 0 {
+		return nil
+	}
+	_, err := r.db.NewUpdate().Model((*models.EmailBroadcast)(nil)).
+		Set("dispatched = dispatched + ?", n).
+		Set("dispatch_cursor = ?", last).
+		Where("id = ?", id).Where("outbox_id = ?", runID).
+		Where("dispatch_cursor IS NOT DISTINCT FROM NULLIF(?, '')", cursor).
 		Exec(ctx)
 	return err
 }

@@ -48,11 +48,25 @@ type EmailBroadcast struct {
 	StartedAt      *time.Time      `bun:"started_at"                                   json:"started_at,omitempty"`
 	FinishedAt     *time.Time      `bun:"finished_at"                                  json:"finished_at,omitempty"`
 	OutboxID       string          `bun:"outbox_id,nullzero"                           json:"-"`
+	Dispatched     int             `bun:"dispatched,notnull"                           json:"dispatched"`
+	DispatchCursor string          `bun:"dispatch_cursor,nullzero"                     json:"-"`
+	ReachAtSend    *BroadcastReach `bun:"reach_at_send,type:jsonb"                     json:"reach_at_send,omitempty"`
 	TestSends      int             `bun:"test_sends,notnull"                           json:"-"`
 	CreatedBy      string          `bun:"created_by,notnull"                           json:"created_by"`
 	UpdatedBy      string          `bun:"updated_by,notnull"                           json:"updated_by"`
 	CreatedAt      time.Time       `bun:"created_at,notnull,default:current_timestamp" json:"created_at"`
 	UpdatedAt      time.Time       `bun:"updated_at,notnull,default:current_timestamp" json:"updated_at"`
+}
+
+// BroadcastReach is who an audience reaches as a topic. Each contact counts
+// once, under the first reason that keeps them out: suppressed, then
+// unconfirmed, then the topic off.
+type BroadcastReach struct {
+	Total       int `bun:"total"       json:"total"`
+	Reachable   int `bun:"reachable"   json:"reachable"`
+	Suppressed  int `bun:"suppressed"  json:"suppressed"`
+	Unconfirmed int `bun:"unconfirmed" json:"unconfirmed"`
+	TopicOff    int `bun:"topic_off"   json:"topic_off"`
 }
 
 // Editable reports whether the broadcast can still be changed or deleted.

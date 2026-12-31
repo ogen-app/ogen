@@ -325,16 +325,8 @@ func (r *emailContactRepository) Confirm(ctx context.Context, id, address string
 // importChunk bounds the rows one import statement carries.
 const importChunk = 1000
 
-// BroadcastReach is who an audience reaches as a topic. Each contact counts
-// once, under the first reason that keeps them out: suppressed, then
-// unconfirmed, then the topic off.
-type BroadcastReach struct {
-	Total       int `bun:"total"`
-	Reachable   int `bun:"reachable"`
-	Suppressed  int `bun:"suppressed"`
-	Unconfirmed int `bun:"unconfirmed"`
-	TopicOff    int `bun:"topic_off"`
-}
+// BroadcastReach is who an audience reaches as a topic.
+type BroadcastReach = models.BroadcastReach
 
 // suppressedSQL is whether the contact's address is suppressed at all.
 const suppressedSQL = `EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email = ec.email)`

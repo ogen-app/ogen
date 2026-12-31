@@ -38,7 +38,7 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 
 	enqueued := 0
 	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	got, err := repo.Schedule(ctx, "b1", "run1", "op@ogen.test", at, func(context.Context, *sql.Tx) error { enqueued++; return nil })
+	got, err := repo.Schedule(ctx, "b1", "run1", "op@ogen.test", at, pass, func(context.Context, *sql.Tx) error { enqueued++; return nil })
 	if err != nil || got.Status != models.BroadcastScheduled || got.OutboxID != "run1" || !got.ScheduledAt.Equal(at) {
 		t.Fatalf("schedule = %+v, %v", got, err)
 	}
@@ -51,9 +51,7 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 	if err := repo.DeleteDraft(ctx, "b1"); !errors.Is(err, repository.ErrBroadcastState) {
 		t.Errorf("deleting a scheduled broadcast: %v", err)
 	}
-
-	// A failed enqueue leaves the broadcast as it was.
-	if _, err := repo.Schedule(ctx, "b1", "run2", "", at, func(context.Context, *sql.Tx) error { return nil }); !errors.Is(err, repository.ErrBroadcastState) {
+	if _, err := repo.Schedule(ctx, "b1", "run2", "", at, pass, noJobs); !errors.Is(err, repository.ErrBroadcastState) {
 		t.Errorf("scheduling twice: %v", err)
 	}
 
@@ -66,26 +64,49 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 		t.Errorf("withdrew %q, want run1", withdrawn)
 	}
 
+	// A failed enqueue, or a check that refuses, leaves the draft as it was.
 	boom := errors.New("outbox down")
-	if _, err := repo.Schedule(ctx, "b1", "run2", "", at, func(context.Context, *sql.Tx) error { return boom }); !errors.Is(err, boom) {
+	if _, err := repo.Schedule(ctx, "b1", "run2", "", at, pass, func(context.Context, *sql.Tx) error { return boom }); !errors.Is(err, boom) {
 		t.Fatalf("schedule with failing enqueue: %v", err)
+	}
+	notReady := errors.New("no subject")
+	var checked string
+	refuse := func(_ context.Context, b *models.EmailBroadcast) error { checked = b.Subject; return notReady }
+	if _, err := repo.Schedule(ctx, "b1", "run2", "", at, refuse, noJobs); !errors.Is(err, notReady) {
+		t.Fatalf("schedule with a refusing check: %v", err)
+	}
+	if checked != "Edited" {
+		t.Errorf("the check saw subject %q, want the locked row's", checked)
 	}
 	if cur, _ := repo.Get(ctx, "b1"); cur.Status != models.BroadcastDraft {
 		t.Fatalf("a failed schedule left status %s", cur.Status)
 	}
 
-	if _, err := repo.Schedule(ctx, "b1", "run3", "", at, func(context.Context, *sql.Tx) error { return nil }); err != nil {
+	if _, err := repo.Schedule(ctx, "b1", "run3", "", at, pass, noJobs); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	if err := repo.StartSending(ctx, "b1", "run1", now); err != nil {
-		t.Fatal(err)
+	if ok, err := repo.ClaimPage(ctx, "b1", "run1", now, nil); err != nil || ok {
+		t.Fatalf("a page of an old run claimed = %v, %v", ok, err)
 	}
 	if cur, _ := repo.Get(ctx, "b1"); cur.Status != models.BroadcastScheduled {
 		t.Fatalf("a page of an old run started the send: %s", cur.Status)
 	}
-	if err := repo.StartSending(ctx, "b1", "run3", now); err != nil {
-		t.Fatal(err)
+	reach := &models.BroadcastReach{Total: 10, Reachable: 7, Suppressed: 2, TopicOff: 1}
+	if ok, err := repo.ClaimPage(ctx, "b1", "run3", now, reach); err != nil || !ok {
+		t.Fatalf("the first page's claim = %v, %v", ok, err)
+	}
+	// A later page keeps the first page's reach.
+	if ok, err := repo.ClaimPage(ctx, "b1", "run3", now, &models.BroadcastReach{Total: 99}); err != nil || !ok {
+		t.Fatalf("a later page's claim = %v, %v", ok, err)
+	}
+	for _, page := range []struct {
+		cursor, last string
+		n            int
+	}{{"", "c2", 2}, {"", "c2", 2}, {"c2", "c3", 1}} { // the first page runs twice
+		if err := repo.RecordPage(ctx, "b1", "run3", page.cursor, page.last, page.n); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := repo.FinishSending(ctx, "b1", "run3", now); err != nil {
 		t.Fatal(err)
@@ -94,8 +115,8 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 	if cur.Status != models.BroadcastSent || cur.StartedAt == nil || cur.FinishedAt == nil {
 		t.Fatalf("after the send: %+v", cur)
 	}
-	if _, err := repo.Stop(ctx, "b1", "", now); !errors.Is(err, repository.ErrBroadcastState) {
-		t.Errorf("stopping a sent broadcast: %v", err)
+	if cur.Dispatched != 3 || cur.ReachAtSend == nil || *cur.ReachAtSend != *reach {
+		t.Errorf("dispatched %d, reach %+v; want 3 and the first page's reach", cur.Dispatched, cur.ReachAtSend)
 	}
 
 	first, err := repo.ReserveTestSends(ctx, "b1", 2)
@@ -107,6 +128,10 @@ func TestEmailBroadcastLifecycle(t *testing.T) {
 	}
 }
 
+func pass(context.Context, *models.EmailBroadcast) error { return nil }
+
+func noJobs(context.Context, *sql.Tx) error { return nil }
+
 func TestEmailBroadcastStop(t *testing.T) {
 	ctx := t.Context()
 	db := openMigratedDB(t)
@@ -117,22 +142,64 @@ func TestEmailBroadcastStop(t *testing.T) {
 	if _, err := repo.Stop(ctx, "b1", "", time.Now()); !errors.Is(err, repository.ErrBroadcastState) {
 		t.Errorf("stopping a draft: %v", err)
 	}
-	if _, err := repo.Schedule(ctx, "b1", "r", "", time.Now(), func(context.Context, *sql.Tx) error { return nil }); err != nil {
+	if _, err := repo.Schedule(ctx, "b1", "r", "", time.Now(), pass, noJobs); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.StartSending(ctx, "b1", "r", time.Now()); err != nil {
-		t.Fatal(err)
+	if ok, err := repo.ClaimPage(ctx, "b1", "r", time.Now(), nil); err != nil || !ok {
+		t.Fatalf("claim = %v, %v", ok, err)
 	}
 	got, err := repo.Stop(ctx, "b1", "op", time.Now())
 	if err != nil || got.Status != models.BroadcastStopped || got.FinishedAt == nil {
 		t.Fatalf("stop = %+v, %v", got, err)
 	}
-	// The last page finishing after a stop doesn't turn it to sent.
+	// The last page finishing after a stop doesn't turn it to sent, and a
+	// later page can't claim.
 	if err := repo.FinishSending(ctx, "b1", "r", time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if ok, _ := repo.ClaimPage(ctx, "b1", "r", time.Now(), nil); ok {
+		t.Error("a page claimed a stopped broadcast")
+	}
 	if cur, _ := repo.Get(ctx, "b1"); cur.Status != models.BroadcastStopped {
 		t.Errorf("status after a late finish = %s", cur.Status)
+	}
+}
+
+// TestEmailBroadcastStopAfterLastPage stops a broadcast whose pages are all
+// out while its emails are still queued, and refuses once every email has
+// settled.
+func TestEmailBroadcastStopAfterLastPage(t *testing.T) {
+	ctx := t.Context()
+	db := openMigratedDB(t)
+	repo := repository.NewEmailBroadcastRepository(db)
+	for _, id := range []string{"b1", "b2"} {
+		if err := repo.Create(ctx, draft(id)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Schedule(ctx, id, "r-"+id, "", time.Now(), pass, noJobs); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.ClaimPage(ctx, id, "r-"+id, time.Now(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.RecordPage(ctx, id, "r-"+id, "", "c2", 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.FinishSending(ctx, id, "r-"+id, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// b1 has one of its two emails logged; b2 both.
+	exec(t, db, `INSERT INTO email_logs (id, template_id, kind, to_email, status, broadcast_id) VALUES
+		('l1', 'broadcast', 'marketing', 'a@x.test', 'sent', 'b1'),
+		('l2', 'broadcast', 'marketing', 'a@x.test', 'sent', 'b2'),
+		('l3', 'broadcast', 'marketing', 'b@x.test', 'skipped_topic_off', 'b2')`)
+	got, err := repo.Stop(ctx, "b1", "op", time.Now())
+	if err != nil || got.Status != models.BroadcastStopped {
+		t.Fatalf("stopping a sent broadcast with an email queued = %+v, %v", got, err)
+	}
+	if _, err := repo.Stop(ctx, "b2", "op", time.Now()); !errors.Is(err, repository.ErrBroadcastState) {
+		t.Errorf("stopping a broadcast whose emails all went: %v", err)
 	}
 }
 
