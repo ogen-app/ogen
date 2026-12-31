@@ -282,6 +282,15 @@ func TestJourneySkipRuleThenExit(t *testing.T) {
 	}
 	h.wantLogged("s-welcome:sent", "s-day2:skipped_rule", "s-day5:left")
 
+	// A late retry of an earlier step's outcome doesn't restart the journey
+	// past the step it ended at.
+	if err := h.svc.Advance(t.Context(), models.JourneyStepRef{JourneyID: onboarding, StepUID: "s-day2", UserID: "u1", TenantID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.pending(); len(p) != 0 {
+		t.Fatalf("a retried advance restarted the journey: %d steps wait", len(p))
+	}
+
 	people, err := h.repo.People(t.Context(), repository.JourneyPeopleQuery{JourneyID: onboarding, State: "left", Limit: 10})
 	if err != nil || len(people) != 1 || people[0].StepUID != "s-day5" {
 		t.Fatalf("left people = %+v, %v", people, err)

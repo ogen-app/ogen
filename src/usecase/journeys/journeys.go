@@ -126,6 +126,8 @@ func (s *Service) Advance(ctx context.Context, ref models.JourneyStepRef) error 
 }
 
 // nextUnsettled is the first step after ref's the person has no log row for.
+// A step logged as ending the journey (an exit, the journey turned off) stops
+// the walk: a late retry of an earlier step must not restart it.
 func (s *Service) nextUnsettled(ctx context.Context, j *models.EmailJourney, ref models.JourneyStepRef) (*models.JourneyStep, error) {
 	for next := j.NextStep(ref.StepUID); next != nil; next = j.NextStep(next.UID) {
 		prior, err := s.d.Logs.GetByIdempotencyKey(ctx, models.JourneyIdempotencyKey(j.ID, next.UID, ref.UserID))
@@ -134,6 +136,9 @@ func (s *Service) nextUnsettled(ctx context.Context, j *models.EmailJourney, ref
 		}
 		if prior == nil {
 			return next, nil
+		}
+		if !prior.Status.JourneyStepRan() {
+			return nil, nil
 		}
 	}
 	return nil, nil
