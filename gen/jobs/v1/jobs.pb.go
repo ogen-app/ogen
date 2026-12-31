@@ -119,6 +119,7 @@ type EnqueueRequest struct {
 	//	*EnqueueRequest_BuildWeeklyReport
 	//	*EnqueueRequest_NotifyHarborReceiptReceived
 	//	*EnqueueRequest_DetectExpiringConnectionsTenant
+	//	*EnqueueRequest_BroadcastDispatch
 	Args isEnqueueRequest_Args `protobuf_oneof:"args"`
 	// Deduplicates retried deliveries. ogen sends the outbox row id.
 	IdempotencyKey string `protobuf:"bytes,100,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
@@ -375,6 +376,15 @@ func (x *EnqueueRequest) GetDetectExpiringConnectionsTenant() *DetectExpiringCon
 	return nil
 }
 
+func (x *EnqueueRequest) GetBroadcastDispatch() *BroadcastDispatchArgs {
+	if x != nil {
+		if x, ok := x.Args.(*EnqueueRequest_BroadcastDispatch); ok {
+			return x.BroadcastDispatch
+		}
+	}
+	return nil
+}
+
 func (x *EnqueueRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
@@ -496,6 +506,10 @@ type EnqueueRequest_DetectExpiringConnectionsTenant struct {
 	DetectExpiringConnectionsTenant *DetectExpiringConnectionsTenantArgs `protobuf:"bytes,23,opt,name=detect_expiring_connections_tenant,json=detectExpiringConnectionsTenant,proto3,oneof"`
 }
 
+type EnqueueRequest_BroadcastDispatch struct {
+	BroadcastDispatch *BroadcastDispatchArgs `protobuf:"bytes,24,opt,name=broadcast_dispatch,json=broadcastDispatch,proto3,oneof"`
+}
+
 func (*EnqueueRequest_SubmitPostToZernio) isEnqueueRequest_Args() {}
 
 func (*EnqueueRequest_PollZernioStatus) isEnqueueRequest_Args() {}
@@ -541,6 +555,8 @@ func (*EnqueueRequest_BuildWeeklyReport) isEnqueueRequest_Args() {}
 func (*EnqueueRequest_NotifyHarborReceiptReceived) isEnqueueRequest_Args() {}
 
 func (*EnqueueRequest_DetectExpiringConnectionsTenant) isEnqueueRequest_Args() {}
+
+func (*EnqueueRequest_BroadcastDispatch) isEnqueueRequest_Args() {}
 
 type EnqueueResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1368,6 +1384,11 @@ type SendEmailArgs struct {
 	// belongs to. When set, the email is sent only if the topic is on for the
 	// contact, and its unsubscribe link turns off just this topic.
 	Topic string `protobuf:"bytes,11,opt,name=topic,proto3" json:"topic,omitempty"`
+	// The broadcast (email.v1 MarketingAdminService) this email is one
+	// recipient's copy of. river-service sends it on the bulk_email queue,
+	// paced under the provider's rate limit, so transactional email never
+	// waits behind a broadcast.
+	BroadcastId string `protobuf:"bytes,12,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
 	// The journey (email.v1 MarketingAdminService) and the step uid a journey
 	// email is sent for. ogen reads the journey again when the step comes due,
 	// and schedules the next step once this one has run.
@@ -1480,6 +1501,13 @@ func (x *SendEmailArgs) GetContactId() string {
 func (x *SendEmailArgs) GetTopic() string {
 	if x != nil {
 		return x.Topic
+	}
+	return ""
+}
+
+func (x *SendEmailArgs) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
 	}
 	return ""
 }
@@ -2340,6 +2368,73 @@ func (x *BuildWeeklyReportArgs) GetWeekStart() string {
 	return ""
 }
 
+// BroadcastDispatchArgs sends one page of a marketing broadcast. ogen counts
+// the audience again and answers with a send_email child per recipient in the
+// page, plus the next page's broadcast_dispatch while any are left. Scheduling
+// queues the first page with scheduled_at.
+type BroadcastDispatchArgs struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	BroadcastId string                 `protobuf:"bytes,1,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
+	// The last contact id the previous page sent to; empty for the first page.
+	Cursor string `protobuf:"bytes,2,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	// The schedule this dispatch belongs to. A cancel and a new schedule start
+	// another run, and a page of an earlier run does nothing.
+	RunId         string `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastDispatchArgs) Reset() {
+	*x = BroadcastDispatchArgs{}
+	mi := &file_jobs_v1_jobs_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastDispatchArgs) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastDispatchArgs) ProtoMessage() {}
+
+func (x *BroadcastDispatchArgs) ProtoReflect() protoreflect.Message {
+	mi := &file_jobs_v1_jobs_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastDispatchArgs.ProtoReflect.Descriptor instead.
+func (*BroadcastDispatchArgs) Descriptor() ([]byte, []int) {
+	return file_jobs_v1_jobs_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *BroadcastDispatchArgs) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
+	}
+	return ""
+}
+
+func (x *BroadcastDispatchArgs) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *BroadcastDispatchArgs) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
 // BillingApplyScheduledChangeArgs advanced a Lemon Squeezy scheduled plan
 // change in two timed steps. Deprecated (CON-523): Polar holds a downgrade as
 // a pending update and applies it at renewal, so no job is queued; the
@@ -2355,7 +2450,7 @@ type BillingApplyScheduledChangeArgs struct {
 
 func (x *BillingApplyScheduledChangeArgs) Reset() {
 	*x = BillingApplyScheduledChangeArgs{}
-	mi := &file_jobs_v1_jobs_proto_msgTypes[29]
+	mi := &file_jobs_v1_jobs_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2367,7 +2462,7 @@ func (x *BillingApplyScheduledChangeArgs) String() string {
 func (*BillingApplyScheduledChangeArgs) ProtoMessage() {}
 
 func (x *BillingApplyScheduledChangeArgs) ProtoReflect() protoreflect.Message {
-	mi := &file_jobs_v1_jobs_proto_msgTypes[29]
+	mi := &file_jobs_v1_jobs_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2380,7 +2475,7 @@ func (x *BillingApplyScheduledChangeArgs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BillingApplyScheduledChangeArgs.ProtoReflect.Descriptor instead.
 func (*BillingApplyScheduledChangeArgs) Descriptor() ([]byte, []int) {
-	return file_jobs_v1_jobs_proto_rawDescGZIP(), []int{29}
+	return file_jobs_v1_jobs_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *BillingApplyScheduledChangeArgs) GetChangeId() string {
@@ -2394,7 +2489,7 @@ var File_jobs_v1_jobs_proto protoreflect.FileDescriptor
 
 const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\n" +
-	"\x12jobs/v1/jobs.proto\x12\ajobs.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x85\x10\n" +
+	"\x12jobs/v1/jobs.proto\x12\ajobs.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd6\x10\n" +
 	"\x0eEnqueueRequest\x12T\n" +
 	"\x15submit_post_to_zernio\x18\x01 \x01(\v2\x1f.jobs.v1.SubmitPostToZernioArgsH\x00R\x12submitPostToZernio\x12M\n" +
 	"\x12poll_zernio_status\x18\x02 \x01(\v2\x1d.jobs.v1.PollZernioStatusArgsH\x00R\x10pollZernioStatus\x12J\n" +
@@ -2422,7 +2517,8 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\x13distill_asset_ideas\x18\x14 \x01(\v2\x1e.jobs.v1.DistillAssetIdeasArgsH\x00R\x11distillAssetIdeas\x12P\n" +
 	"\x13build_weekly_report\x18\x15 \x01(\v2\x1e.jobs.v1.BuildWeeklyReportArgsH\x00R\x11buildWeeklyReport\x12o\n" +
 	"\x1enotify_harbor_receipt_received\x18\x16 \x01(\v2(.jobs.v1.NotifyHarborReceiptReceivedArgsH\x00R\x1bnotifyHarborReceiptReceived\x12{\n" +
-	"\"detect_expiring_connections_tenant\x18\x17 \x01(\v2,.jobs.v1.DetectExpiringConnectionsTenantArgsH\x00R\x1fdetectExpiringConnectionsTenant\x12'\n" +
+	"\"detect_expiring_connections_tenant\x18\x17 \x01(\v2,.jobs.v1.DetectExpiringConnectionsTenantArgsH\x00R\x1fdetectExpiringConnectionsTenant\x12O\n" +
+	"\x12broadcast_dispatch\x18\x18 \x01(\v2\x1e.jobs.v1.BroadcastDispatchArgsH\x00R\x11broadcastDispatch\x12'\n" +
 	"\x0fidempotency_key\x18d \x01(\tR\x0eidempotencyKey\x12=\n" +
 	"\fscheduled_at\x18e \x01(\v2\x1a.google.protobuf.TimestampR\vscheduledAt\x12\x1d\n" +
 	"\n" +
@@ -2477,7 +2573,7 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"#DetectExpiringConnectionsTenantArgs\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
-	"profile_id\x18\x02 \x01(\tR\tprofileId\"\xe2\x03\n" +
+	"profile_id\x18\x02 \x01(\tR\tprofileId\"\x85\x04\n" +
 	"\rSendEmailArgs\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12!\n" +
@@ -2492,7 +2588,8 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\n" +
 	"contact_id\x18\n" +
 	" \x01(\tR\tcontactId\x12\x14\n" +
-	"\x05topic\x18\v \x01(\tR\x05topic\x12\x1d\n" +
+	"\x05topic\x18\v \x01(\tR\x05topic\x12!\n" +
+	"\fbroadcast_id\x18\f \x01(\tR\vbroadcastId\x12\x1d\n" +
 	"\n" +
 	"journey_id\x18\r \x01(\tR\tjourneyId\x12!\n" +
 	"\fjourney_step\x18\x0e \x01(\tR\vjourneyStep\x1a7\n" +
@@ -2562,7 +2659,11 @@ const file_jobs_v1_jobs_proto_rawDesc = "" +
 	"\x15BuildWeeklyReportArgs\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1d\n" +
 	"\n" +
-	"week_start\x18\x02 \x01(\tR\tweekStart\"B\n" +
+	"week_start\x18\x02 \x01(\tR\tweekStart\"i\n" +
+	"\x15BroadcastDispatchArgs\x12!\n" +
+	"\fbroadcast_id\x18\x01 \x01(\tR\vbroadcastId\x12\x16\n" +
+	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x15\n" +
+	"\x06run_id\x18\x03 \x01(\tR\x05runId\"B\n" +
 	"\x1fBillingApplyScheduledChangeArgs\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId:\x02\x18\x01*\xe9\x01\n" +
 	"\bJobState\x12\x19\n" +
@@ -2595,7 +2696,7 @@ func file_jobs_v1_jobs_proto_rawDescGZIP() []byte {
 }
 
 var file_jobs_v1_jobs_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_jobs_v1_jobs_proto_msgTypes = make([]protoimpl.MessageInfo, 31)
+var file_jobs_v1_jobs_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
 var file_jobs_v1_jobs_proto_goTypes = []any{
 	(JobState)(0),                               // 0: jobs.v1.JobState
 	(*EnqueueRequest)(nil),                      // 1: jobs.v1.EnqueueRequest
@@ -2627,9 +2728,10 @@ var file_jobs_v1_jobs_proto_goTypes = []any{
 	(*DistillAssetIdeasArgs)(nil),               // 27: jobs.v1.DistillAssetIdeasArgs
 	(*DistillBrandArgs)(nil),                    // 28: jobs.v1.DistillBrandArgs
 	(*BuildWeeklyReportArgs)(nil),               // 29: jobs.v1.BuildWeeklyReportArgs
-	(*BillingApplyScheduledChangeArgs)(nil),     // 30: jobs.v1.BillingApplyScheduledChangeArgs
-	nil,                                         // 31: jobs.v1.SendEmailArgs.VarsEntry
-	(*timestamppb.Timestamp)(nil),               // 32: google.protobuf.Timestamp
+	(*BroadcastDispatchArgs)(nil),               // 30: jobs.v1.BroadcastDispatchArgs
+	(*BillingApplyScheduledChangeArgs)(nil),     // 31: jobs.v1.BillingApplyScheduledChangeArgs
+	nil,                                         // 32: jobs.v1.SendEmailArgs.VarsEntry
+	(*timestamppb.Timestamp)(nil),               // 33: google.protobuf.Timestamp
 }
 var file_jobs_v1_jobs_proto_depIdxs = []int32{
 	8,  // 0: jobs.v1.EnqueueRequest.submit_post_to_zernio:type_name -> jobs.v1.SubmitPostToZernioArgs
@@ -2649,31 +2751,32 @@ var file_jobs_v1_jobs_proto_depIdxs = []int32{
 	24, // 14: jobs.v1.EnqueueRequest.reembed_image:type_name -> jobs.v1.ReembedImageArgs
 	25, // 15: jobs.v1.EnqueueRequest.analyze_asset:type_name -> jobs.v1.AnalyzeAssetArgs
 	26, // 16: jobs.v1.EnqueueRequest.reanalyze_campaign:type_name -> jobs.v1.ReanalyzeCampaignArgs
-	30, // 17: jobs.v1.EnqueueRequest.billing_apply_scheduled_change:type_name -> jobs.v1.BillingApplyScheduledChangeArgs
+	31, // 17: jobs.v1.EnqueueRequest.billing_apply_scheduled_change:type_name -> jobs.v1.BillingApplyScheduledChangeArgs
 	28, // 18: jobs.v1.EnqueueRequest.distill_brand:type_name -> jobs.v1.DistillBrandArgs
 	27, // 19: jobs.v1.EnqueueRequest.distill_asset_ideas:type_name -> jobs.v1.DistillAssetIdeasArgs
 	29, // 20: jobs.v1.EnqueueRequest.build_weekly_report:type_name -> jobs.v1.BuildWeeklyReportArgs
 	18, // 21: jobs.v1.EnqueueRequest.notify_harbor_receipt_received:type_name -> jobs.v1.NotifyHarborReceiptReceivedArgs
 	15, // 22: jobs.v1.EnqueueRequest.detect_expiring_connections_tenant:type_name -> jobs.v1.DetectExpiringConnectionsTenantArgs
-	32, // 23: jobs.v1.EnqueueRequest.scheduled_at:type_name -> google.protobuf.Timestamp
-	7,  // 24: jobs.v1.GetJobResponse.job:type_name -> jobs.v1.Job
-	7,  // 25: jobs.v1.CancelJobResponse.job:type_name -> jobs.v1.Job
-	0,  // 26: jobs.v1.Job.state:type_name -> jobs.v1.JobState
-	32, // 27: jobs.v1.Job.created_at:type_name -> google.protobuf.Timestamp
-	32, // 28: jobs.v1.Job.scheduled_at:type_name -> google.protobuf.Timestamp
-	32, // 29: jobs.v1.Job.finalized_at:type_name -> google.protobuf.Timestamp
-	31, // 30: jobs.v1.SendEmailArgs.vars:type_name -> jobs.v1.SendEmailArgs.VarsEntry
-	1,  // 31: jobs.v1.JobService.Enqueue:input_type -> jobs.v1.EnqueueRequest
-	3,  // 32: jobs.v1.JobService.GetJob:input_type -> jobs.v1.GetJobRequest
-	5,  // 33: jobs.v1.JobService.CancelJob:input_type -> jobs.v1.CancelJobRequest
-	2,  // 34: jobs.v1.JobService.Enqueue:output_type -> jobs.v1.EnqueueResponse
-	4,  // 35: jobs.v1.JobService.GetJob:output_type -> jobs.v1.GetJobResponse
-	6,  // 36: jobs.v1.JobService.CancelJob:output_type -> jobs.v1.CancelJobResponse
-	34, // [34:37] is the sub-list for method output_type
-	31, // [31:34] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	30, // 23: jobs.v1.EnqueueRequest.broadcast_dispatch:type_name -> jobs.v1.BroadcastDispatchArgs
+	33, // 24: jobs.v1.EnqueueRequest.scheduled_at:type_name -> google.protobuf.Timestamp
+	7,  // 25: jobs.v1.GetJobResponse.job:type_name -> jobs.v1.Job
+	7,  // 26: jobs.v1.CancelJobResponse.job:type_name -> jobs.v1.Job
+	0,  // 27: jobs.v1.Job.state:type_name -> jobs.v1.JobState
+	33, // 28: jobs.v1.Job.created_at:type_name -> google.protobuf.Timestamp
+	33, // 29: jobs.v1.Job.scheduled_at:type_name -> google.protobuf.Timestamp
+	33, // 30: jobs.v1.Job.finalized_at:type_name -> google.protobuf.Timestamp
+	32, // 31: jobs.v1.SendEmailArgs.vars:type_name -> jobs.v1.SendEmailArgs.VarsEntry
+	1,  // 32: jobs.v1.JobService.Enqueue:input_type -> jobs.v1.EnqueueRequest
+	3,  // 33: jobs.v1.JobService.GetJob:input_type -> jobs.v1.GetJobRequest
+	5,  // 34: jobs.v1.JobService.CancelJob:input_type -> jobs.v1.CancelJobRequest
+	2,  // 35: jobs.v1.JobService.Enqueue:output_type -> jobs.v1.EnqueueResponse
+	4,  // 36: jobs.v1.JobService.GetJob:output_type -> jobs.v1.GetJobResponse
+	6,  // 37: jobs.v1.JobService.CancelJob:output_type -> jobs.v1.CancelJobResponse
+	35, // [35:38] is the sub-list for method output_type
+	32, // [32:35] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_jobs_v1_jobs_proto_init() }
@@ -2705,6 +2808,7 @@ func file_jobs_v1_jobs_proto_init() {
 		(*EnqueueRequest_BuildWeeklyReport)(nil),
 		(*EnqueueRequest_NotifyHarborReceiptReceived)(nil),
 		(*EnqueueRequest_DetectExpiringConnectionsTenant)(nil),
+		(*EnqueueRequest_BroadcastDispatch)(nil),
 	}
 	file_jobs_v1_jobs_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
@@ -2713,7 +2817,7 @@ func file_jobs_v1_jobs_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_jobs_v1_jobs_proto_rawDesc), len(file_jobs_v1_jobs_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   31,
+			NumMessages:   32,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

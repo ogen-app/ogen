@@ -3687,6 +3687,4188 @@ func (x *CommitImportResponse) GetListId() string {
 	return ""
 }
 
+// Broadcast is a one-off send to an audience as a topic.
+//
+// content_json is the BlockNote document as JSON: an array of blocks, each
+// {"id", "type", "props", "content", "children"}. content_version is its
+// schema version, 1 today. Unknown props are ignored; an unknown block type
+// is invalid. The block types:
+//
+//	paragraph, quote            inline content; props textAlignment (left,
+//	                            center, right) and textColor
+//	heading                     inline content; props level 1, 2 or 3,
+//	                            textAlignment, textColor
+//	bulletListItem,
+//	numberedListItem            inline content; children nest a list
+//	image                       props url (https), alt, href, width (small,
+//	                            medium or full), caption
+//	button                      props label, href, variant (filled, outline
+//	                            or link), align (left or center),
+//	                            fullWidthOnPhones
+//	releaseItem                 props label (for example New, Rolling out or
+//	                            Beta), title, text, href, linkLabel,
+//	                            imageUrl, imageAlt
+//	featureHighlight            props imageUrl, imageAlt, imagePosition
+//	                            (left, right or top), title, text,
+//	                            buttonLabel, buttonHref
+//	twoColumns                  props leftTitle, leftText, leftHref,
+//	                            leftLinkLabel, leftImageUrl, leftImageAlt,
+//	                            and the same for right
+//	promoCode                   props intro, code, expiresOn (YYYY-MM-DD);
+//	                            left out once it has expired
+//	event                       props title, start (YYYY-MM-DDTHH:MM, local
+//	                            to timeZone), timeZone (IANA), place, href,
+//	                            buttonLabel
+//	divider                     props color (rule or ink)
+//	spacer                      props size (16, 32 or 48)
+//
+// Inline content is a list of
+//
+//	{"type": "text", "text", "styles"}  styles bold, italic, underline,
+//	                                    strike, textColor
+//	{"type": "link", "href", "content"} content is text items
+//	{"type": "field", "props": {"name", "fallback"}}
+//
+// textColor is default, ink, body or muted. A field is filled per contact:
+// first_name (the first word of the name), workspace_name (the contact's
+// first workspace), plan (that workspace's tier) or signup_date (for example
+// 14 Oct 2026); an empty value shows the fallback. Links are https, http or
+// mailto; http(s) links get utm_source=email&utm_medium=broadcast&
+// utm_campaign=<a slug of the name> unless they carry a utm_ parameter.
+type Broadcast struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// A short kind shown beside the name, for example Changelog, Invite or
+	// Offer.
+	Label       string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	Subject     string `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	PreviewText string `protobuf:"bytes,5,opt,name=preview_text,json=previewText,proto3" json:"preview_text,omitempty"`
+	// The display name of the From header. Empty uses the sender's own.
+	FromName string `protobuf:"bytes,6,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	// Empty uses ogen's reply-to.
+	ReplyTo string `protobuf:"bytes,7,opt,name=reply_to,json=replyTo,proto3" json:"reply_to,omitempty"`
+	// The topic the broadcast is sent as. It decides who it reaches, and the
+	// footer names it and links to turning it off.
+	Topic          string `protobuf:"bytes,8,opt,name=topic,proto3" json:"topic,omitempty"`
+	AudienceId     string `protobuf:"bytes,9,opt,name=audience_id,json=audienceId,proto3" json:"audience_id,omitempty"`
+	ContentJson    string `protobuf:"bytes,10,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	ContentVersion int32  `protobuf:"varint,11,opt,name=content_version,json=contentVersion,proto3" json:"content_version,omitempty"`
+	// The release the draft was built from; 0 for none.
+	ReleaseNumber int32 `protobuf:"varint,12,opt,name=release_number,json=releaseNumber,proto3" json:"release_number,omitempty"`
+	// draft, scheduled, sending, sent or stopped.
+	Status      string                 `protobuf:"bytes,13,opt,name=status,proto3" json:"status,omitempty"`
+	ScheduledAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=scheduled_at,json=scheduledAt,proto3" json:"scheduled_at,omitempty"`
+	StartedAt   *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	FinishedAt  *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	CreatedBy   string                 `protobuf:"bytes,17,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	UpdatedBy   string                 `protobuf:"bytes,18,opt,name=updated_by,json=updatedBy,proto3" json:"updated_by,omitempty"`
+	CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt   *timestamppb.Timestamp `protobuf:"bytes,20,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Counted from the email log; zero until it starts.
+	Totals *BroadcastTotals `protobuf:"bytes,21,opt,name=totals,proto3" json:"totals,omitempty"`
+	// The From header it is sent with.
+	From          string `protobuf:"bytes,22,opt,name=from,proto3" json:"from,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Broadcast) Reset() {
+	*x = Broadcast{}
+	mi := &file_email_v1_marketing_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Broadcast) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Broadcast) ProtoMessage() {}
+
+func (x *Broadcast) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Broadcast.ProtoReflect.Descriptor instead.
+func (*Broadcast) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *Broadcast) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Broadcast) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Broadcast) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *Broadcast) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *Broadcast) GetPreviewText() string {
+	if x != nil {
+		return x.PreviewText
+	}
+	return ""
+}
+
+func (x *Broadcast) GetFromName() string {
+	if x != nil {
+		return x.FromName
+	}
+	return ""
+}
+
+func (x *Broadcast) GetReplyTo() string {
+	if x != nil {
+		return x.ReplyTo
+	}
+	return ""
+}
+
+func (x *Broadcast) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *Broadcast) GetAudienceId() string {
+	if x != nil {
+		return x.AudienceId
+	}
+	return ""
+}
+
+func (x *Broadcast) GetContentJson() string {
+	if x != nil {
+		return x.ContentJson
+	}
+	return ""
+}
+
+func (x *Broadcast) GetContentVersion() int32 {
+	if x != nil {
+		return x.ContentVersion
+	}
+	return 0
+}
+
+func (x *Broadcast) GetReleaseNumber() int32 {
+	if x != nil {
+		return x.ReleaseNumber
+	}
+	return 0
+}
+
+func (x *Broadcast) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *Broadcast) GetScheduledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ScheduledAt
+	}
+	return nil
+}
+
+func (x *Broadcast) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *Broadcast) GetFinishedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.FinishedAt
+	}
+	return nil
+}
+
+func (x *Broadcast) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *Broadcast) GetUpdatedBy() string {
+	if x != nil {
+		return x.UpdatedBy
+	}
+	return ""
+}
+
+func (x *Broadcast) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *Broadcast) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *Broadcast) GetTotals() *BroadcastTotals {
+	if x != nil {
+		return x.Totals
+	}
+	return nil
+}
+
+func (x *Broadcast) GetFrom() string {
+	if x != nil {
+		return x.From
+	}
+	return ""
+}
+
+// BroadcastTotals counts a broadcast's emails by how far they got. Each
+// count includes the later stages: an opened email was delivered.
+type BroadcastTotals struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Sent      int32                  `protobuf:"varint,1,opt,name=sent,proto3" json:"sent,omitempty"`
+	Delivered int32                  `protobuf:"varint,2,opt,name=delivered,proto3" json:"delivered,omitempty"`
+	Opened    int32                  `protobuf:"varint,3,opt,name=opened,proto3" json:"opened,omitempty"`
+	Clicked   int32                  `protobuf:"varint,4,opt,name=clicked,proto3" json:"clicked,omitempty"`
+	// Emails not sent: topic off, suppressed, unconfirmed, stopped or failed.
+	NotSent       int32 `protobuf:"varint,5,opt,name=not_sent,json=notSent,proto3" json:"not_sent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastTotals) Reset() {
+	*x = BroadcastTotals{}
+	mi := &file_email_v1_marketing_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastTotals) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastTotals) ProtoMessage() {}
+
+func (x *BroadcastTotals) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastTotals.ProtoReflect.Descriptor instead.
+func (*BroadcastTotals) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *BroadcastTotals) GetSent() int32 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *BroadcastTotals) GetDelivered() int32 {
+	if x != nil {
+		return x.Delivered
+	}
+	return 0
+}
+
+func (x *BroadcastTotals) GetOpened() int32 {
+	if x != nil {
+		return x.Opened
+	}
+	return 0
+}
+
+func (x *BroadcastTotals) GetClicked() int32 {
+	if x != nil {
+		return x.Clicked
+	}
+	return 0
+}
+
+func (x *BroadcastTotals) GetNotSent() int32 {
+	if x != nil {
+		return x.NotSent
+	}
+	return 0
+}
+
+// BroadcastCheck is one review check.
+type BroadcastCheck struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// content, audience, topic, sender, size or image_alt.
+	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// ok, warning or error. Only an error stops scheduling.
+	Level   string `protobuf:"bytes,2,opt,name=level,proto3" json:"level,omitempty"`
+	Message string `protobuf:"bytes,3,opt,name=message,proto3" json:"message,omitempty"`
+	// The block the check is about, when there is one.
+	BlockId       string `protobuf:"bytes,4,opt,name=block_id,json=blockId,proto3" json:"block_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastCheck) Reset() {
+	*x = BroadcastCheck{}
+	mi := &file_email_v1_marketing_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastCheck) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastCheck) ProtoMessage() {}
+
+func (x *BroadcastCheck) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastCheck.ProtoReflect.Descriptor instead.
+func (*BroadcastCheck) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *BroadcastCheck) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *BroadcastCheck) GetLevel() string {
+	if x != nil {
+		return x.Level
+	}
+	return ""
+}
+
+func (x *BroadcastCheck) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *BroadcastCheck) GetBlockId() string {
+	if x != nil {
+		return x.BlockId
+	}
+	return ""
+}
+
+// BroadcastReach is who a broadcast's audience reaches, counted now. Every
+// contact in the audience is counted once, under the first reason that
+// keeps them out, in this order.
+type BroadcastReach struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contacts in the audience.
+	Total int32 `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	// Contacts it would be sent to.
+	Reachable     int32 `protobuf:"varint,2,opt,name=reachable,proto3" json:"reachable,omitempty"`
+	Suppressed    int32 `protobuf:"varint,3,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
+	Unconfirmed   int32 `protobuf:"varint,4,opt,name=unconfirmed,proto3" json:"unconfirmed,omitempty"`
+	TopicOff      int32 `protobuf:"varint,5,opt,name=topic_off,json=topicOff,proto3" json:"topic_off,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastReach) Reset() {
+	*x = BroadcastReach{}
+	mi := &file_email_v1_marketing_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastReach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastReach) ProtoMessage() {}
+
+func (x *BroadcastReach) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastReach.ProtoReflect.Descriptor instead.
+func (*BroadcastReach) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *BroadcastReach) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *BroadcastReach) GetReachable() int32 {
+	if x != nil {
+		return x.Reachable
+	}
+	return 0
+}
+
+func (x *BroadcastReach) GetSuppressed() int32 {
+	if x != nil {
+		return x.Suppressed
+	}
+	return 0
+}
+
+func (x *BroadcastReach) GetUnconfirmed() int32 {
+	if x != nil {
+		return x.Unconfirmed
+	}
+	return 0
+}
+
+func (x *BroadcastReach) GetTopicOff() int32 {
+	if x != nil {
+		return x.TopicOff
+	}
+	return 0
+}
+
+type ListBroadcastsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// draft, scheduled, sending, sent or stopped; empty for all.
+	Status []string `protobuf:"bytes,1,rep,name=status,proto3" json:"status,omitempty"`
+	// Case-insensitive substring of the name or subject.
+	Query string `protobuf:"bytes,2,opt,name=query,proto3" json:"query,omitempty"`
+	// Default 50, at most 200.
+	PageSize      int32  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListBroadcastsRequest) Reset() {
+	*x = ListBroadcastsRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListBroadcastsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListBroadcastsRequest) ProtoMessage() {}
+
+func (x *ListBroadcastsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListBroadcastsRequest.ProtoReflect.Descriptor instead.
+func (*ListBroadcastsRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ListBroadcastsRequest) GetStatus() []string {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListBroadcastsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListBroadcastsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListBroadcastsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListBroadcastsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcasts    []*Broadcast           `protobuf:"bytes,1,rep,name=broadcasts,proto3" json:"broadcasts,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListBroadcastsResponse) Reset() {
+	*x = ListBroadcastsResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListBroadcastsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListBroadcastsResponse) ProtoMessage() {}
+
+func (x *ListBroadcastsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListBroadcastsResponse.ProtoReflect.Descriptor instead.
+func (*ListBroadcastsResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *ListBroadcastsResponse) GetBroadcasts() []*Broadcast {
+	if x != nil {
+		return x.Broadcasts
+	}
+	return nil
+}
+
+func (x *ListBroadcastsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type GetBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBroadcastRequest) Reset() {
+	*x = GetBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBroadcastRequest) ProtoMessage() {}
+
+func (x *GetBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*GetBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *GetBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBroadcastResponse) Reset() {
+	*x = GetBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBroadcastResponse) ProtoMessage() {}
+
+func (x *GetBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*GetBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *GetBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+type CreateBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Subject       string                 `protobuf:"bytes,3,opt,name=subject,proto3" json:"subject,omitempty"`
+	PreviewText   string                 `protobuf:"bytes,4,opt,name=preview_text,json=previewText,proto3" json:"preview_text,omitempty"`
+	FromName      string                 `protobuf:"bytes,5,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	ReplyTo       string                 `protobuf:"bytes,6,opt,name=reply_to,json=replyTo,proto3" json:"reply_to,omitempty"`
+	Topic         string                 `protobuf:"bytes,7,opt,name=topic,proto3" json:"topic,omitempty"`
+	AudienceId    string                 `protobuf:"bytes,8,opt,name=audience_id,json=audienceId,proto3" json:"audience_id,omitempty"`
+	ContentJson   string                 `protobuf:"bytes,9,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,10,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBroadcastRequest) Reset() {
+	*x = CreateBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBroadcastRequest) ProtoMessage() {}
+
+func (x *CreateBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*CreateBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{67}
+}
+
+func (x *CreateBroadcastRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetPreviewText() string {
+	if x != nil {
+		return x.PreviewText
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetFromName() string {
+	if x != nil {
+		return x.FromName
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetReplyTo() string {
+	if x != nil {
+		return x.ReplyTo
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetAudienceId() string {
+	if x != nil {
+		return x.AudienceId
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetContentJson() string {
+	if x != nil {
+		return x.ContentJson
+	}
+	return ""
+}
+
+func (x *CreateBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type CreateBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBroadcastResponse) Reset() {
+	*x = CreateBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[68]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBroadcastResponse) ProtoMessage() {}
+
+func (x *CreateBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[68]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*CreateBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{68}
+}
+
+func (x *CreateBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+// UpdateBroadcastRequest replaces every editable field of a draft.
+type UpdateBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Label         string                 `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	Subject       string                 `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"`
+	PreviewText   string                 `protobuf:"bytes,5,opt,name=preview_text,json=previewText,proto3" json:"preview_text,omitempty"`
+	FromName      string                 `protobuf:"bytes,6,opt,name=from_name,json=fromName,proto3" json:"from_name,omitempty"`
+	ReplyTo       string                 `protobuf:"bytes,7,opt,name=reply_to,json=replyTo,proto3" json:"reply_to,omitempty"`
+	Topic         string                 `protobuf:"bytes,8,opt,name=topic,proto3" json:"topic,omitempty"`
+	AudienceId    string                 `protobuf:"bytes,9,opt,name=audience_id,json=audienceId,proto3" json:"audience_id,omitempty"`
+	ContentJson   string                 `protobuf:"bytes,10,opt,name=content_json,json=contentJson,proto3" json:"content_json,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,11,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateBroadcastRequest) Reset() {
+	*x = UpdateBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[69]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateBroadcastRequest) ProtoMessage() {}
+
+func (x *UpdateBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[69]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*UpdateBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{69}
+}
+
+func (x *UpdateBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetPreviewText() string {
+	if x != nil {
+		return x.PreviewText
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetFromName() string {
+	if x != nil {
+		return x.FromName
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetReplyTo() string {
+	if x != nil {
+		return x.ReplyTo
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetAudienceId() string {
+	if x != nil {
+		return x.AudienceId
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetContentJson() string {
+	if x != nil {
+		return x.ContentJson
+	}
+	return ""
+}
+
+func (x *UpdateBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type UpdateBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateBroadcastResponse) Reset() {
+	*x = UpdateBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[70]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateBroadcastResponse) ProtoMessage() {}
+
+func (x *UpdateBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[70]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*UpdateBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{70}
+}
+
+func (x *UpdateBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+type DeleteBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,2,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteBroadcastRequest) Reset() {
+	*x = DeleteBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[71]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteBroadcastRequest) ProtoMessage() {}
+
+func (x *DeleteBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[71]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*DeleteBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{71}
+}
+
+func (x *DeleteBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type DeleteBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteBroadcastResponse) Reset() {
+	*x = DeleteBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[72]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteBroadcastResponse) ProtoMessage() {}
+
+func (x *DeleteBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[72]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*DeleteBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{72}
+}
+
+type RenderBroadcastPreviewRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The saved broadcast to render. Each field below that is present replaces
+	// the saved one, an empty value included, so unsaved edits (a cleared
+	// preview text, say) can be previewed; an absent one keeps the saved value.
+	// With no id, the present fields are all there is.
+	Id          string  `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ContentJson *string `protobuf:"bytes,2,opt,name=content_json,json=contentJson,proto3,oneof" json:"content_json,omitempty"`
+	Topic       *string `protobuf:"bytes,3,opt,name=topic,proto3,oneof" json:"topic,omitempty"`
+	PreviewText *string `protobuf:"bytes,4,opt,name=preview_text,json=previewText,proto3,oneof" json:"preview_text,omitempty"`
+	Subject     *string `protobuf:"bytes,5,opt,name=subject,proto3,oneof" json:"subject,omitempty"`
+	// The contact to fill the personal fields for. Empty fills every field
+	// with its fallback.
+	ContactId     string `protobuf:"bytes,6,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenderBroadcastPreviewRequest) Reset() {
+	*x = RenderBroadcastPreviewRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderBroadcastPreviewRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderBroadcastPreviewRequest) ProtoMessage() {}
+
+func (x *RenderBroadcastPreviewRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderBroadcastPreviewRequest.ProtoReflect.Descriptor instead.
+func (*RenderBroadcastPreviewRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *RenderBroadcastPreviewRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewRequest) GetContentJson() string {
+	if x != nil && x.ContentJson != nil {
+		return *x.ContentJson
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewRequest) GetTopic() string {
+	if x != nil && x.Topic != nil {
+		return *x.Topic
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewRequest) GetPreviewText() string {
+	if x != nil && x.PreviewText != nil {
+		return *x.PreviewText
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewRequest) GetSubject() string {
+	if x != nil && x.Subject != nil {
+		return *x.Subject
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewRequest) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+type RenderBroadcastPreviewResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Subject string                 `protobuf:"bytes,1,opt,name=subject,proto3" json:"subject,omitempty"`
+	Html    string                 `protobuf:"bytes,2,opt,name=html,proto3" json:"html,omitempty"`
+	Text    string                 `protobuf:"bytes,3,opt,name=text,proto3" json:"text,omitempty"`
+	// Bytes of the HTML. Gmail clips an email whose HTML is over 102 KB.
+	SizeBytes     int32 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenderBroadcastPreviewResponse) Reset() {
+	*x = RenderBroadcastPreviewResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenderBroadcastPreviewResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenderBroadcastPreviewResponse) ProtoMessage() {}
+
+func (x *RenderBroadcastPreviewResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenderBroadcastPreviewResponse.ProtoReflect.Descriptor instead.
+func (*RenderBroadcastPreviewResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *RenderBroadcastPreviewResponse) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewResponse) GetHtml() string {
+	if x != nil {
+		return x.Html
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewResponse) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *RenderBroadcastPreviewResponse) GetSizeBytes() int32 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+type ReviewBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewBroadcastRequest) Reset() {
+	*x = ReviewBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewBroadcastRequest) ProtoMessage() {}
+
+func (x *ReviewBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*ReviewBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *ReviewBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type ReviewBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Checks        []*BroadcastCheck      `protobuf:"bytes,1,rep,name=checks,proto3" json:"checks,omitempty"`
+	Reach         *BroadcastReach        `protobuf:"bytes,2,opt,name=reach,proto3" json:"reach,omitempty"`
+	SizeBytes     int32                  `protobuf:"varint,3,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReviewBroadcastResponse) Reset() {
+	*x = ReviewBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReviewBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReviewBroadcastResponse) ProtoMessage() {}
+
+func (x *ReviewBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReviewBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*ReviewBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *ReviewBroadcastResponse) GetChecks() []*BroadcastCheck {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
+func (x *ReviewBroadcastResponse) GetReach() *BroadcastReach {
+	if x != nil {
+		return x.Reach
+	}
+	return nil
+}
+
+func (x *ReviewBroadcastResponse) GetSizeBytes() int32 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+type SendBroadcastTestRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// One to five addresses.
+	Emails []string `protobuf:"bytes,2,rep,name=emails,proto3" json:"emails,omitempty"`
+	// The contact to fill the personal fields for; empty uses each test
+	// address's own contact, if it is one.
+	ContactId     string `protobuf:"bytes,3,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	ActorEmail    string `protobuf:"bytes,4,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendBroadcastTestRequest) Reset() {
+	*x = SendBroadcastTestRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendBroadcastTestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendBroadcastTestRequest) ProtoMessage() {}
+
+func (x *SendBroadcastTestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendBroadcastTestRequest.ProtoReflect.Descriptor instead.
+func (*SendBroadcastTestRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *SendBroadcastTestRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SendBroadcastTestRequest) GetEmails() []string {
+	if x != nil {
+		return x.Emails
+	}
+	return nil
+}
+
+func (x *SendBroadcastTestRequest) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *SendBroadcastTestRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type SendBroadcastTestResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Queued        int32                  `protobuf:"varint,1,opt,name=queued,proto3" json:"queued,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SendBroadcastTestResponse) Reset() {
+	*x = SendBroadcastTestResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SendBroadcastTestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SendBroadcastTestResponse) ProtoMessage() {}
+
+func (x *SendBroadcastTestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SendBroadcastTestResponse.ProtoReflect.Descriptor instead.
+func (*SendBroadcastTestResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *SendBroadcastTestResponse) GetQueued() int32 {
+	if x != nil {
+		return x.Queued
+	}
+	return 0
+}
+
+type ScheduleBroadcastRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Unset sends now.
+	SendAt        *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=send_at,json=sendAt,proto3" json:"send_at,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,3,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScheduleBroadcastRequest) Reset() {
+	*x = ScheduleBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScheduleBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScheduleBroadcastRequest) ProtoMessage() {}
+
+func (x *ScheduleBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScheduleBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*ScheduleBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *ScheduleBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ScheduleBroadcastRequest) GetSendAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SendAt
+	}
+	return nil
+}
+
+func (x *ScheduleBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type ScheduleBroadcastResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	// Every check, warnings included.
+	Checks        []*BroadcastCheck `protobuf:"bytes,2,rep,name=checks,proto3" json:"checks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScheduleBroadcastResponse) Reset() {
+	*x = ScheduleBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScheduleBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScheduleBroadcastResponse) ProtoMessage() {}
+
+func (x *ScheduleBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScheduleBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*ScheduleBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ScheduleBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+func (x *ScheduleBroadcastResponse) GetChecks() []*BroadcastCheck {
+	if x != nil {
+		return x.Checks
+	}
+	return nil
+}
+
+type CancelBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,2,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelBroadcastRequest) Reset() {
+	*x = CancelBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[81]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelBroadcastRequest) ProtoMessage() {}
+
+func (x *CancelBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[81]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*CancelBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{81}
+}
+
+func (x *CancelBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *CancelBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type CancelBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelBroadcastResponse) Reset() {
+	*x = CancelBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[82]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelBroadcastResponse) ProtoMessage() {}
+
+func (x *CancelBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[82]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*CancelBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{82}
+}
+
+func (x *CancelBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+type StopBroadcastRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,2,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopBroadcastRequest) Reset() {
+	*x = StopBroadcastRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[83]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopBroadcastRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopBroadcastRequest) ProtoMessage() {}
+
+func (x *StopBroadcastRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[83]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopBroadcastRequest.ProtoReflect.Descriptor instead.
+func (*StopBroadcastRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{83}
+}
+
+func (x *StopBroadcastRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *StopBroadcastRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type StopBroadcastResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopBroadcastResponse) Reset() {
+	*x = StopBroadcastResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[84]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopBroadcastResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopBroadcastResponse) ProtoMessage() {}
+
+func (x *StopBroadcastResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[84]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopBroadcastResponse.ProtoReflect.Descriptor instead.
+func (*StopBroadcastResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{84}
+}
+
+func (x *StopBroadcastResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+// BroadcastFunnel is how far a broadcast's emails got. Rates are fractions
+// (0.51 is 51%): delivered of sent, opened and clicked of delivered.
+type BroadcastFunnel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sent          int32                  `protobuf:"varint,1,opt,name=sent,proto3" json:"sent,omitempty"`
+	Delivered     int32                  `protobuf:"varint,2,opt,name=delivered,proto3" json:"delivered,omitempty"`
+	Opened        int32                  `protobuf:"varint,3,opt,name=opened,proto3" json:"opened,omitempty"`
+	Clicked       int32                  `protobuf:"varint,4,opt,name=clicked,proto3" json:"clicked,omitempty"`
+	DeliveredRate float64                `protobuf:"fixed64,5,opt,name=delivered_rate,json=deliveredRate,proto3" json:"delivered_rate,omitempty"`
+	OpenRate      float64                `protobuf:"fixed64,6,opt,name=open_rate,json=openRate,proto3" json:"open_rate,omitempty"`
+	ClickRate     float64                `protobuf:"fixed64,7,opt,name=click_rate,json=clickRate,proto3" json:"click_rate,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastFunnel) Reset() {
+	*x = BroadcastFunnel{}
+	mi := &file_email_v1_marketing_proto_msgTypes[85]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastFunnel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastFunnel) ProtoMessage() {}
+
+func (x *BroadcastFunnel) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[85]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastFunnel.ProtoReflect.Descriptor instead.
+func (*BroadcastFunnel) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *BroadcastFunnel) GetSent() int32 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetDelivered() int32 {
+	if x != nil {
+		return x.Delivered
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetOpened() int32 {
+	if x != nil {
+		return x.Opened
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetClicked() int32 {
+	if x != nil {
+		return x.Clicked
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetDeliveredRate() float64 {
+	if x != nil {
+		return x.DeliveredRate
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetOpenRate() float64 {
+	if x != nil {
+		return x.OpenRate
+	}
+	return 0
+}
+
+func (x *BroadcastFunnel) GetClickRate() float64 {
+	if x != nil {
+		return x.ClickRate
+	}
+	return 0
+}
+
+// BroadcastProblems are the counts Gmail and Yahoo hold bulk senders to.
+// Rates are fractions of delivered.
+type BroadcastProblems struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Contacts who turned the topic off from this broadcast's link.
+	Unsubscribed    int32   `protobuf:"varint,1,opt,name=unsubscribed,proto3" json:"unsubscribed,omitempty"`
+	Bounced         int32   `protobuf:"varint,2,opt,name=bounced,proto3" json:"bounced,omitempty"`
+	Complained      int32   `protobuf:"varint,3,opt,name=complained,proto3" json:"complained,omitempty"`
+	UnsubscribeRate float64 `protobuf:"fixed64,4,opt,name=unsubscribe_rate,json=unsubscribeRate,proto3" json:"unsubscribe_rate,omitempty"`
+	BounceRate      float64 `protobuf:"fixed64,5,opt,name=bounce_rate,json=bounceRate,proto3" json:"bounce_rate,omitempty"`
+	ComplaintRate   float64 `protobuf:"fixed64,6,opt,name=complaint_rate,json=complaintRate,proto3" json:"complaint_rate,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *BroadcastProblems) Reset() {
+	*x = BroadcastProblems{}
+	mi := &file_email_v1_marketing_proto_msgTypes[86]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastProblems) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastProblems) ProtoMessage() {}
+
+func (x *BroadcastProblems) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[86]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastProblems.ProtoReflect.Descriptor instead.
+func (*BroadcastProblems) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *BroadcastProblems) GetUnsubscribed() int32 {
+	if x != nil {
+		return x.Unsubscribed
+	}
+	return 0
+}
+
+func (x *BroadcastProblems) GetBounced() int32 {
+	if x != nil {
+		return x.Bounced
+	}
+	return 0
+}
+
+func (x *BroadcastProblems) GetComplained() int32 {
+	if x != nil {
+		return x.Complained
+	}
+	return 0
+}
+
+func (x *BroadcastProblems) GetUnsubscribeRate() float64 {
+	if x != nil {
+		return x.UnsubscribeRate
+	}
+	return 0
+}
+
+func (x *BroadcastProblems) GetBounceRate() float64 {
+	if x != nil {
+		return x.BounceRate
+	}
+	return 0
+}
+
+func (x *BroadcastProblems) GetComplaintRate() float64 {
+	if x != nil {
+		return x.ComplaintRate
+	}
+	return 0
+}
+
+// BroadcastNotSent counts the emails that weren't sent, by reason.
+type BroadcastNotSent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TopicOff      int32                  `protobuf:"varint,1,opt,name=topic_off,json=topicOff,proto3" json:"topic_off,omitempty"`
+	Suppressed    int32                  `protobuf:"varint,2,opt,name=suppressed,proto3" json:"suppressed,omitempty"`
+	Unconfirmed   int32                  `protobuf:"varint,3,opt,name=unconfirmed,proto3" json:"unconfirmed,omitempty"`
+	Stopped       int32                  `protobuf:"varint,4,opt,name=stopped,proto3" json:"stopped,omitempty"`
+	Failed        int32                  `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastNotSent) Reset() {
+	*x = BroadcastNotSent{}
+	mi := &file_email_v1_marketing_proto_msgTypes[87]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastNotSent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastNotSent) ProtoMessage() {}
+
+func (x *BroadcastNotSent) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[87]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastNotSent.ProtoReflect.Descriptor instead.
+func (*BroadcastNotSent) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{87}
+}
+
+func (x *BroadcastNotSent) GetTopicOff() int32 {
+	if x != nil {
+		return x.TopicOff
+	}
+	return 0
+}
+
+func (x *BroadcastNotSent) GetSuppressed() int32 {
+	if x != nil {
+		return x.Suppressed
+	}
+	return 0
+}
+
+func (x *BroadcastNotSent) GetUnconfirmed() int32 {
+	if x != nil {
+		return x.Unconfirmed
+	}
+	return 0
+}
+
+func (x *BroadcastNotSent) GetStopped() int32 {
+	if x != nil {
+		return x.Stopped
+	}
+	return 0
+}
+
+func (x *BroadcastNotSent) GetFailed() int32 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
+// OpenBucket is the first opens in two hours after the broadcast started.
+type OpenBucket struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Start         *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=start,proto3" json:"start,omitempty"`
+	Opens         int32                  `protobuf:"varint,2,opt,name=opens,proto3" json:"opens,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenBucket) Reset() {
+	*x = OpenBucket{}
+	mi := &file_email_v1_marketing_proto_msgTypes[88]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenBucket) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenBucket) ProtoMessage() {}
+
+func (x *OpenBucket) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[88]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenBucket.ProtoReflect.Descriptor instead.
+func (*OpenBucket) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{88}
+}
+
+func (x *OpenBucket) GetStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Start
+	}
+	return nil
+}
+
+func (x *OpenBucket) GetOpens() int32 {
+	if x != nil {
+		return x.Opens
+	}
+	return 0
+}
+
+// LinkClicks is one link's clicks.
+type LinkClicks struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Url   string                 `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	// The link's words and the block it is in, for example
+	// "Read more · Content sets"; empty for a link the email no longer has.
+	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	// People who clicked it.
+	Clicks int32 `protobuf:"varint,3,opt,name=clicks,proto3" json:"clicks,omitempty"`
+	// clicks of delivered.
+	Rate          float64 `protobuf:"fixed64,4,opt,name=rate,proto3" json:"rate,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkClicks) Reset() {
+	*x = LinkClicks{}
+	mi := &file_email_v1_marketing_proto_msgTypes[89]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkClicks) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkClicks) ProtoMessage() {}
+
+func (x *LinkClicks) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[89]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkClicks.ProtoReflect.Descriptor instead.
+func (*LinkClicks) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{89}
+}
+
+func (x *LinkClicks) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *LinkClicks) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *LinkClicks) GetClicks() int32 {
+	if x != nil {
+		return x.Clicks
+	}
+	return 0
+}
+
+func (x *LinkClicks) GetRate() float64 {
+	if x != nil {
+		return x.Rate
+	}
+	return 0
+}
+
+// TierRow is the funnel for the contacts whose first workspace is on a tier.
+// tier_id is empty for contacts with no workspace.
+type TierRow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TierId        string                 `protobuf:"bytes,1,opt,name=tier_id,json=tierId,proto3" json:"tier_id,omitempty"`
+	TierName      string                 `protobuf:"bytes,2,opt,name=tier_name,json=tierName,proto3" json:"tier_name,omitempty"`
+	Sent          int32                  `protobuf:"varint,3,opt,name=sent,proto3" json:"sent,omitempty"`
+	Opened        int32                  `protobuf:"varint,4,opt,name=opened,proto3" json:"opened,omitempty"`
+	Clicked       int32                  `protobuf:"varint,5,opt,name=clicked,proto3" json:"clicked,omitempty"`
+	Unsubscribed  int32                  `protobuf:"varint,6,opt,name=unsubscribed,proto3" json:"unsubscribed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TierRow) Reset() {
+	*x = TierRow{}
+	mi := &file_email_v1_marketing_proto_msgTypes[90]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TierRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TierRow) ProtoMessage() {}
+
+func (x *TierRow) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[90]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TierRow.ProtoReflect.Descriptor instead.
+func (*TierRow) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{90}
+}
+
+func (x *TierRow) GetTierId() string {
+	if x != nil {
+		return x.TierId
+	}
+	return ""
+}
+
+func (x *TierRow) GetTierName() string {
+	if x != nil {
+		return x.TierName
+	}
+	return ""
+}
+
+func (x *TierRow) GetSent() int32 {
+	if x != nil {
+		return x.Sent
+	}
+	return 0
+}
+
+func (x *TierRow) GetOpened() int32 {
+	if x != nil {
+		return x.Opened
+	}
+	return 0
+}
+
+func (x *TierRow) GetClicked() int32 {
+	if x != nil {
+		return x.Clicked
+	}
+	return 0
+}
+
+func (x *TierRow) GetUnsubscribed() int32 {
+	if x != nil {
+		return x.Unsubscribed
+	}
+	return 0
+}
+
+// BroadcastComparison is the previous broadcast sent as the same topic.
+type BroadcastComparison struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BroadcastId   string                 `protobuf:"bytes,1,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	StartedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	Funnel        *BroadcastFunnel       `protobuf:"bytes,4,opt,name=funnel,proto3" json:"funnel,omitempty"`
+	Problems      *BroadcastProblems     `protobuf:"bytes,5,opt,name=problems,proto3" json:"problems,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastComparison) Reset() {
+	*x = BroadcastComparison{}
+	mi := &file_email_v1_marketing_proto_msgTypes[91]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastComparison) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastComparison) ProtoMessage() {}
+
+func (x *BroadcastComparison) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[91]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastComparison.ProtoReflect.Descriptor instead.
+func (*BroadcastComparison) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{91}
+}
+
+func (x *BroadcastComparison) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
+	}
+	return ""
+}
+
+func (x *BroadcastComparison) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *BroadcastComparison) GetStartedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.StartedAt
+	}
+	return nil
+}
+
+func (x *BroadcastComparison) GetFunnel() *BroadcastFunnel {
+	if x != nil {
+		return x.Funnel
+	}
+	return nil
+}
+
+func (x *BroadcastComparison) GetProblems() *BroadcastProblems {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+type GetBroadcastReportRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBroadcastReportRequest) Reset() {
+	*x = GetBroadcastReportRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[92]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBroadcastReportRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBroadcastReportRequest) ProtoMessage() {}
+
+func (x *GetBroadcastReportRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[92]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBroadcastReportRequest.ProtoReflect.Descriptor instead.
+func (*GetBroadcastReportRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{92}
+}
+
+func (x *GetBroadcastReportRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type GetBroadcastReportResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	Funnel    *BroadcastFunnel       `protobuf:"bytes,2,opt,name=funnel,proto3" json:"funnel,omitempty"`
+	Problems  *BroadcastProblems     `protobuf:"bytes,3,opt,name=problems,proto3" json:"problems,omitempty"`
+	NotSent   *BroadcastNotSent      `protobuf:"bytes,4,opt,name=not_sent,json=notSent,proto3" json:"not_sent,omitempty"`
+	// 24 buckets: the first 48 hours from started_at.
+	Opens []*OpenBucket `protobuf:"bytes,5,rep,name=opens,proto3" json:"opens,omitempty"`
+	// Most clicked first.
+	Links []*LinkClicks `protobuf:"bytes,6,rep,name=links,proto3" json:"links,omitempty"`
+	Tiers []*TierRow    `protobuf:"bytes,7,rep,name=tiers,proto3" json:"tiers,omitempty"`
+	// Unset when no earlier broadcast was sent as the topic.
+	Previous      *BroadcastComparison `protobuf:"bytes,8,opt,name=previous,proto3" json:"previous,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBroadcastReportResponse) Reset() {
+	*x = GetBroadcastReportResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[93]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBroadcastReportResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBroadcastReportResponse) ProtoMessage() {}
+
+func (x *GetBroadcastReportResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[93]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBroadcastReportResponse.ProtoReflect.Descriptor instead.
+func (*GetBroadcastReportResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{93}
+}
+
+func (x *GetBroadcastReportResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetFunnel() *BroadcastFunnel {
+	if x != nil {
+		return x.Funnel
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetProblems() *BroadcastProblems {
+	if x != nil {
+		return x.Problems
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetNotSent() *BroadcastNotSent {
+	if x != nil {
+		return x.NotSent
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetOpens() []*OpenBucket {
+	if x != nil {
+		return x.Opens
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetLinks() []*LinkClicks {
+	if x != nil {
+		return x.Links
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetTiers() []*TierRow {
+	if x != nil {
+		return x.Tiers
+	}
+	return nil
+}
+
+func (x *GetBroadcastReportResponse) GetPrevious() *BroadcastComparison {
+	if x != nil {
+		return x.Previous
+	}
+	return nil
+}
+
+type BroadcastRecipient struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Email         *EmailSummary          `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	ContactId     string                 `protobuf:"bytes,2,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	ContactName   string                 `protobuf:"bytes,3,opt,name=contact_name,json=contactName,proto3" json:"contact_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BroadcastRecipient) Reset() {
+	*x = BroadcastRecipient{}
+	mi := &file_email_v1_marketing_proto_msgTypes[94]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BroadcastRecipient) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BroadcastRecipient) ProtoMessage() {}
+
+func (x *BroadcastRecipient) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[94]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BroadcastRecipient.ProtoReflect.Descriptor instead.
+func (*BroadcastRecipient) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{94}
+}
+
+func (x *BroadcastRecipient) GetEmail() *EmailSummary {
+	if x != nil {
+		return x.Email
+	}
+	return nil
+}
+
+func (x *BroadcastRecipient) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *BroadcastRecipient) GetContactName() string {
+	if x != nil {
+		return x.ContactName
+	}
+	return ""
+}
+
+type ListBroadcastRecipientsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// email_logs statuses; empty for all.
+	Status []string `protobuf:"bytes,2,rep,name=status,proto3" json:"status,omitempty"`
+	// Case-insensitive substring of the address.
+	Query string `protobuf:"bytes,3,opt,name=query,proto3" json:"query,omitempty"`
+	// Default 50, at most 200.
+	PageSize      int32  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListBroadcastRecipientsRequest) Reset() {
+	*x = ListBroadcastRecipientsRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[95]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListBroadcastRecipientsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListBroadcastRecipientsRequest) ProtoMessage() {}
+
+func (x *ListBroadcastRecipientsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[95]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListBroadcastRecipientsRequest.ProtoReflect.Descriptor instead.
+func (*ListBroadcastRecipientsRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{95}
+}
+
+func (x *ListBroadcastRecipientsRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ListBroadcastRecipientsRequest) GetStatus() []string {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListBroadcastRecipientsRequest) GetQuery() string {
+	if x != nil {
+		return x.Query
+	}
+	return ""
+}
+
+func (x *ListBroadcastRecipientsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListBroadcastRecipientsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListBroadcastRecipientsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Recipients    []*BroadcastRecipient  `protobuf:"bytes,1,rep,name=recipients,proto3" json:"recipients,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListBroadcastRecipientsResponse) Reset() {
+	*x = ListBroadcastRecipientsResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[96]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListBroadcastRecipientsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListBroadcastRecipientsResponse) ProtoMessage() {}
+
+func (x *ListBroadcastRecipientsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[96]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListBroadcastRecipientsResponse.ProtoReflect.Descriptor instead.
+func (*ListBroadcastRecipientsResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{96}
+}
+
+func (x *ListBroadcastRecipientsResponse) GetRecipients() []*BroadcastRecipient {
+	if x != nil {
+		return x.Recipients
+	}
+	return nil
+}
+
+func (x *ListBroadcastRecipientsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// SentEmail is one Sent log row.
+type SentEmail struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Email *EmailSummary          `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	// broadcast.
+	Source        string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
+	BroadcastId   string `protobuf:"bytes,3,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
+	BroadcastName string `protobuf:"bytes,4,opt,name=broadcast_name,json=broadcastName,proto3" json:"broadcast_name,omitempty"`
+	Subject       string `protobuf:"bytes,5,opt,name=subject,proto3" json:"subject,omitempty"`
+	ContactId     string `protobuf:"bytes,6,opt,name=contact_id,json=contactId,proto3" json:"contact_id,omitempty"`
+	ContactName   string `protobuf:"bytes,7,opt,name=contact_name,json=contactName,proto3" json:"contact_name,omitempty"`
+	// The contact's first workspace; empty for a contact with none.
+	WorkspaceName string `protobuf:"bytes,8,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SentEmail) Reset() {
+	*x = SentEmail{}
+	mi := &file_email_v1_marketing_proto_msgTypes[97]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SentEmail) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SentEmail) ProtoMessage() {}
+
+func (x *SentEmail) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[97]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SentEmail.ProtoReflect.Descriptor instead.
+func (*SentEmail) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{97}
+}
+
+func (x *SentEmail) GetEmail() *EmailSummary {
+	if x != nil {
+		return x.Email
+	}
+	return nil
+}
+
+func (x *SentEmail) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *SentEmail) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
+	}
+	return ""
+}
+
+func (x *SentEmail) GetBroadcastName() string {
+	if x != nil {
+		return x.BroadcastName
+	}
+	return ""
+}
+
+func (x *SentEmail) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *SentEmail) GetContactId() string {
+	if x != nil {
+		return x.ContactId
+	}
+	return ""
+}
+
+func (x *SentEmail) GetContactName() string {
+	if x != nil {
+		return x.ContactName
+	}
+	return ""
+}
+
+func (x *SentEmail) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+type ListSentEmailsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// broadcast, or empty for every source.
+	Source      string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	BroadcastId string `protobuf:"bytes,2,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
+	Topic       string `protobuf:"bytes,3,opt,name=topic,proto3" json:"topic,omitempty"`
+	// email_logs statuses; empty for all.
+	Status []string `protobuf:"bytes,4,rep,name=status,proto3" json:"status,omitempty"`
+	// Sent at or after from, and before to.
+	From *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
+	To   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=to,proto3" json:"to,omitempty"`
+	// Case-insensitive substring of the address.
+	Recipient string `protobuf:"bytes,7,opt,name=recipient,proto3" json:"recipient,omitempty"`
+	// Default 50, at most 200.
+	PageSize      int32  `protobuf:"varint,8,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,9,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSentEmailsRequest) Reset() {
+	*x = ListSentEmailsRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSentEmailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSentEmailsRequest) ProtoMessage() {}
+
+func (x *ListSentEmailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSentEmailsRequest.ProtoReflect.Descriptor instead.
+func (*ListSentEmailsRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{98}
+}
+
+func (x *ListSentEmailsRequest) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *ListSentEmailsRequest) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
+	}
+	return ""
+}
+
+func (x *ListSentEmailsRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *ListSentEmailsRequest) GetStatus() []string {
+	if x != nil {
+		return x.Status
+	}
+	return nil
+}
+
+func (x *ListSentEmailsRequest) GetFrom() *timestamppb.Timestamp {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ListSentEmailsRequest) GetTo() *timestamppb.Timestamp {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ListSentEmailsRequest) GetRecipient() string {
+	if x != nil {
+		return x.Recipient
+	}
+	return ""
+}
+
+func (x *ListSentEmailsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListSentEmailsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListSentEmailsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Emails        []*SentEmail           `protobuf:"bytes,1,rep,name=emails,proto3" json:"emails,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSentEmailsResponse) Reset() {
+	*x = ListSentEmailsResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[99]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSentEmailsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSentEmailsResponse) ProtoMessage() {}
+
+func (x *ListSentEmailsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[99]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSentEmailsResponse.ProtoReflect.Descriptor instead.
+func (*ListSentEmailsResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{99}
+}
+
+func (x *ListSentEmailsResponse) GetEmails() []*SentEmail {
+	if x != nil {
+		return x.Emails
+	}
+	return nil
+}
+
+func (x *ListSentEmailsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type GetSentEmailRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EmailId       string                 `protobuf:"bytes,1,opt,name=email_id,json=emailId,proto3" json:"email_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSentEmailRequest) Reset() {
+	*x = GetSentEmailRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[100]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSentEmailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSentEmailRequest) ProtoMessage() {}
+
+func (x *GetSentEmailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[100]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSentEmailRequest.ProtoReflect.Descriptor instead.
+func (*GetSentEmailRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{100}
+}
+
+func (x *GetSentEmailRequest) GetEmailId() string {
+	if x != nil {
+		return x.EmailId
+	}
+	return ""
+}
+
+type GetSentEmailResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Email         *EmailDetail           `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSentEmailResponse) Reset() {
+	*x = GetSentEmailResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[101]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSentEmailResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSentEmailResponse) ProtoMessage() {}
+
+func (x *GetSentEmailResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[101]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSentEmailResponse.ProtoReflect.Descriptor instead.
+func (*GetSentEmailResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{101}
+}
+
+func (x *GetSentEmailResponse) GetEmail() *EmailDetail {
+	if x != nil {
+		return x.Email
+	}
+	return nil
+}
+
+type EmailImage struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Public and permanent: what an image block's url is.
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	Width         int32                  `protobuf:"varint,3,opt,name=width,proto3" json:"width,omitempty"`
+	Height        int32                  `protobuf:"varint,4,opt,name=height,proto3" json:"height,omitempty"`
+	Bytes         int32                  `protobuf:"varint,5,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	ContentType   string                 `protobuf:"bytes,6,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	Alt           string                 `protobuf:"bytes,7,opt,name=alt,proto3" json:"alt,omitempty"`
+	UploadedBy    string                 `protobuf:"bytes,8,opt,name=uploaded_by,json=uploadedBy,proto3" json:"uploaded_by,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmailImage) Reset() {
+	*x = EmailImage{}
+	mi := &file_email_v1_marketing_proto_msgTypes[102]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmailImage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmailImage) ProtoMessage() {}
+
+func (x *EmailImage) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[102]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmailImage.ProtoReflect.Descriptor instead.
+func (*EmailImage) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{102}
+}
+
+func (x *EmailImage) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *EmailImage) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *EmailImage) GetWidth() int32 {
+	if x != nil {
+		return x.Width
+	}
+	return 0
+}
+
+func (x *EmailImage) GetHeight() int32 {
+	if x != nil {
+		return x.Height
+	}
+	return 0
+}
+
+func (x *EmailImage) GetBytes() int32 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *EmailImage) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+func (x *EmailImage) GetAlt() string {
+	if x != nil {
+		return x.Alt
+	}
+	return ""
+}
+
+func (x *EmailImage) GetUploadedBy() string {
+	if x != nil {
+		return x.UploadedBy
+	}
+	return ""
+}
+
+func (x *EmailImage) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+type UploadEmailImageRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Data     []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	Filename string                 `protobuf:"bytes,2,opt,name=filename,proto3" json:"filename,omitempty"`
+	// The library's default alt text for the image.
+	Alt           string `protobuf:"bytes,3,opt,name=alt,proto3" json:"alt,omitempty"`
+	ActorEmail    string `protobuf:"bytes,4,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadEmailImageRequest) Reset() {
+	*x = UploadEmailImageRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[103]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadEmailImageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadEmailImageRequest) ProtoMessage() {}
+
+func (x *UploadEmailImageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[103]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadEmailImageRequest.ProtoReflect.Descriptor instead.
+func (*UploadEmailImageRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{103}
+}
+
+func (x *UploadEmailImageRequest) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *UploadEmailImageRequest) GetFilename() string {
+	if x != nil {
+		return x.Filename
+	}
+	return ""
+}
+
+func (x *UploadEmailImageRequest) GetAlt() string {
+	if x != nil {
+		return x.Alt
+	}
+	return ""
+}
+
+func (x *UploadEmailImageRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type UploadEmailImageResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Image         *EmailImage            `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UploadEmailImageResponse) Reset() {
+	*x = UploadEmailImageResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[104]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UploadEmailImageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UploadEmailImageResponse) ProtoMessage() {}
+
+func (x *UploadEmailImageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[104]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UploadEmailImageResponse.ProtoReflect.Descriptor instead.
+func (*UploadEmailImageResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{104}
+}
+
+func (x *UploadEmailImageResponse) GetImage() *EmailImage {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
+type ListEmailImagesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Default 50, at most 200.
+	PageSize      int32  `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEmailImagesRequest) Reset() {
+	*x = ListEmailImagesRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[105]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEmailImagesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEmailImagesRequest) ProtoMessage() {}
+
+func (x *ListEmailImagesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[105]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEmailImagesRequest.ProtoReflect.Descriptor instead.
+func (*ListEmailImagesRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{105}
+}
+
+func (x *ListEmailImagesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListEmailImagesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListEmailImagesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Images        []*EmailImage          `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`
+	NextPageToken string                 `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEmailImagesResponse) Reset() {
+	*x = ListEmailImagesResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[106]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEmailImagesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEmailImagesResponse) ProtoMessage() {}
+
+func (x *ListEmailImagesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[106]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEmailImagesResponse.ProtoReflect.Descriptor instead.
+func (*ListEmailImagesResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{106}
+}
+
+func (x *ListEmailImagesResponse) GetImages() []*EmailImage {
+	if x != nil {
+		return x.Images
+	}
+	return nil
+}
+
+func (x *ListEmailImagesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+type SavedBlock struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name        string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	// A JSON array of blocks, as in Broadcast.content_json.
+	BlocksJson string `protobuf:"bytes,4,opt,name=blocks_json,json=blocksJson,proto3" json:"blocks_json,omitempty"`
+	// Broadcasts whose content holds a copy: a block whose props carry
+	// savedFrom set to this id.
+	UsedIn        int32                  `protobuf:"varint,5,opt,name=used_in,json=usedIn,proto3" json:"used_in,omitempty"`
+	CreatedBy     string                 `protobuf:"bytes,6,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavedBlock) Reset() {
+	*x = SavedBlock{}
+	mi := &file_email_v1_marketing_proto_msgTypes[107]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavedBlock) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavedBlock) ProtoMessage() {}
+
+func (x *SavedBlock) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[107]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavedBlock.ProtoReflect.Descriptor instead.
+func (*SavedBlock) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{107}
+}
+
+func (x *SavedBlock) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *SavedBlock) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SavedBlock) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *SavedBlock) GetBlocksJson() string {
+	if x != nil {
+		return x.BlocksJson
+	}
+	return ""
+}
+
+func (x *SavedBlock) GetUsedIn() int32 {
+	if x != nil {
+		return x.UsedIn
+	}
+	return 0
+}
+
+func (x *SavedBlock) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+func (x *SavedBlock) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *SavedBlock) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+type ListSavedBlocksRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSavedBlocksRequest) Reset() {
+	*x = ListSavedBlocksRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[108]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSavedBlocksRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSavedBlocksRequest) ProtoMessage() {}
+
+func (x *ListSavedBlocksRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[108]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSavedBlocksRequest.ProtoReflect.Descriptor instead.
+func (*ListSavedBlocksRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{108}
+}
+
+type ListSavedBlocksResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Blocks        []*SavedBlock          `protobuf:"bytes,1,rep,name=blocks,proto3" json:"blocks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSavedBlocksResponse) Reset() {
+	*x = ListSavedBlocksResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[109]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSavedBlocksResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSavedBlocksResponse) ProtoMessage() {}
+
+func (x *ListSavedBlocksResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[109]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSavedBlocksResponse.ProtoReflect.Descriptor instead.
+func (*ListSavedBlocksResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{109}
+}
+
+func (x *ListSavedBlocksResponse) GetBlocks() []*SavedBlock {
+	if x != nil {
+		return x.Blocks
+	}
+	return nil
+}
+
+type CreateSavedBlockRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	BlocksJson    string                 `protobuf:"bytes,3,opt,name=blocks_json,json=blocksJson,proto3" json:"blocks_json,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,4,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateSavedBlockRequest) Reset() {
+	*x = CreateSavedBlockRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[110]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateSavedBlockRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateSavedBlockRequest) ProtoMessage() {}
+
+func (x *CreateSavedBlockRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[110]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateSavedBlockRequest.ProtoReflect.Descriptor instead.
+func (*CreateSavedBlockRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{110}
+}
+
+func (x *CreateSavedBlockRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateSavedBlockRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *CreateSavedBlockRequest) GetBlocksJson() string {
+	if x != nil {
+		return x.BlocksJson
+	}
+	return ""
+}
+
+func (x *CreateSavedBlockRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type CreateSavedBlockResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Block         *SavedBlock            `protobuf:"bytes,1,opt,name=block,proto3" json:"block,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateSavedBlockResponse) Reset() {
+	*x = CreateSavedBlockResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[111]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateSavedBlockResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateSavedBlockResponse) ProtoMessage() {}
+
+func (x *CreateSavedBlockResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[111]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateSavedBlockResponse.ProtoReflect.Descriptor instead.
+func (*CreateSavedBlockResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{111}
+}
+
+func (x *CreateSavedBlockResponse) GetBlock() *SavedBlock {
+	if x != nil {
+		return x.Block
+	}
+	return nil
+}
+
+// UpdateSavedBlockRequest replaces the name, description and blocks.
+type UpdateSavedBlockRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
+	BlocksJson    string                 `protobuf:"bytes,4,opt,name=blocks_json,json=blocksJson,proto3" json:"blocks_json,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,5,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateSavedBlockRequest) Reset() {
+	*x = UpdateSavedBlockRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[112]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSavedBlockRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSavedBlockRequest) ProtoMessage() {}
+
+func (x *UpdateSavedBlockRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[112]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSavedBlockRequest.ProtoReflect.Descriptor instead.
+func (*UpdateSavedBlockRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{112}
+}
+
+func (x *UpdateSavedBlockRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UpdateSavedBlockRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *UpdateSavedBlockRequest) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *UpdateSavedBlockRequest) GetBlocksJson() string {
+	if x != nil {
+		return x.BlocksJson
+	}
+	return ""
+}
+
+func (x *UpdateSavedBlockRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type UpdateSavedBlockResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Block         *SavedBlock            `protobuf:"bytes,1,opt,name=block,proto3" json:"block,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateSavedBlockResponse) Reset() {
+	*x = UpdateSavedBlockResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[113]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSavedBlockResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSavedBlockResponse) ProtoMessage() {}
+
+func (x *UpdateSavedBlockResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[113]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSavedBlockResponse.ProtoReflect.Descriptor instead.
+func (*UpdateSavedBlockResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{113}
+}
+
+func (x *UpdateSavedBlockResponse) GetBlock() *SavedBlock {
+	if x != nil {
+		return x.Block
+	}
+	return nil
+}
+
+type DeleteSavedBlockRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	ActorEmail    string                 `protobuf:"bytes,2,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteSavedBlockRequest) Reset() {
+	*x = DeleteSavedBlockRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[114]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteSavedBlockRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteSavedBlockRequest) ProtoMessage() {}
+
+func (x *DeleteSavedBlockRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[114]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteSavedBlockRequest.ProtoReflect.Descriptor instead.
+func (*DeleteSavedBlockRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{114}
+}
+
+func (x *DeleteSavedBlockRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteSavedBlockRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type DeleteSavedBlockResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteSavedBlockResponse) Reset() {
+	*x = DeleteSavedBlockResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[115]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteSavedBlockResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteSavedBlockResponse) ProtoMessage() {}
+
+func (x *DeleteSavedBlockResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[115]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteSavedBlockResponse.ProtoReflect.Descriptor instead.
+func (*DeleteSavedBlockResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{115}
+}
+
+// Release is a published release of the website changelog.
+type Release struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Number  int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	Title   string                 `protobuf:"bytes,2,opt,name=title,proto3" json:"title,omitempty"`
+	Summary string                 `protobuf:"bytes,3,opt,name=summary,proto3" json:"summary,omitempty"`
+	// The day it reached everyone, YYYY-MM-DD.
+	Date       string `protobuf:"bytes,4,opt,name=date,proto3" json:"date,omitempty"`
+	CoverUrl   string `protobuf:"bytes,5,opt,name=cover_url,json=coverUrl,proto3" json:"cover_url,omitempty"`
+	Highlights int32  `protobuf:"varint,6,opt,name=highlights,proto3" json:"highlights,omitempty"`
+	Fixes      int32  `protobuf:"varint,7,opt,name=fixes,proto3" json:"fixes,omitempty"`
+	// The newest broadcast built from it; empty for none.
+	BroadcastId   string `protobuf:"bytes,8,opt,name=broadcast_id,json=broadcastId,proto3" json:"broadcast_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Release) Reset() {
+	*x = Release{}
+	mi := &file_email_v1_marketing_proto_msgTypes[116]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Release) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Release) ProtoMessage() {}
+
+func (x *Release) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[116]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Release.ProtoReflect.Descriptor instead.
+func (*Release) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{116}
+}
+
+func (x *Release) GetNumber() int32 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *Release) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *Release) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *Release) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *Release) GetCoverUrl() string {
+	if x != nil {
+		return x.CoverUrl
+	}
+	return ""
+}
+
+func (x *Release) GetHighlights() int32 {
+	if x != nil {
+		return x.Highlights
+	}
+	return 0
+}
+
+func (x *Release) GetFixes() int32 {
+	if x != nil {
+		return x.Fixes
+	}
+	return 0
+}
+
+func (x *Release) GetBroadcastId() string {
+	if x != nil {
+		return x.BroadcastId
+	}
+	return ""
+}
+
+type ListReleasesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListReleasesRequest) Reset() {
+	*x = ListReleasesRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[117]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListReleasesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListReleasesRequest) ProtoMessage() {}
+
+func (x *ListReleasesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[117]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListReleasesRequest.ProtoReflect.Descriptor instead.
+func (*ListReleasesRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{117}
+}
+
+type ListReleasesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Releases      []*Release             `protobuf:"bytes,1,rep,name=releases,proto3" json:"releases,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListReleasesResponse) Reset() {
+	*x = ListReleasesResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[118]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListReleasesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListReleasesResponse) ProtoMessage() {}
+
+func (x *ListReleasesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[118]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListReleasesResponse.ProtoReflect.Descriptor instead.
+func (*ListReleasesResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{118}
+}
+
+func (x *ListReleasesResponse) GetReleases() []*Release {
+	if x != nil {
+		return x.Releases
+	}
+	return nil
+}
+
+type CreateBroadcastFromReleaseRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Number     int32                  `protobuf:"varint,1,opt,name=number,proto3" json:"number,omitempty"`
+	AudienceId string                 `protobuf:"bytes,2,opt,name=audience_id,json=audienceId,proto3" json:"audience_id,omitempty"`
+	// Empty is product_updates.
+	Topic         string `protobuf:"bytes,3,opt,name=topic,proto3" json:"topic,omitempty"`
+	ActorEmail    string `protobuf:"bytes,4,opt,name=actor_email,json=actorEmail,proto3" json:"actor_email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBroadcastFromReleaseRequest) Reset() {
+	*x = CreateBroadcastFromReleaseRequest{}
+	mi := &file_email_v1_marketing_proto_msgTypes[119]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBroadcastFromReleaseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBroadcastFromReleaseRequest) ProtoMessage() {}
+
+func (x *CreateBroadcastFromReleaseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[119]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBroadcastFromReleaseRequest.ProtoReflect.Descriptor instead.
+func (*CreateBroadcastFromReleaseRequest) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{119}
+}
+
+func (x *CreateBroadcastFromReleaseRequest) GetNumber() int32 {
+	if x != nil {
+		return x.Number
+	}
+	return 0
+}
+
+func (x *CreateBroadcastFromReleaseRequest) GetAudienceId() string {
+	if x != nil {
+		return x.AudienceId
+	}
+	return ""
+}
+
+func (x *CreateBroadcastFromReleaseRequest) GetTopic() string {
+	if x != nil {
+		return x.Topic
+	}
+	return ""
+}
+
+func (x *CreateBroadcastFromReleaseRequest) GetActorEmail() string {
+	if x != nil {
+		return x.ActorEmail
+	}
+	return ""
+}
+
+type CreateBroadcastFromReleaseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Broadcast     *Broadcast             `protobuf:"bytes,1,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBroadcastFromReleaseResponse) Reset() {
+	*x = CreateBroadcastFromReleaseResponse{}
+	mi := &file_email_v1_marketing_proto_msgTypes[120]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBroadcastFromReleaseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBroadcastFromReleaseResponse) ProtoMessage() {}
+
+func (x *CreateBroadcastFromReleaseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_email_v1_marketing_proto_msgTypes[120]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBroadcastFromReleaseResponse.ProtoReflect.Descriptor instead.
+func (*CreateBroadcastFromReleaseResponse) Descriptor() ([]byte, []int) {
+	return file_email_v1_marketing_proto_rawDescGZIP(), []int{120}
+}
+
+func (x *CreateBroadcastFromReleaseResponse) GetBroadcast() *Broadcast {
+	if x != nil {
+		return x.Broadcast
+	}
+	return nil
+}
+
 var File_email_v1_marketing_proto protoreflect.FileDescriptor
 
 const file_email_v1_marketing_proto_rawDesc = "" +
@@ -3978,7 +8160,364 @@ const file_email_v1_marketing_proto_rawDesc = "" +
 	"suppressed\x12\x18\n" +
 	"\ainvalid\x18\x04 \x01(\x05R\ainvalid\x12-\n" +
 	"\x12confirmations_sent\x18\x05 \x01(\x05R\x11confirmationsSent\x12\x17\n" +
-	"\alist_id\x18\x06 \x01(\tR\x06listId2\xc9\x14\n" +
+	"\alist_id\x18\x06 \x01(\tR\x06listId\"\xae\x06\n" +
+	"\tBroadcast\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12\x18\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x12!\n" +
+	"\fpreview_text\x18\x05 \x01(\tR\vpreviewText\x12\x1b\n" +
+	"\tfrom_name\x18\x06 \x01(\tR\bfromName\x12\x19\n" +
+	"\breply_to\x18\a \x01(\tR\areplyTo\x12\x14\n" +
+	"\x05topic\x18\b \x01(\tR\x05topic\x12\x1f\n" +
+	"\vaudience_id\x18\t \x01(\tR\n" +
+	"audienceId\x12!\n" +
+	"\fcontent_json\x18\n" +
+	" \x01(\tR\vcontentJson\x12'\n" +
+	"\x0fcontent_version\x18\v \x01(\x05R\x0econtentVersion\x12%\n" +
+	"\x0erelease_number\x18\f \x01(\x05R\rreleaseNumber\x12\x16\n" +
+	"\x06status\x18\r \x01(\tR\x06status\x12=\n" +
+	"\fscheduled_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\vscheduledAt\x129\n" +
+	"\n" +
+	"started_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x12;\n" +
+	"\vfinished_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"finishedAt\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x11 \x01(\tR\tcreatedBy\x12\x1d\n" +
+	"\n" +
+	"updated_by\x18\x12 \x01(\tR\tupdatedBy\x129\n" +
+	"\n" +
+	"created_at\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\x14 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x121\n" +
+	"\x06totals\x18\x15 \x01(\v2\x19.email.v1.BroadcastTotalsR\x06totals\x12\x12\n" +
+	"\x04from\x18\x16 \x01(\tR\x04from\"\x90\x01\n" +
+	"\x0fBroadcastTotals\x12\x12\n" +
+	"\x04sent\x18\x01 \x01(\x05R\x04sent\x12\x1c\n" +
+	"\tdelivered\x18\x02 \x01(\x05R\tdelivered\x12\x16\n" +
+	"\x06opened\x18\x03 \x01(\x05R\x06opened\x12\x18\n" +
+	"\aclicked\x18\x04 \x01(\x05R\aclicked\x12\x19\n" +
+	"\bnot_sent\x18\x05 \x01(\x05R\anotSent\"m\n" +
+	"\x0eBroadcastCheck\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05level\x18\x02 \x01(\tR\x05level\x12\x18\n" +
+	"\amessage\x18\x03 \x01(\tR\amessage\x12\x19\n" +
+	"\bblock_id\x18\x04 \x01(\tR\ablockId\"\xa3\x01\n" +
+	"\x0eBroadcastReach\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\x05R\x05total\x12\x1c\n" +
+	"\treachable\x18\x02 \x01(\x05R\treachable\x12\x1e\n" +
+	"\n" +
+	"suppressed\x18\x03 \x01(\x05R\n" +
+	"suppressed\x12 \n" +
+	"\vunconfirmed\x18\x04 \x01(\x05R\vunconfirmed\x12\x1b\n" +
+	"\ttopic_off\x18\x05 \x01(\x05R\btopicOff\"\x81\x01\n" +
+	"\x15ListBroadcastsRequest\x12\x16\n" +
+	"\x06status\x18\x01 \x03(\tR\x06status\x12\x14\n" +
+	"\x05query\x18\x02 \x01(\tR\x05query\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"u\n" +
+	"\x16ListBroadcastsResponse\x123\n" +
+	"\n" +
+	"broadcasts\x18\x01 \x03(\v2\x13.email.v1.BroadcastR\n" +
+	"broadcasts\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"%\n" +
+	"\x13GetBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"I\n" +
+	"\x14GetBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\"\xb2\x02\n" +
+	"\x16CreateBroadcastRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x18\n" +
+	"\asubject\x18\x03 \x01(\tR\asubject\x12!\n" +
+	"\fpreview_text\x18\x04 \x01(\tR\vpreviewText\x12\x1b\n" +
+	"\tfrom_name\x18\x05 \x01(\tR\bfromName\x12\x19\n" +
+	"\breply_to\x18\x06 \x01(\tR\areplyTo\x12\x14\n" +
+	"\x05topic\x18\a \x01(\tR\x05topic\x12\x1f\n" +
+	"\vaudience_id\x18\b \x01(\tR\n" +
+	"audienceId\x12!\n" +
+	"\fcontent_json\x18\t \x01(\tR\vcontentJson\x12\x1f\n" +
+	"\vactor_email\x18\n" +
+	" \x01(\tR\n" +
+	"actorEmail\"L\n" +
+	"\x17CreateBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\"\xc2\x02\n" +
+	"\x16UpdateBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05label\x18\x03 \x01(\tR\x05label\x12\x18\n" +
+	"\asubject\x18\x04 \x01(\tR\asubject\x12!\n" +
+	"\fpreview_text\x18\x05 \x01(\tR\vpreviewText\x12\x1b\n" +
+	"\tfrom_name\x18\x06 \x01(\tR\bfromName\x12\x19\n" +
+	"\breply_to\x18\a \x01(\tR\areplyTo\x12\x14\n" +
+	"\x05topic\x18\b \x01(\tR\x05topic\x12\x1f\n" +
+	"\vaudience_id\x18\t \x01(\tR\n" +
+	"audienceId\x12!\n" +
+	"\fcontent_json\x18\n" +
+	" \x01(\tR\vcontentJson\x12\x1f\n" +
+	"\vactor_email\x18\v \x01(\tR\n" +
+	"actorEmail\"L\n" +
+	"\x17UpdateBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\"I\n" +
+	"\x16DeleteBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vactor_email\x18\x02 \x01(\tR\n" +
+	"actorEmail\"\x19\n" +
+	"\x17DeleteBroadcastResponse\"\x90\x02\n" +
+	"\x1dRenderBroadcastPreviewRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12&\n" +
+	"\fcontent_json\x18\x02 \x01(\tH\x00R\vcontentJson\x88\x01\x01\x12\x19\n" +
+	"\x05topic\x18\x03 \x01(\tH\x01R\x05topic\x88\x01\x01\x12&\n" +
+	"\fpreview_text\x18\x04 \x01(\tH\x02R\vpreviewText\x88\x01\x01\x12\x1d\n" +
+	"\asubject\x18\x05 \x01(\tH\x03R\asubject\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x06 \x01(\tR\tcontactIdB\x0f\n" +
+	"\r_content_jsonB\b\n" +
+	"\x06_topicB\x0f\n" +
+	"\r_preview_textB\n" +
+	"\n" +
+	"\b_subject\"\x81\x01\n" +
+	"\x1eRenderBroadcastPreviewResponse\x12\x18\n" +
+	"\asubject\x18\x01 \x01(\tR\asubject\x12\x12\n" +
+	"\x04html\x18\x02 \x01(\tR\x04html\x12\x12\n" +
+	"\x04text\x18\x03 \x01(\tR\x04text\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x04 \x01(\x05R\tsizeBytes\"(\n" +
+	"\x16ReviewBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x9a\x01\n" +
+	"\x17ReviewBroadcastResponse\x120\n" +
+	"\x06checks\x18\x01 \x03(\v2\x18.email.v1.BroadcastCheckR\x06checks\x12.\n" +
+	"\x05reach\x18\x02 \x01(\v2\x18.email.v1.BroadcastReachR\x05reach\x12\x1d\n" +
+	"\n" +
+	"size_bytes\x18\x03 \x01(\x05R\tsizeBytes\"\x82\x01\n" +
+	"\x18SendBroadcastTestRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06emails\x18\x02 \x03(\tR\x06emails\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x03 \x01(\tR\tcontactId\x12\x1f\n" +
+	"\vactor_email\x18\x04 \x01(\tR\n" +
+	"actorEmail\"3\n" +
+	"\x19SendBroadcastTestResponse\x12\x16\n" +
+	"\x06queued\x18\x01 \x01(\x05R\x06queued\"\x80\x01\n" +
+	"\x18ScheduleBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x123\n" +
+	"\asend_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x06sendAt\x12\x1f\n" +
+	"\vactor_email\x18\x03 \x01(\tR\n" +
+	"actorEmail\"\x80\x01\n" +
+	"\x19ScheduleBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\x120\n" +
+	"\x06checks\x18\x02 \x03(\v2\x18.email.v1.BroadcastCheckR\x06checks\"I\n" +
+	"\x16CancelBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vactor_email\x18\x02 \x01(\tR\n" +
+	"actorEmail\"L\n" +
+	"\x17CancelBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\"G\n" +
+	"\x14StopBroadcastRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vactor_email\x18\x02 \x01(\tR\n" +
+	"actorEmail\"J\n" +
+	"\x15StopBroadcastResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\"\xd8\x01\n" +
+	"\x0fBroadcastFunnel\x12\x12\n" +
+	"\x04sent\x18\x01 \x01(\x05R\x04sent\x12\x1c\n" +
+	"\tdelivered\x18\x02 \x01(\x05R\tdelivered\x12\x16\n" +
+	"\x06opened\x18\x03 \x01(\x05R\x06opened\x12\x18\n" +
+	"\aclicked\x18\x04 \x01(\x05R\aclicked\x12%\n" +
+	"\x0edelivered_rate\x18\x05 \x01(\x01R\rdeliveredRate\x12\x1b\n" +
+	"\topen_rate\x18\x06 \x01(\x01R\bopenRate\x12\x1d\n" +
+	"\n" +
+	"click_rate\x18\a \x01(\x01R\tclickRate\"\xe4\x01\n" +
+	"\x11BroadcastProblems\x12\"\n" +
+	"\funsubscribed\x18\x01 \x01(\x05R\funsubscribed\x12\x18\n" +
+	"\abounced\x18\x02 \x01(\x05R\abounced\x12\x1e\n" +
+	"\n" +
+	"complained\x18\x03 \x01(\x05R\n" +
+	"complained\x12)\n" +
+	"\x10unsubscribe_rate\x18\x04 \x01(\x01R\x0funsubscribeRate\x12\x1f\n" +
+	"\vbounce_rate\x18\x05 \x01(\x01R\n" +
+	"bounceRate\x12%\n" +
+	"\x0ecomplaint_rate\x18\x06 \x01(\x01R\rcomplaintRate\"\xa3\x01\n" +
+	"\x10BroadcastNotSent\x12\x1b\n" +
+	"\ttopic_off\x18\x01 \x01(\x05R\btopicOff\x12\x1e\n" +
+	"\n" +
+	"suppressed\x18\x02 \x01(\x05R\n" +
+	"suppressed\x12 \n" +
+	"\vunconfirmed\x18\x03 \x01(\x05R\vunconfirmed\x12\x18\n" +
+	"\astopped\x18\x04 \x01(\x05R\astopped\x12\x16\n" +
+	"\x06failed\x18\x05 \x01(\x05R\x06failed\"T\n" +
+	"\n" +
+	"OpenBucket\x120\n" +
+	"\x05start\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\x05start\x12\x14\n" +
+	"\x05opens\x18\x02 \x01(\x05R\x05opens\"`\n" +
+	"\n" +
+	"LinkClicks\x12\x10\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x16\n" +
+	"\x06clicks\x18\x03 \x01(\x05R\x06clicks\x12\x12\n" +
+	"\x04rate\x18\x04 \x01(\x01R\x04rate\"\xa9\x01\n" +
+	"\aTierRow\x12\x17\n" +
+	"\atier_id\x18\x01 \x01(\tR\x06tierId\x12\x1b\n" +
+	"\ttier_name\x18\x02 \x01(\tR\btierName\x12\x12\n" +
+	"\x04sent\x18\x03 \x01(\x05R\x04sent\x12\x16\n" +
+	"\x06opened\x18\x04 \x01(\x05R\x06opened\x12\x18\n" +
+	"\aclicked\x18\x05 \x01(\x05R\aclicked\x12\"\n" +
+	"\funsubscribed\x18\x06 \x01(\x05R\funsubscribed\"\xf3\x01\n" +
+	"\x13BroadcastComparison\x12!\n" +
+	"\fbroadcast_id\x18\x01 \x01(\tR\vbroadcastId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
+	"\n" +
+	"started_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tstartedAt\x121\n" +
+	"\x06funnel\x18\x04 \x01(\v2\x19.email.v1.BroadcastFunnelR\x06funnel\x127\n" +
+	"\bproblems\x18\x05 \x01(\v2\x1b.email.v1.BroadcastProblemsR\bproblems\"+\n" +
+	"\x19GetBroadcastReportRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\xae\x03\n" +
+	"\x1aGetBroadcastReportResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast\x121\n" +
+	"\x06funnel\x18\x02 \x01(\v2\x19.email.v1.BroadcastFunnelR\x06funnel\x127\n" +
+	"\bproblems\x18\x03 \x01(\v2\x1b.email.v1.BroadcastProblemsR\bproblems\x125\n" +
+	"\bnot_sent\x18\x04 \x01(\v2\x1a.email.v1.BroadcastNotSentR\anotSent\x12*\n" +
+	"\x05opens\x18\x05 \x03(\v2\x14.email.v1.OpenBucketR\x05opens\x12*\n" +
+	"\x05links\x18\x06 \x03(\v2\x14.email.v1.LinkClicksR\x05links\x12'\n" +
+	"\x05tiers\x18\a \x03(\v2\x11.email.v1.TierRowR\x05tiers\x129\n" +
+	"\bprevious\x18\b \x01(\v2\x1d.email.v1.BroadcastComparisonR\bprevious\"\x84\x01\n" +
+	"\x12BroadcastRecipient\x12,\n" +
+	"\x05email\x18\x01 \x01(\v2\x16.email.v1.EmailSummaryR\x05email\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x02 \x01(\tR\tcontactId\x12!\n" +
+	"\fcontact_name\x18\x03 \x01(\tR\vcontactName\"\x9a\x01\n" +
+	"\x1eListBroadcastRecipientsRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
+	"\x06status\x18\x02 \x03(\tR\x06status\x12\x14\n" +
+	"\x05query\x18\x03 \x01(\tR\x05query\x12\x1b\n" +
+	"\tpage_size\x18\x04 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x05 \x01(\tR\tpageToken\"\x87\x01\n" +
+	"\x1fListBroadcastRecipientsResponse\x12<\n" +
+	"\n" +
+	"recipients\x18\x01 \x03(\v2\x1c.email.v1.BroadcastRecipientR\n" +
+	"recipients\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x9e\x02\n" +
+	"\tSentEmail\x12,\n" +
+	"\x05email\x18\x01 \x01(\v2\x16.email.v1.EmailSummaryR\x05email\x12\x16\n" +
+	"\x06source\x18\x02 \x01(\tR\x06source\x12!\n" +
+	"\fbroadcast_id\x18\x03 \x01(\tR\vbroadcastId\x12%\n" +
+	"\x0ebroadcast_name\x18\x04 \x01(\tR\rbroadcastName\x12\x18\n" +
+	"\asubject\x18\x05 \x01(\tR\asubject\x12\x1d\n" +
+	"\n" +
+	"contact_id\x18\x06 \x01(\tR\tcontactId\x12!\n" +
+	"\fcontact_name\x18\a \x01(\tR\vcontactName\x12%\n" +
+	"\x0eworkspace_name\x18\b \x01(\tR\rworkspaceName\"\xb6\x02\n" +
+	"\x15ListSentEmailsRequest\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12!\n" +
+	"\fbroadcast_id\x18\x02 \x01(\tR\vbroadcastId\x12\x14\n" +
+	"\x05topic\x18\x03 \x01(\tR\x05topic\x12\x16\n" +
+	"\x06status\x18\x04 \x03(\tR\x06status\x12.\n" +
+	"\x04from\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x04from\x12*\n" +
+	"\x02to\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x02to\x12\x1c\n" +
+	"\trecipient\x18\a \x01(\tR\trecipient\x12\x1b\n" +
+	"\tpage_size\x18\b \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\t \x01(\tR\tpageToken\"m\n" +
+	"\x16ListSentEmailsResponse\x12+\n" +
+	"\x06emails\x18\x01 \x03(\v2\x13.email.v1.SentEmailR\x06emails\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"0\n" +
+	"\x13GetSentEmailRequest\x12\x19\n" +
+	"\bemail_id\x18\x01 \x01(\tR\aemailId\"C\n" +
+	"\x14GetSentEmailResponse\x12+\n" +
+	"\x05email\x18\x01 \x01(\v2\x15.email.v1.EmailDetailR\x05email\"\x83\x02\n" +
+	"\n" +
+	"EmailImage\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\x12\x14\n" +
+	"\x05width\x18\x03 \x01(\x05R\x05width\x12\x16\n" +
+	"\x06height\x18\x04 \x01(\x05R\x06height\x12\x14\n" +
+	"\x05bytes\x18\x05 \x01(\x05R\x05bytes\x12!\n" +
+	"\fcontent_type\x18\x06 \x01(\tR\vcontentType\x12\x10\n" +
+	"\x03alt\x18\a \x01(\tR\x03alt\x12\x1f\n" +
+	"\vuploaded_by\x18\b \x01(\tR\n" +
+	"uploadedBy\x129\n" +
+	"\n" +
+	"created_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"|\n" +
+	"\x17UploadEmailImageRequest\x12\x12\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\x12\x1a\n" +
+	"\bfilename\x18\x02 \x01(\tR\bfilename\x12\x10\n" +
+	"\x03alt\x18\x03 \x01(\tR\x03alt\x12\x1f\n" +
+	"\vactor_email\x18\x04 \x01(\tR\n" +
+	"actorEmail\"F\n" +
+	"\x18UploadEmailImageResponse\x12*\n" +
+	"\x05image\x18\x01 \x01(\v2\x14.email.v1.EmailImageR\x05image\"T\n" +
+	"\x16ListEmailImagesRequest\x12\x1b\n" +
+	"\tpage_size\x18\x01 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x02 \x01(\tR\tpageToken\"o\n" +
+	"\x17ListEmailImagesResponse\x12,\n" +
+	"\x06images\x18\x01 \x03(\v2\x14.email.v1.EmailImageR\x06images\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xa1\x02\n" +
+	"\n" +
+	"SavedBlock\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1f\n" +
+	"\vblocks_json\x18\x04 \x01(\tR\n" +
+	"blocksJson\x12\x17\n" +
+	"\aused_in\x18\x05 \x01(\x05R\x06usedIn\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x06 \x01(\tR\tcreatedBy\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\x18\n" +
+	"\x16ListSavedBlocksRequest\"G\n" +
+	"\x17ListSavedBlocksResponse\x12,\n" +
+	"\x06blocks\x18\x01 \x03(\v2\x14.email.v1.SavedBlockR\x06blocks\"\x91\x01\n" +
+	"\x17CreateSavedBlockRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x1f\n" +
+	"\vblocks_json\x18\x03 \x01(\tR\n" +
+	"blocksJson\x12\x1f\n" +
+	"\vactor_email\x18\x04 \x01(\tR\n" +
+	"actorEmail\"F\n" +
+	"\x18CreateSavedBlockResponse\x12*\n" +
+	"\x05block\x18\x01 \x01(\v2\x14.email.v1.SavedBlockR\x05block\"\xa1\x01\n" +
+	"\x17UpdateSavedBlockRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
+	"\vdescription\x18\x03 \x01(\tR\vdescription\x12\x1f\n" +
+	"\vblocks_json\x18\x04 \x01(\tR\n" +
+	"blocksJson\x12\x1f\n" +
+	"\vactor_email\x18\x05 \x01(\tR\n" +
+	"actorEmail\"F\n" +
+	"\x18UpdateSavedBlockResponse\x12*\n" +
+	"\x05block\x18\x01 \x01(\v2\x14.email.v1.SavedBlockR\x05block\"J\n" +
+	"\x17DeleteSavedBlockRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vactor_email\x18\x02 \x01(\tR\n" +
+	"actorEmail\"\x1a\n" +
+	"\x18DeleteSavedBlockResponse\"\xdb\x01\n" +
+	"\aRelease\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x14\n" +
+	"\x05title\x18\x02 \x01(\tR\x05title\x12\x18\n" +
+	"\asummary\x18\x03 \x01(\tR\asummary\x12\x12\n" +
+	"\x04date\x18\x04 \x01(\tR\x04date\x12\x1b\n" +
+	"\tcover_url\x18\x05 \x01(\tR\bcoverUrl\x12\x1e\n" +
+	"\n" +
+	"highlights\x18\x06 \x01(\x05R\n" +
+	"highlights\x12\x14\n" +
+	"\x05fixes\x18\a \x01(\x05R\x05fixes\x12!\n" +
+	"\fbroadcast_id\x18\b \x01(\tR\vbroadcastId\"\x15\n" +
+	"\x13ListReleasesRequest\"E\n" +
+	"\x14ListReleasesResponse\x12-\n" +
+	"\breleases\x18\x01 \x03(\v2\x11.email.v1.ReleaseR\breleases\"\x93\x01\n" +
+	"!CreateBroadcastFromReleaseRequest\x12\x16\n" +
+	"\x06number\x18\x01 \x01(\x05R\x06number\x12\x1f\n" +
+	"\vaudience_id\x18\x02 \x01(\tR\n" +
+	"audienceId\x12\x14\n" +
+	"\x05topic\x18\x03 \x01(\tR\x05topic\x12\x1f\n" +
+	"\vactor_email\x18\x04 \x01(\tR\n" +
+	"actorEmail\"W\n" +
+	"\"CreateBroadcastFromReleaseResponse\x121\n" +
+	"\tbroadcast\x18\x01 \x01(\v2\x13.email.v1.BroadcastR\tbroadcast2\xf9$\n" +
 	"\x15MarketingAdminService\x12M\n" +
 	"\fListContacts\x12\x1d.email.v1.ListContactsRequest\x1a\x1e.email.v1.ListContactsResponse\x12P\n" +
 	"\rCountContacts\x12\x1e.email.v1.CountContactsRequest\x1a\x1f.email.v1.CountContactsResponse\x12G\n" +
@@ -4004,7 +8543,30 @@ const file_email_v1_marketing_proto_rawDesc = "" +
 	"\x0fPreviewAudience\x12 .email.v1.PreviewAudienceRequest\x1a!.email.v1.PreviewAudienceResponse\x12P\n" +
 	"\rPrepareImport\x12\x1e.email.v1.PrepareImportRequest\x1a\x1f.email.v1.PrepareImportResponse\x12M\n" +
 	"\fReviewImport\x12\x1d.email.v1.ReviewImportRequest\x1a\x1e.email.v1.ReviewImportResponse\x12M\n" +
-	"\fCommitImport\x12\x1d.email.v1.CommitImportRequest\x1a\x1e.email.v1.CommitImportResponse\x12M\n" +
+	"\fCommitImport\x12\x1d.email.v1.CommitImportRequest\x1a\x1e.email.v1.CommitImportResponse\x12S\n" +
+	"\x0eListBroadcasts\x12\x1f.email.v1.ListBroadcastsRequest\x1a .email.v1.ListBroadcastsResponse\x12M\n" +
+	"\fGetBroadcast\x12\x1d.email.v1.GetBroadcastRequest\x1a\x1e.email.v1.GetBroadcastResponse\x12V\n" +
+	"\x0fCreateBroadcast\x12 .email.v1.CreateBroadcastRequest\x1a!.email.v1.CreateBroadcastResponse\x12V\n" +
+	"\x0fUpdateBroadcast\x12 .email.v1.UpdateBroadcastRequest\x1a!.email.v1.UpdateBroadcastResponse\x12V\n" +
+	"\x0fDeleteBroadcast\x12 .email.v1.DeleteBroadcastRequest\x1a!.email.v1.DeleteBroadcastResponse\x12k\n" +
+	"\x16RenderBroadcastPreview\x12'.email.v1.RenderBroadcastPreviewRequest\x1a(.email.v1.RenderBroadcastPreviewResponse\x12V\n" +
+	"\x0fReviewBroadcast\x12 .email.v1.ReviewBroadcastRequest\x1a!.email.v1.ReviewBroadcastResponse\x12\\\n" +
+	"\x11SendBroadcastTest\x12\".email.v1.SendBroadcastTestRequest\x1a#.email.v1.SendBroadcastTestResponse\x12\\\n" +
+	"\x11ScheduleBroadcast\x12\".email.v1.ScheduleBroadcastRequest\x1a#.email.v1.ScheduleBroadcastResponse\x12V\n" +
+	"\x0fCancelBroadcast\x12 .email.v1.CancelBroadcastRequest\x1a!.email.v1.CancelBroadcastResponse\x12P\n" +
+	"\rStopBroadcast\x12\x1e.email.v1.StopBroadcastRequest\x1a\x1f.email.v1.StopBroadcastResponse\x12_\n" +
+	"\x12GetBroadcastReport\x12#.email.v1.GetBroadcastReportRequest\x1a$.email.v1.GetBroadcastReportResponse\x12n\n" +
+	"\x17ListBroadcastRecipients\x12(.email.v1.ListBroadcastRecipientsRequest\x1a).email.v1.ListBroadcastRecipientsResponse\x12S\n" +
+	"\x0eListSentEmails\x12\x1f.email.v1.ListSentEmailsRequest\x1a .email.v1.ListSentEmailsResponse\x12M\n" +
+	"\fGetSentEmail\x12\x1d.email.v1.GetSentEmailRequest\x1a\x1e.email.v1.GetSentEmailResponse\x12Y\n" +
+	"\x10UploadEmailImage\x12!.email.v1.UploadEmailImageRequest\x1a\".email.v1.UploadEmailImageResponse\x12V\n" +
+	"\x0fListEmailImages\x12 .email.v1.ListEmailImagesRequest\x1a!.email.v1.ListEmailImagesResponse\x12V\n" +
+	"\x0fListSavedBlocks\x12 .email.v1.ListSavedBlocksRequest\x1a!.email.v1.ListSavedBlocksResponse\x12Y\n" +
+	"\x10CreateSavedBlock\x12!.email.v1.CreateSavedBlockRequest\x1a\".email.v1.CreateSavedBlockResponse\x12Y\n" +
+	"\x10UpdateSavedBlock\x12!.email.v1.UpdateSavedBlockRequest\x1a\".email.v1.UpdateSavedBlockResponse\x12Y\n" +
+	"\x10DeleteSavedBlock\x12!.email.v1.DeleteSavedBlockRequest\x1a\".email.v1.DeleteSavedBlockResponse\x12M\n" +
+	"\fListReleases\x12\x1d.email.v1.ListReleasesRequest\x1a\x1e.email.v1.ListReleasesResponse\x12w\n" +
+	"\x1aCreateBroadcastFromRelease\x12+.email.v1.CreateBroadcastFromReleaseRequest\x1a,.email.v1.CreateBroadcastFromReleaseResponse\x12M\n" +
 	"\fListJourneys\x12\x1d.email.v1.ListJourneysRequest\x1a\x1e.email.v1.ListJourneysResponse\x12G\n" +
 	"\n" +
 	"GetJourney\x12\x1b.email.v1.GetJourneyRequest\x1a\x1c.email.v1.GetJourneyResponse\x12P\n" +
@@ -4027,199 +8589,354 @@ func file_email_v1_marketing_proto_rawDescGZIP() []byte {
 	return file_email_v1_marketing_proto_rawDescData
 }
 
-var file_email_v1_marketing_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
+var file_email_v1_marketing_proto_msgTypes = make([]protoimpl.MessageInfo, 122)
 var file_email_v1_marketing_proto_goTypes = []any{
-	(*Condition)(nil),                         // 0: email.v1.Condition
-	(*Rules)(nil),                             // 1: email.v1.Rules
-	(*Consent)(nil),                           // 2: email.v1.Consent
-	(*ContactTopic)(nil),                      // 3: email.v1.ContactTopic
-	(*ContactWorkspace)(nil),                  // 4: email.v1.ContactWorkspace
-	(*Contact)(nil),                           // 5: email.v1.Contact
-	(*Topic)(nil),                             // 6: email.v1.Topic
-	(*TopicReach)(nil),                        // 7: email.v1.TopicReach
-	(*Suppression)(nil),                       // 8: email.v1.Suppression
-	(*Audience)(nil),                          // 9: email.v1.Audience
-	(*ListContactsRequest)(nil),               // 10: email.v1.ListContactsRequest
-	(*ListContactsResponse)(nil),              // 11: email.v1.ListContactsResponse
-	(*CountContactsRequest)(nil),              // 12: email.v1.CountContactsRequest
-	(*CountContactsResponse)(nil),             // 13: email.v1.CountContactsResponse
-	(*GetContactRequest)(nil),                 // 14: email.v1.GetContactRequest
-	(*GetContactResponse)(nil),                // 15: email.v1.GetContactResponse
-	(*UpdateContactTopicsRequest)(nil),        // 16: email.v1.UpdateContactTopicsRequest
-	(*UpdateContactTopicsResponse)(nil),       // 17: email.v1.UpdateContactTopicsResponse
-	(*SetContactWeeklyReportRequest)(nil),     // 18: email.v1.SetContactWeeklyReportRequest
-	(*SetContactWeeklyReportResponse)(nil),    // 19: email.v1.SetContactWeeklyReportResponse
-	(*UnsubscribeContactFromAllRequest)(nil),  // 20: email.v1.UnsubscribeContactFromAllRequest
-	(*UnsubscribeContactFromAllResponse)(nil), // 21: email.v1.UnsubscribeContactFromAllResponse
-	(*AddContactsToListRequest)(nil),          // 22: email.v1.AddContactsToListRequest
-	(*AddContactsToListResponse)(nil),         // 23: email.v1.AddContactsToListResponse
-	(*RemoveContactsFromListRequest)(nil),     // 24: email.v1.RemoveContactsFromListRequest
-	(*RemoveContactsFromListResponse)(nil),    // 25: email.v1.RemoveContactsFromListResponse
-	(*ListTopicsRequest)(nil),                 // 26: email.v1.ListTopicsRequest
-	(*ListTopicsResponse)(nil),                // 27: email.v1.ListTopicsResponse
-	(*CreateTopicRequest)(nil),                // 28: email.v1.CreateTopicRequest
-	(*CreateTopicResponse)(nil),               // 29: email.v1.CreateTopicResponse
-	(*UpdateTopicRequest)(nil),                // 30: email.v1.UpdateTopicRequest
-	(*UpdateTopicResponse)(nil),               // 31: email.v1.UpdateTopicResponse
-	(*ArchiveTopicRequest)(nil),               // 32: email.v1.ArchiveTopicRequest
-	(*ArchiveTopicResponse)(nil),              // 33: email.v1.ArchiveTopicResponse
-	(*ListSuppressionsRequest)(nil),           // 34: email.v1.ListSuppressionsRequest
-	(*ListSuppressionsResponse)(nil),          // 35: email.v1.ListSuppressionsResponse
-	(*DeleteSuppressionRequest)(nil),          // 36: email.v1.DeleteSuppressionRequest
-	(*DeleteSuppressionResponse)(nil),         // 37: email.v1.DeleteSuppressionResponse
-	(*ListAudiencesRequest)(nil),              // 38: email.v1.ListAudiencesRequest
-	(*ListAudiencesResponse)(nil),             // 39: email.v1.ListAudiencesResponse
-	(*GetAudienceRequest)(nil),                // 40: email.v1.GetAudienceRequest
-	(*GetAudienceResponse)(nil),               // 41: email.v1.GetAudienceResponse
-	(*CreateAudienceRequest)(nil),             // 42: email.v1.CreateAudienceRequest
-	(*CreateAudienceResponse)(nil),            // 43: email.v1.CreateAudienceResponse
-	(*UpdateAudienceRequest)(nil),             // 44: email.v1.UpdateAudienceRequest
-	(*UpdateAudienceResponse)(nil),            // 45: email.v1.UpdateAudienceResponse
-	(*DeleteAudienceRequest)(nil),             // 46: email.v1.DeleteAudienceRequest
-	(*DeleteAudienceResponse)(nil),            // 47: email.v1.DeleteAudienceResponse
-	(*PreviewAudienceRequest)(nil),            // 48: email.v1.PreviewAudienceRequest
-	(*PreviewAudienceResponse)(nil),           // 49: email.v1.PreviewAudienceResponse
-	(*ImportMapping)(nil),                     // 50: email.v1.ImportMapping
-	(*ImportRow)(nil),                         // 51: email.v1.ImportRow
-	(*ImportProblem)(nil),                     // 52: email.v1.ImportProblem
-	(*PrepareImportRequest)(nil),              // 53: email.v1.PrepareImportRequest
-	(*PrepareImportResponse)(nil),             // 54: email.v1.PrepareImportResponse
-	(*ReviewImportRequest)(nil),               // 55: email.v1.ReviewImportRequest
-	(*ReviewImportResponse)(nil),              // 56: email.v1.ReviewImportResponse
-	(*CommitImportRequest)(nil),               // 57: email.v1.CommitImportRequest
-	(*CommitImportResponse)(nil),              // 58: email.v1.CommitImportResponse
-	nil,                                       // 59: email.v1.UpdateContactTopicsRequest.TopicsEntry
-	(*timestamppb.Timestamp)(nil),             // 60: google.protobuf.Timestamp
-	(*EmailSummary)(nil),                      // 61: email.v1.EmailSummary
-	(*ListJourneysRequest)(nil),               // 62: email.v1.ListJourneysRequest
-	(*GetJourneyRequest)(nil),                 // 63: email.v1.GetJourneyRequest
-	(*CreateJourneyRequest)(nil),              // 64: email.v1.CreateJourneyRequest
-	(*SaveJourneyVersionRequest)(nil),         // 65: email.v1.SaveJourneyVersionRequest
-	(*SetJourneyStatusRequest)(nil),           // 66: email.v1.SetJourneyStatusRequest
-	(*ListJourneyVersionsRequest)(nil),        // 67: email.v1.ListJourneyVersionsRequest
-	(*ListJourneyPeopleRequest)(nil),          // 68: email.v1.ListJourneyPeopleRequest
-	(*ListJourneysResponse)(nil),              // 69: email.v1.ListJourneysResponse
-	(*GetJourneyResponse)(nil),                // 70: email.v1.GetJourneyResponse
-	(*CreateJourneyResponse)(nil),             // 71: email.v1.CreateJourneyResponse
-	(*SaveJourneyVersionResponse)(nil),        // 72: email.v1.SaveJourneyVersionResponse
-	(*SetJourneyStatusResponse)(nil),          // 73: email.v1.SetJourneyStatusResponse
-	(*ListJourneyVersionsResponse)(nil),       // 74: email.v1.ListJourneyVersionsResponse
-	(*ListJourneyPeopleResponse)(nil),         // 75: email.v1.ListJourneyPeopleResponse
+	(*Condition)(nil),                          // 0: email.v1.Condition
+	(*Rules)(nil),                              // 1: email.v1.Rules
+	(*Consent)(nil),                            // 2: email.v1.Consent
+	(*ContactTopic)(nil),                       // 3: email.v1.ContactTopic
+	(*ContactWorkspace)(nil),                   // 4: email.v1.ContactWorkspace
+	(*Contact)(nil),                            // 5: email.v1.Contact
+	(*Topic)(nil),                              // 6: email.v1.Topic
+	(*TopicReach)(nil),                         // 7: email.v1.TopicReach
+	(*Suppression)(nil),                        // 8: email.v1.Suppression
+	(*Audience)(nil),                           // 9: email.v1.Audience
+	(*ListContactsRequest)(nil),                // 10: email.v1.ListContactsRequest
+	(*ListContactsResponse)(nil),               // 11: email.v1.ListContactsResponse
+	(*CountContactsRequest)(nil),               // 12: email.v1.CountContactsRequest
+	(*CountContactsResponse)(nil),              // 13: email.v1.CountContactsResponse
+	(*GetContactRequest)(nil),                  // 14: email.v1.GetContactRequest
+	(*GetContactResponse)(nil),                 // 15: email.v1.GetContactResponse
+	(*UpdateContactTopicsRequest)(nil),         // 16: email.v1.UpdateContactTopicsRequest
+	(*UpdateContactTopicsResponse)(nil),        // 17: email.v1.UpdateContactTopicsResponse
+	(*SetContactWeeklyReportRequest)(nil),      // 18: email.v1.SetContactWeeklyReportRequest
+	(*SetContactWeeklyReportResponse)(nil),     // 19: email.v1.SetContactWeeklyReportResponse
+	(*UnsubscribeContactFromAllRequest)(nil),   // 20: email.v1.UnsubscribeContactFromAllRequest
+	(*UnsubscribeContactFromAllResponse)(nil),  // 21: email.v1.UnsubscribeContactFromAllResponse
+	(*AddContactsToListRequest)(nil),           // 22: email.v1.AddContactsToListRequest
+	(*AddContactsToListResponse)(nil),          // 23: email.v1.AddContactsToListResponse
+	(*RemoveContactsFromListRequest)(nil),      // 24: email.v1.RemoveContactsFromListRequest
+	(*RemoveContactsFromListResponse)(nil),     // 25: email.v1.RemoveContactsFromListResponse
+	(*ListTopicsRequest)(nil),                  // 26: email.v1.ListTopicsRequest
+	(*ListTopicsResponse)(nil),                 // 27: email.v1.ListTopicsResponse
+	(*CreateTopicRequest)(nil),                 // 28: email.v1.CreateTopicRequest
+	(*CreateTopicResponse)(nil),                // 29: email.v1.CreateTopicResponse
+	(*UpdateTopicRequest)(nil),                 // 30: email.v1.UpdateTopicRequest
+	(*UpdateTopicResponse)(nil),                // 31: email.v1.UpdateTopicResponse
+	(*ArchiveTopicRequest)(nil),                // 32: email.v1.ArchiveTopicRequest
+	(*ArchiveTopicResponse)(nil),               // 33: email.v1.ArchiveTopicResponse
+	(*ListSuppressionsRequest)(nil),            // 34: email.v1.ListSuppressionsRequest
+	(*ListSuppressionsResponse)(nil),           // 35: email.v1.ListSuppressionsResponse
+	(*DeleteSuppressionRequest)(nil),           // 36: email.v1.DeleteSuppressionRequest
+	(*DeleteSuppressionResponse)(nil),          // 37: email.v1.DeleteSuppressionResponse
+	(*ListAudiencesRequest)(nil),               // 38: email.v1.ListAudiencesRequest
+	(*ListAudiencesResponse)(nil),              // 39: email.v1.ListAudiencesResponse
+	(*GetAudienceRequest)(nil),                 // 40: email.v1.GetAudienceRequest
+	(*GetAudienceResponse)(nil),                // 41: email.v1.GetAudienceResponse
+	(*CreateAudienceRequest)(nil),              // 42: email.v1.CreateAudienceRequest
+	(*CreateAudienceResponse)(nil),             // 43: email.v1.CreateAudienceResponse
+	(*UpdateAudienceRequest)(nil),              // 44: email.v1.UpdateAudienceRequest
+	(*UpdateAudienceResponse)(nil),             // 45: email.v1.UpdateAudienceResponse
+	(*DeleteAudienceRequest)(nil),              // 46: email.v1.DeleteAudienceRequest
+	(*DeleteAudienceResponse)(nil),             // 47: email.v1.DeleteAudienceResponse
+	(*PreviewAudienceRequest)(nil),             // 48: email.v1.PreviewAudienceRequest
+	(*PreviewAudienceResponse)(nil),            // 49: email.v1.PreviewAudienceResponse
+	(*ImportMapping)(nil),                      // 50: email.v1.ImportMapping
+	(*ImportRow)(nil),                          // 51: email.v1.ImportRow
+	(*ImportProblem)(nil),                      // 52: email.v1.ImportProblem
+	(*PrepareImportRequest)(nil),               // 53: email.v1.PrepareImportRequest
+	(*PrepareImportResponse)(nil),              // 54: email.v1.PrepareImportResponse
+	(*ReviewImportRequest)(nil),                // 55: email.v1.ReviewImportRequest
+	(*ReviewImportResponse)(nil),               // 56: email.v1.ReviewImportResponse
+	(*CommitImportRequest)(nil),                // 57: email.v1.CommitImportRequest
+	(*CommitImportResponse)(nil),               // 58: email.v1.CommitImportResponse
+	(*Broadcast)(nil),                          // 59: email.v1.Broadcast
+	(*BroadcastTotals)(nil),                    // 60: email.v1.BroadcastTotals
+	(*BroadcastCheck)(nil),                     // 61: email.v1.BroadcastCheck
+	(*BroadcastReach)(nil),                     // 62: email.v1.BroadcastReach
+	(*ListBroadcastsRequest)(nil),              // 63: email.v1.ListBroadcastsRequest
+	(*ListBroadcastsResponse)(nil),             // 64: email.v1.ListBroadcastsResponse
+	(*GetBroadcastRequest)(nil),                // 65: email.v1.GetBroadcastRequest
+	(*GetBroadcastResponse)(nil),               // 66: email.v1.GetBroadcastResponse
+	(*CreateBroadcastRequest)(nil),             // 67: email.v1.CreateBroadcastRequest
+	(*CreateBroadcastResponse)(nil),            // 68: email.v1.CreateBroadcastResponse
+	(*UpdateBroadcastRequest)(nil),             // 69: email.v1.UpdateBroadcastRequest
+	(*UpdateBroadcastResponse)(nil),            // 70: email.v1.UpdateBroadcastResponse
+	(*DeleteBroadcastRequest)(nil),             // 71: email.v1.DeleteBroadcastRequest
+	(*DeleteBroadcastResponse)(nil),            // 72: email.v1.DeleteBroadcastResponse
+	(*RenderBroadcastPreviewRequest)(nil),      // 73: email.v1.RenderBroadcastPreviewRequest
+	(*RenderBroadcastPreviewResponse)(nil),     // 74: email.v1.RenderBroadcastPreviewResponse
+	(*ReviewBroadcastRequest)(nil),             // 75: email.v1.ReviewBroadcastRequest
+	(*ReviewBroadcastResponse)(nil),            // 76: email.v1.ReviewBroadcastResponse
+	(*SendBroadcastTestRequest)(nil),           // 77: email.v1.SendBroadcastTestRequest
+	(*SendBroadcastTestResponse)(nil),          // 78: email.v1.SendBroadcastTestResponse
+	(*ScheduleBroadcastRequest)(nil),           // 79: email.v1.ScheduleBroadcastRequest
+	(*ScheduleBroadcastResponse)(nil),          // 80: email.v1.ScheduleBroadcastResponse
+	(*CancelBroadcastRequest)(nil),             // 81: email.v1.CancelBroadcastRequest
+	(*CancelBroadcastResponse)(nil),            // 82: email.v1.CancelBroadcastResponse
+	(*StopBroadcastRequest)(nil),               // 83: email.v1.StopBroadcastRequest
+	(*StopBroadcastResponse)(nil),              // 84: email.v1.StopBroadcastResponse
+	(*BroadcastFunnel)(nil),                    // 85: email.v1.BroadcastFunnel
+	(*BroadcastProblems)(nil),                  // 86: email.v1.BroadcastProblems
+	(*BroadcastNotSent)(nil),                   // 87: email.v1.BroadcastNotSent
+	(*OpenBucket)(nil),                         // 88: email.v1.OpenBucket
+	(*LinkClicks)(nil),                         // 89: email.v1.LinkClicks
+	(*TierRow)(nil),                            // 90: email.v1.TierRow
+	(*BroadcastComparison)(nil),                // 91: email.v1.BroadcastComparison
+	(*GetBroadcastReportRequest)(nil),          // 92: email.v1.GetBroadcastReportRequest
+	(*GetBroadcastReportResponse)(nil),         // 93: email.v1.GetBroadcastReportResponse
+	(*BroadcastRecipient)(nil),                 // 94: email.v1.BroadcastRecipient
+	(*ListBroadcastRecipientsRequest)(nil),     // 95: email.v1.ListBroadcastRecipientsRequest
+	(*ListBroadcastRecipientsResponse)(nil),    // 96: email.v1.ListBroadcastRecipientsResponse
+	(*SentEmail)(nil),                          // 97: email.v1.SentEmail
+	(*ListSentEmailsRequest)(nil),              // 98: email.v1.ListSentEmailsRequest
+	(*ListSentEmailsResponse)(nil),             // 99: email.v1.ListSentEmailsResponse
+	(*GetSentEmailRequest)(nil),                // 100: email.v1.GetSentEmailRequest
+	(*GetSentEmailResponse)(nil),               // 101: email.v1.GetSentEmailResponse
+	(*EmailImage)(nil),                         // 102: email.v1.EmailImage
+	(*UploadEmailImageRequest)(nil),            // 103: email.v1.UploadEmailImageRequest
+	(*UploadEmailImageResponse)(nil),           // 104: email.v1.UploadEmailImageResponse
+	(*ListEmailImagesRequest)(nil),             // 105: email.v1.ListEmailImagesRequest
+	(*ListEmailImagesResponse)(nil),            // 106: email.v1.ListEmailImagesResponse
+	(*SavedBlock)(nil),                         // 107: email.v1.SavedBlock
+	(*ListSavedBlocksRequest)(nil),             // 108: email.v1.ListSavedBlocksRequest
+	(*ListSavedBlocksResponse)(nil),            // 109: email.v1.ListSavedBlocksResponse
+	(*CreateSavedBlockRequest)(nil),            // 110: email.v1.CreateSavedBlockRequest
+	(*CreateSavedBlockResponse)(nil),           // 111: email.v1.CreateSavedBlockResponse
+	(*UpdateSavedBlockRequest)(nil),            // 112: email.v1.UpdateSavedBlockRequest
+	(*UpdateSavedBlockResponse)(nil),           // 113: email.v1.UpdateSavedBlockResponse
+	(*DeleteSavedBlockRequest)(nil),            // 114: email.v1.DeleteSavedBlockRequest
+	(*DeleteSavedBlockResponse)(nil),           // 115: email.v1.DeleteSavedBlockResponse
+	(*Release)(nil),                            // 116: email.v1.Release
+	(*ListReleasesRequest)(nil),                // 117: email.v1.ListReleasesRequest
+	(*ListReleasesResponse)(nil),               // 118: email.v1.ListReleasesResponse
+	(*CreateBroadcastFromReleaseRequest)(nil),  // 119: email.v1.CreateBroadcastFromReleaseRequest
+	(*CreateBroadcastFromReleaseResponse)(nil), // 120: email.v1.CreateBroadcastFromReleaseResponse
+	nil,                                 // 121: email.v1.UpdateContactTopicsRequest.TopicsEntry
+	(*timestamppb.Timestamp)(nil),       // 122: google.protobuf.Timestamp
+	(*EmailSummary)(nil),                // 123: email.v1.EmailSummary
+	(*EmailDetail)(nil),                 // 124: email.v1.EmailDetail
+	(*ListJourneysRequest)(nil),         // 125: email.v1.ListJourneysRequest
+	(*GetJourneyRequest)(nil),           // 126: email.v1.GetJourneyRequest
+	(*CreateJourneyRequest)(nil),        // 127: email.v1.CreateJourneyRequest
+	(*SaveJourneyVersionRequest)(nil),   // 128: email.v1.SaveJourneyVersionRequest
+	(*SetJourneyStatusRequest)(nil),     // 129: email.v1.SetJourneyStatusRequest
+	(*ListJourneyVersionsRequest)(nil),  // 130: email.v1.ListJourneyVersionsRequest
+	(*ListJourneyPeopleRequest)(nil),    // 131: email.v1.ListJourneyPeopleRequest
+	(*ListJourneysResponse)(nil),        // 132: email.v1.ListJourneysResponse
+	(*GetJourneyResponse)(nil),          // 133: email.v1.GetJourneyResponse
+	(*CreateJourneyResponse)(nil),       // 134: email.v1.CreateJourneyResponse
+	(*SaveJourneyVersionResponse)(nil),  // 135: email.v1.SaveJourneyVersionResponse
+	(*SetJourneyStatusResponse)(nil),    // 136: email.v1.SetJourneyStatusResponse
+	(*ListJourneyVersionsResponse)(nil), // 137: email.v1.ListJourneyVersionsResponse
+	(*ListJourneyPeopleResponse)(nil),   // 138: email.v1.ListJourneyPeopleResponse
 }
 var file_email_v1_marketing_proto_depIdxs = []int32{
-	0,  // 0: email.v1.Rules.conditions:type_name -> email.v1.Condition
-	60, // 1: email.v1.Consent.at:type_name -> google.protobuf.Timestamp
-	60, // 2: email.v1.ContactTopic.changed_at:type_name -> google.protobuf.Timestamp
-	3,  // 3: email.v1.Contact.topics:type_name -> email.v1.ContactTopic
-	2,  // 4: email.v1.Contact.consent:type_name -> email.v1.Consent
-	60, // 5: email.v1.Contact.confirmed_at:type_name -> google.protobuf.Timestamp
-	60, // 6: email.v1.Contact.created_at:type_name -> google.protobuf.Timestamp
-	60, // 7: email.v1.Contact.last_active_at:type_name -> google.protobuf.Timestamp
-	60, // 8: email.v1.Contact.last_opened_at:type_name -> google.protobuf.Timestamp
-	4,  // 9: email.v1.Contact.workspaces:type_name -> email.v1.ContactWorkspace
-	60, // 10: email.v1.Topic.created_at:type_name -> google.protobuf.Timestamp
-	60, // 11: email.v1.Topic.archived_at:type_name -> google.protobuf.Timestamp
-	60, // 12: email.v1.Suppression.created_at:type_name -> google.protobuf.Timestamp
-	1,  // 13: email.v1.Audience.rules:type_name -> email.v1.Rules
-	60, // 14: email.v1.Audience.created_at:type_name -> google.protobuf.Timestamp
-	60, // 15: email.v1.Audience.updated_at:type_name -> google.protobuf.Timestamp
-	0,  // 16: email.v1.ListContactsRequest.conditions:type_name -> email.v1.Condition
-	5,  // 17: email.v1.ListContactsResponse.contacts:type_name -> email.v1.Contact
-	0,  // 18: email.v1.CountContactsRequest.conditions:type_name -> email.v1.Condition
-	7,  // 19: email.v1.CountContactsResponse.topics:type_name -> email.v1.TopicReach
-	5,  // 20: email.v1.GetContactResponse.contact:type_name -> email.v1.Contact
-	9,  // 21: email.v1.GetContactResponse.lists:type_name -> email.v1.Audience
-	8,  // 22: email.v1.GetContactResponse.suppressions:type_name -> email.v1.Suppression
-	61, // 23: email.v1.GetContactResponse.recent_emails:type_name -> email.v1.EmailSummary
-	59, // 24: email.v1.UpdateContactTopicsRequest.topics:type_name -> email.v1.UpdateContactTopicsRequest.TopicsEntry
-	5,  // 25: email.v1.UpdateContactTopicsResponse.contact:type_name -> email.v1.Contact
-	5,  // 26: email.v1.SetContactWeeklyReportResponse.contact:type_name -> email.v1.Contact
-	5,  // 27: email.v1.UnsubscribeContactFromAllResponse.contact:type_name -> email.v1.Contact
-	6,  // 28: email.v1.ListTopicsResponse.topics:type_name -> email.v1.Topic
-	6,  // 29: email.v1.CreateTopicResponse.topic:type_name -> email.v1.Topic
-	6,  // 30: email.v1.UpdateTopicResponse.topic:type_name -> email.v1.Topic
-	6,  // 31: email.v1.ArchiveTopicResponse.topic:type_name -> email.v1.Topic
-	8,  // 32: email.v1.ListSuppressionsResponse.suppressions:type_name -> email.v1.Suppression
-	9,  // 33: email.v1.ListAudiencesResponse.audiences:type_name -> email.v1.Audience
-	9,  // 34: email.v1.GetAudienceResponse.audience:type_name -> email.v1.Audience
-	1,  // 35: email.v1.CreateAudienceRequest.rules:type_name -> email.v1.Rules
-	9,  // 36: email.v1.CreateAudienceResponse.audience:type_name -> email.v1.Audience
-	1,  // 37: email.v1.UpdateAudienceRequest.rules:type_name -> email.v1.Rules
-	9,  // 38: email.v1.UpdateAudienceResponse.audience:type_name -> email.v1.Audience
-	1,  // 39: email.v1.PreviewAudienceRequest.rules:type_name -> email.v1.Rules
-	5,  // 40: email.v1.PreviewAudienceResponse.sample:type_name -> email.v1.Contact
-	7,  // 41: email.v1.PreviewAudienceResponse.topics:type_name -> email.v1.TopicReach
-	51, // 42: email.v1.PrepareImportResponse.sample:type_name -> email.v1.ImportRow
-	50, // 43: email.v1.PrepareImportResponse.suggested_mapping:type_name -> email.v1.ImportMapping
-	50, // 44: email.v1.ReviewImportRequest.mapping:type_name -> email.v1.ImportMapping
-	52, // 45: email.v1.ReviewImportResponse.problems:type_name -> email.v1.ImportProblem
-	50, // 46: email.v1.CommitImportRequest.mapping:type_name -> email.v1.ImportMapping
-	2,  // 47: email.v1.CommitImportRequest.consent:type_name -> email.v1.Consent
-	10, // 48: email.v1.MarketingAdminService.ListContacts:input_type -> email.v1.ListContactsRequest
-	12, // 49: email.v1.MarketingAdminService.CountContacts:input_type -> email.v1.CountContactsRequest
-	14, // 50: email.v1.MarketingAdminService.GetContact:input_type -> email.v1.GetContactRequest
-	16, // 51: email.v1.MarketingAdminService.UpdateContactTopics:input_type -> email.v1.UpdateContactTopicsRequest
-	18, // 52: email.v1.MarketingAdminService.SetContactWeeklyReport:input_type -> email.v1.SetContactWeeklyReportRequest
-	20, // 53: email.v1.MarketingAdminService.UnsubscribeContactFromAll:input_type -> email.v1.UnsubscribeContactFromAllRequest
-	22, // 54: email.v1.MarketingAdminService.AddContactsToList:input_type -> email.v1.AddContactsToListRequest
-	24, // 55: email.v1.MarketingAdminService.RemoveContactsFromList:input_type -> email.v1.RemoveContactsFromListRequest
-	26, // 56: email.v1.MarketingAdminService.ListTopics:input_type -> email.v1.ListTopicsRequest
-	28, // 57: email.v1.MarketingAdminService.CreateTopic:input_type -> email.v1.CreateTopicRequest
-	30, // 58: email.v1.MarketingAdminService.UpdateTopic:input_type -> email.v1.UpdateTopicRequest
-	32, // 59: email.v1.MarketingAdminService.ArchiveTopic:input_type -> email.v1.ArchiveTopicRequest
-	34, // 60: email.v1.MarketingAdminService.ListSuppressions:input_type -> email.v1.ListSuppressionsRequest
-	36, // 61: email.v1.MarketingAdminService.DeleteSuppression:input_type -> email.v1.DeleteSuppressionRequest
-	38, // 62: email.v1.MarketingAdminService.ListAudiences:input_type -> email.v1.ListAudiencesRequest
-	40, // 63: email.v1.MarketingAdminService.GetAudience:input_type -> email.v1.GetAudienceRequest
-	42, // 64: email.v1.MarketingAdminService.CreateAudience:input_type -> email.v1.CreateAudienceRequest
-	44, // 65: email.v1.MarketingAdminService.UpdateAudience:input_type -> email.v1.UpdateAudienceRequest
-	46, // 66: email.v1.MarketingAdminService.DeleteAudience:input_type -> email.v1.DeleteAudienceRequest
-	48, // 67: email.v1.MarketingAdminService.PreviewAudience:input_type -> email.v1.PreviewAudienceRequest
-	53, // 68: email.v1.MarketingAdminService.PrepareImport:input_type -> email.v1.PrepareImportRequest
-	55, // 69: email.v1.MarketingAdminService.ReviewImport:input_type -> email.v1.ReviewImportRequest
-	57, // 70: email.v1.MarketingAdminService.CommitImport:input_type -> email.v1.CommitImportRequest
-	62, // 71: email.v1.MarketingAdminService.ListJourneys:input_type -> email.v1.ListJourneysRequest
-	63, // 72: email.v1.MarketingAdminService.GetJourney:input_type -> email.v1.GetJourneyRequest
-	64, // 73: email.v1.MarketingAdminService.CreateJourney:input_type -> email.v1.CreateJourneyRequest
-	65, // 74: email.v1.MarketingAdminService.SaveJourneyVersion:input_type -> email.v1.SaveJourneyVersionRequest
-	66, // 75: email.v1.MarketingAdminService.SetJourneyStatus:input_type -> email.v1.SetJourneyStatusRequest
-	67, // 76: email.v1.MarketingAdminService.ListJourneyVersions:input_type -> email.v1.ListJourneyVersionsRequest
-	68, // 77: email.v1.MarketingAdminService.ListJourneyPeople:input_type -> email.v1.ListJourneyPeopleRequest
-	11, // 78: email.v1.MarketingAdminService.ListContacts:output_type -> email.v1.ListContactsResponse
-	13, // 79: email.v1.MarketingAdminService.CountContacts:output_type -> email.v1.CountContactsResponse
-	15, // 80: email.v1.MarketingAdminService.GetContact:output_type -> email.v1.GetContactResponse
-	17, // 81: email.v1.MarketingAdminService.UpdateContactTopics:output_type -> email.v1.UpdateContactTopicsResponse
-	19, // 82: email.v1.MarketingAdminService.SetContactWeeklyReport:output_type -> email.v1.SetContactWeeklyReportResponse
-	21, // 83: email.v1.MarketingAdminService.UnsubscribeContactFromAll:output_type -> email.v1.UnsubscribeContactFromAllResponse
-	23, // 84: email.v1.MarketingAdminService.AddContactsToList:output_type -> email.v1.AddContactsToListResponse
-	25, // 85: email.v1.MarketingAdminService.RemoveContactsFromList:output_type -> email.v1.RemoveContactsFromListResponse
-	27, // 86: email.v1.MarketingAdminService.ListTopics:output_type -> email.v1.ListTopicsResponse
-	29, // 87: email.v1.MarketingAdminService.CreateTopic:output_type -> email.v1.CreateTopicResponse
-	31, // 88: email.v1.MarketingAdminService.UpdateTopic:output_type -> email.v1.UpdateTopicResponse
-	33, // 89: email.v1.MarketingAdminService.ArchiveTopic:output_type -> email.v1.ArchiveTopicResponse
-	35, // 90: email.v1.MarketingAdminService.ListSuppressions:output_type -> email.v1.ListSuppressionsResponse
-	37, // 91: email.v1.MarketingAdminService.DeleteSuppression:output_type -> email.v1.DeleteSuppressionResponse
-	39, // 92: email.v1.MarketingAdminService.ListAudiences:output_type -> email.v1.ListAudiencesResponse
-	41, // 93: email.v1.MarketingAdminService.GetAudience:output_type -> email.v1.GetAudienceResponse
-	43, // 94: email.v1.MarketingAdminService.CreateAudience:output_type -> email.v1.CreateAudienceResponse
-	45, // 95: email.v1.MarketingAdminService.UpdateAudience:output_type -> email.v1.UpdateAudienceResponse
-	47, // 96: email.v1.MarketingAdminService.DeleteAudience:output_type -> email.v1.DeleteAudienceResponse
-	49, // 97: email.v1.MarketingAdminService.PreviewAudience:output_type -> email.v1.PreviewAudienceResponse
-	54, // 98: email.v1.MarketingAdminService.PrepareImport:output_type -> email.v1.PrepareImportResponse
-	56, // 99: email.v1.MarketingAdminService.ReviewImport:output_type -> email.v1.ReviewImportResponse
-	58, // 100: email.v1.MarketingAdminService.CommitImport:output_type -> email.v1.CommitImportResponse
-	69, // 101: email.v1.MarketingAdminService.ListJourneys:output_type -> email.v1.ListJourneysResponse
-	70, // 102: email.v1.MarketingAdminService.GetJourney:output_type -> email.v1.GetJourneyResponse
-	71, // 103: email.v1.MarketingAdminService.CreateJourney:output_type -> email.v1.CreateJourneyResponse
-	72, // 104: email.v1.MarketingAdminService.SaveJourneyVersion:output_type -> email.v1.SaveJourneyVersionResponse
-	73, // 105: email.v1.MarketingAdminService.SetJourneyStatus:output_type -> email.v1.SetJourneyStatusResponse
-	74, // 106: email.v1.MarketingAdminService.ListJourneyVersions:output_type -> email.v1.ListJourneyVersionsResponse
-	75, // 107: email.v1.MarketingAdminService.ListJourneyPeople:output_type -> email.v1.ListJourneyPeopleResponse
-	78, // [78:108] is the sub-list for method output_type
-	48, // [48:78] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	0,   // 0: email.v1.Rules.conditions:type_name -> email.v1.Condition
+	122, // 1: email.v1.Consent.at:type_name -> google.protobuf.Timestamp
+	122, // 2: email.v1.ContactTopic.changed_at:type_name -> google.protobuf.Timestamp
+	3,   // 3: email.v1.Contact.topics:type_name -> email.v1.ContactTopic
+	2,   // 4: email.v1.Contact.consent:type_name -> email.v1.Consent
+	122, // 5: email.v1.Contact.confirmed_at:type_name -> google.protobuf.Timestamp
+	122, // 6: email.v1.Contact.created_at:type_name -> google.protobuf.Timestamp
+	122, // 7: email.v1.Contact.last_active_at:type_name -> google.protobuf.Timestamp
+	122, // 8: email.v1.Contact.last_opened_at:type_name -> google.protobuf.Timestamp
+	4,   // 9: email.v1.Contact.workspaces:type_name -> email.v1.ContactWorkspace
+	122, // 10: email.v1.Topic.created_at:type_name -> google.protobuf.Timestamp
+	122, // 11: email.v1.Topic.archived_at:type_name -> google.protobuf.Timestamp
+	122, // 12: email.v1.Suppression.created_at:type_name -> google.protobuf.Timestamp
+	1,   // 13: email.v1.Audience.rules:type_name -> email.v1.Rules
+	122, // 14: email.v1.Audience.created_at:type_name -> google.protobuf.Timestamp
+	122, // 15: email.v1.Audience.updated_at:type_name -> google.protobuf.Timestamp
+	0,   // 16: email.v1.ListContactsRequest.conditions:type_name -> email.v1.Condition
+	5,   // 17: email.v1.ListContactsResponse.contacts:type_name -> email.v1.Contact
+	0,   // 18: email.v1.CountContactsRequest.conditions:type_name -> email.v1.Condition
+	7,   // 19: email.v1.CountContactsResponse.topics:type_name -> email.v1.TopicReach
+	5,   // 20: email.v1.GetContactResponse.contact:type_name -> email.v1.Contact
+	9,   // 21: email.v1.GetContactResponse.lists:type_name -> email.v1.Audience
+	8,   // 22: email.v1.GetContactResponse.suppressions:type_name -> email.v1.Suppression
+	123, // 23: email.v1.GetContactResponse.recent_emails:type_name -> email.v1.EmailSummary
+	121, // 24: email.v1.UpdateContactTopicsRequest.topics:type_name -> email.v1.UpdateContactTopicsRequest.TopicsEntry
+	5,   // 25: email.v1.UpdateContactTopicsResponse.contact:type_name -> email.v1.Contact
+	5,   // 26: email.v1.SetContactWeeklyReportResponse.contact:type_name -> email.v1.Contact
+	5,   // 27: email.v1.UnsubscribeContactFromAllResponse.contact:type_name -> email.v1.Contact
+	6,   // 28: email.v1.ListTopicsResponse.topics:type_name -> email.v1.Topic
+	6,   // 29: email.v1.CreateTopicResponse.topic:type_name -> email.v1.Topic
+	6,   // 30: email.v1.UpdateTopicResponse.topic:type_name -> email.v1.Topic
+	6,   // 31: email.v1.ArchiveTopicResponse.topic:type_name -> email.v1.Topic
+	8,   // 32: email.v1.ListSuppressionsResponse.suppressions:type_name -> email.v1.Suppression
+	9,   // 33: email.v1.ListAudiencesResponse.audiences:type_name -> email.v1.Audience
+	9,   // 34: email.v1.GetAudienceResponse.audience:type_name -> email.v1.Audience
+	1,   // 35: email.v1.CreateAudienceRequest.rules:type_name -> email.v1.Rules
+	9,   // 36: email.v1.CreateAudienceResponse.audience:type_name -> email.v1.Audience
+	1,   // 37: email.v1.UpdateAudienceRequest.rules:type_name -> email.v1.Rules
+	9,   // 38: email.v1.UpdateAudienceResponse.audience:type_name -> email.v1.Audience
+	1,   // 39: email.v1.PreviewAudienceRequest.rules:type_name -> email.v1.Rules
+	5,   // 40: email.v1.PreviewAudienceResponse.sample:type_name -> email.v1.Contact
+	7,   // 41: email.v1.PreviewAudienceResponse.topics:type_name -> email.v1.TopicReach
+	51,  // 42: email.v1.PrepareImportResponse.sample:type_name -> email.v1.ImportRow
+	50,  // 43: email.v1.PrepareImportResponse.suggested_mapping:type_name -> email.v1.ImportMapping
+	50,  // 44: email.v1.ReviewImportRequest.mapping:type_name -> email.v1.ImportMapping
+	52,  // 45: email.v1.ReviewImportResponse.problems:type_name -> email.v1.ImportProblem
+	50,  // 46: email.v1.CommitImportRequest.mapping:type_name -> email.v1.ImportMapping
+	2,   // 47: email.v1.CommitImportRequest.consent:type_name -> email.v1.Consent
+	122, // 48: email.v1.Broadcast.scheduled_at:type_name -> google.protobuf.Timestamp
+	122, // 49: email.v1.Broadcast.started_at:type_name -> google.protobuf.Timestamp
+	122, // 50: email.v1.Broadcast.finished_at:type_name -> google.protobuf.Timestamp
+	122, // 51: email.v1.Broadcast.created_at:type_name -> google.protobuf.Timestamp
+	122, // 52: email.v1.Broadcast.updated_at:type_name -> google.protobuf.Timestamp
+	60,  // 53: email.v1.Broadcast.totals:type_name -> email.v1.BroadcastTotals
+	59,  // 54: email.v1.ListBroadcastsResponse.broadcasts:type_name -> email.v1.Broadcast
+	59,  // 55: email.v1.GetBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	59,  // 56: email.v1.CreateBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	59,  // 57: email.v1.UpdateBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	61,  // 58: email.v1.ReviewBroadcastResponse.checks:type_name -> email.v1.BroadcastCheck
+	62,  // 59: email.v1.ReviewBroadcastResponse.reach:type_name -> email.v1.BroadcastReach
+	122, // 60: email.v1.ScheduleBroadcastRequest.send_at:type_name -> google.protobuf.Timestamp
+	59,  // 61: email.v1.ScheduleBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	61,  // 62: email.v1.ScheduleBroadcastResponse.checks:type_name -> email.v1.BroadcastCheck
+	59,  // 63: email.v1.CancelBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	59,  // 64: email.v1.StopBroadcastResponse.broadcast:type_name -> email.v1.Broadcast
+	122, // 65: email.v1.OpenBucket.start:type_name -> google.protobuf.Timestamp
+	122, // 66: email.v1.BroadcastComparison.started_at:type_name -> google.protobuf.Timestamp
+	85,  // 67: email.v1.BroadcastComparison.funnel:type_name -> email.v1.BroadcastFunnel
+	86,  // 68: email.v1.BroadcastComparison.problems:type_name -> email.v1.BroadcastProblems
+	59,  // 69: email.v1.GetBroadcastReportResponse.broadcast:type_name -> email.v1.Broadcast
+	85,  // 70: email.v1.GetBroadcastReportResponse.funnel:type_name -> email.v1.BroadcastFunnel
+	86,  // 71: email.v1.GetBroadcastReportResponse.problems:type_name -> email.v1.BroadcastProblems
+	87,  // 72: email.v1.GetBroadcastReportResponse.not_sent:type_name -> email.v1.BroadcastNotSent
+	88,  // 73: email.v1.GetBroadcastReportResponse.opens:type_name -> email.v1.OpenBucket
+	89,  // 74: email.v1.GetBroadcastReportResponse.links:type_name -> email.v1.LinkClicks
+	90,  // 75: email.v1.GetBroadcastReportResponse.tiers:type_name -> email.v1.TierRow
+	91,  // 76: email.v1.GetBroadcastReportResponse.previous:type_name -> email.v1.BroadcastComparison
+	123, // 77: email.v1.BroadcastRecipient.email:type_name -> email.v1.EmailSummary
+	94,  // 78: email.v1.ListBroadcastRecipientsResponse.recipients:type_name -> email.v1.BroadcastRecipient
+	123, // 79: email.v1.SentEmail.email:type_name -> email.v1.EmailSummary
+	122, // 80: email.v1.ListSentEmailsRequest.from:type_name -> google.protobuf.Timestamp
+	122, // 81: email.v1.ListSentEmailsRequest.to:type_name -> google.protobuf.Timestamp
+	97,  // 82: email.v1.ListSentEmailsResponse.emails:type_name -> email.v1.SentEmail
+	124, // 83: email.v1.GetSentEmailResponse.email:type_name -> email.v1.EmailDetail
+	122, // 84: email.v1.EmailImage.created_at:type_name -> google.protobuf.Timestamp
+	102, // 85: email.v1.UploadEmailImageResponse.image:type_name -> email.v1.EmailImage
+	102, // 86: email.v1.ListEmailImagesResponse.images:type_name -> email.v1.EmailImage
+	122, // 87: email.v1.SavedBlock.created_at:type_name -> google.protobuf.Timestamp
+	122, // 88: email.v1.SavedBlock.updated_at:type_name -> google.protobuf.Timestamp
+	107, // 89: email.v1.ListSavedBlocksResponse.blocks:type_name -> email.v1.SavedBlock
+	107, // 90: email.v1.CreateSavedBlockResponse.block:type_name -> email.v1.SavedBlock
+	107, // 91: email.v1.UpdateSavedBlockResponse.block:type_name -> email.v1.SavedBlock
+	116, // 92: email.v1.ListReleasesResponse.releases:type_name -> email.v1.Release
+	59,  // 93: email.v1.CreateBroadcastFromReleaseResponse.broadcast:type_name -> email.v1.Broadcast
+	10,  // 94: email.v1.MarketingAdminService.ListContacts:input_type -> email.v1.ListContactsRequest
+	12,  // 95: email.v1.MarketingAdminService.CountContacts:input_type -> email.v1.CountContactsRequest
+	14,  // 96: email.v1.MarketingAdminService.GetContact:input_type -> email.v1.GetContactRequest
+	16,  // 97: email.v1.MarketingAdminService.UpdateContactTopics:input_type -> email.v1.UpdateContactTopicsRequest
+	18,  // 98: email.v1.MarketingAdminService.SetContactWeeklyReport:input_type -> email.v1.SetContactWeeklyReportRequest
+	20,  // 99: email.v1.MarketingAdminService.UnsubscribeContactFromAll:input_type -> email.v1.UnsubscribeContactFromAllRequest
+	22,  // 100: email.v1.MarketingAdminService.AddContactsToList:input_type -> email.v1.AddContactsToListRequest
+	24,  // 101: email.v1.MarketingAdminService.RemoveContactsFromList:input_type -> email.v1.RemoveContactsFromListRequest
+	26,  // 102: email.v1.MarketingAdminService.ListTopics:input_type -> email.v1.ListTopicsRequest
+	28,  // 103: email.v1.MarketingAdminService.CreateTopic:input_type -> email.v1.CreateTopicRequest
+	30,  // 104: email.v1.MarketingAdminService.UpdateTopic:input_type -> email.v1.UpdateTopicRequest
+	32,  // 105: email.v1.MarketingAdminService.ArchiveTopic:input_type -> email.v1.ArchiveTopicRequest
+	34,  // 106: email.v1.MarketingAdminService.ListSuppressions:input_type -> email.v1.ListSuppressionsRequest
+	36,  // 107: email.v1.MarketingAdminService.DeleteSuppression:input_type -> email.v1.DeleteSuppressionRequest
+	38,  // 108: email.v1.MarketingAdminService.ListAudiences:input_type -> email.v1.ListAudiencesRequest
+	40,  // 109: email.v1.MarketingAdminService.GetAudience:input_type -> email.v1.GetAudienceRequest
+	42,  // 110: email.v1.MarketingAdminService.CreateAudience:input_type -> email.v1.CreateAudienceRequest
+	44,  // 111: email.v1.MarketingAdminService.UpdateAudience:input_type -> email.v1.UpdateAudienceRequest
+	46,  // 112: email.v1.MarketingAdminService.DeleteAudience:input_type -> email.v1.DeleteAudienceRequest
+	48,  // 113: email.v1.MarketingAdminService.PreviewAudience:input_type -> email.v1.PreviewAudienceRequest
+	53,  // 114: email.v1.MarketingAdminService.PrepareImport:input_type -> email.v1.PrepareImportRequest
+	55,  // 115: email.v1.MarketingAdminService.ReviewImport:input_type -> email.v1.ReviewImportRequest
+	57,  // 116: email.v1.MarketingAdminService.CommitImport:input_type -> email.v1.CommitImportRequest
+	63,  // 117: email.v1.MarketingAdminService.ListBroadcasts:input_type -> email.v1.ListBroadcastsRequest
+	65,  // 118: email.v1.MarketingAdminService.GetBroadcast:input_type -> email.v1.GetBroadcastRequest
+	67,  // 119: email.v1.MarketingAdminService.CreateBroadcast:input_type -> email.v1.CreateBroadcastRequest
+	69,  // 120: email.v1.MarketingAdminService.UpdateBroadcast:input_type -> email.v1.UpdateBroadcastRequest
+	71,  // 121: email.v1.MarketingAdminService.DeleteBroadcast:input_type -> email.v1.DeleteBroadcastRequest
+	73,  // 122: email.v1.MarketingAdminService.RenderBroadcastPreview:input_type -> email.v1.RenderBroadcastPreviewRequest
+	75,  // 123: email.v1.MarketingAdminService.ReviewBroadcast:input_type -> email.v1.ReviewBroadcastRequest
+	77,  // 124: email.v1.MarketingAdminService.SendBroadcastTest:input_type -> email.v1.SendBroadcastTestRequest
+	79,  // 125: email.v1.MarketingAdminService.ScheduleBroadcast:input_type -> email.v1.ScheduleBroadcastRequest
+	81,  // 126: email.v1.MarketingAdminService.CancelBroadcast:input_type -> email.v1.CancelBroadcastRequest
+	83,  // 127: email.v1.MarketingAdminService.StopBroadcast:input_type -> email.v1.StopBroadcastRequest
+	92,  // 128: email.v1.MarketingAdminService.GetBroadcastReport:input_type -> email.v1.GetBroadcastReportRequest
+	95,  // 129: email.v1.MarketingAdminService.ListBroadcastRecipients:input_type -> email.v1.ListBroadcastRecipientsRequest
+	98,  // 130: email.v1.MarketingAdminService.ListSentEmails:input_type -> email.v1.ListSentEmailsRequest
+	100, // 131: email.v1.MarketingAdminService.GetSentEmail:input_type -> email.v1.GetSentEmailRequest
+	103, // 132: email.v1.MarketingAdminService.UploadEmailImage:input_type -> email.v1.UploadEmailImageRequest
+	105, // 133: email.v1.MarketingAdminService.ListEmailImages:input_type -> email.v1.ListEmailImagesRequest
+	108, // 134: email.v1.MarketingAdminService.ListSavedBlocks:input_type -> email.v1.ListSavedBlocksRequest
+	110, // 135: email.v1.MarketingAdminService.CreateSavedBlock:input_type -> email.v1.CreateSavedBlockRequest
+	112, // 136: email.v1.MarketingAdminService.UpdateSavedBlock:input_type -> email.v1.UpdateSavedBlockRequest
+	114, // 137: email.v1.MarketingAdminService.DeleteSavedBlock:input_type -> email.v1.DeleteSavedBlockRequest
+	117, // 138: email.v1.MarketingAdminService.ListReleases:input_type -> email.v1.ListReleasesRequest
+	119, // 139: email.v1.MarketingAdminService.CreateBroadcastFromRelease:input_type -> email.v1.CreateBroadcastFromReleaseRequest
+	125, // 140: email.v1.MarketingAdminService.ListJourneys:input_type -> email.v1.ListJourneysRequest
+	126, // 141: email.v1.MarketingAdminService.GetJourney:input_type -> email.v1.GetJourneyRequest
+	127, // 142: email.v1.MarketingAdminService.CreateJourney:input_type -> email.v1.CreateJourneyRequest
+	128, // 143: email.v1.MarketingAdminService.SaveJourneyVersion:input_type -> email.v1.SaveJourneyVersionRequest
+	129, // 144: email.v1.MarketingAdminService.SetJourneyStatus:input_type -> email.v1.SetJourneyStatusRequest
+	130, // 145: email.v1.MarketingAdminService.ListJourneyVersions:input_type -> email.v1.ListJourneyVersionsRequest
+	131, // 146: email.v1.MarketingAdminService.ListJourneyPeople:input_type -> email.v1.ListJourneyPeopleRequest
+	11,  // 147: email.v1.MarketingAdminService.ListContacts:output_type -> email.v1.ListContactsResponse
+	13,  // 148: email.v1.MarketingAdminService.CountContacts:output_type -> email.v1.CountContactsResponse
+	15,  // 149: email.v1.MarketingAdminService.GetContact:output_type -> email.v1.GetContactResponse
+	17,  // 150: email.v1.MarketingAdminService.UpdateContactTopics:output_type -> email.v1.UpdateContactTopicsResponse
+	19,  // 151: email.v1.MarketingAdminService.SetContactWeeklyReport:output_type -> email.v1.SetContactWeeklyReportResponse
+	21,  // 152: email.v1.MarketingAdminService.UnsubscribeContactFromAll:output_type -> email.v1.UnsubscribeContactFromAllResponse
+	23,  // 153: email.v1.MarketingAdminService.AddContactsToList:output_type -> email.v1.AddContactsToListResponse
+	25,  // 154: email.v1.MarketingAdminService.RemoveContactsFromList:output_type -> email.v1.RemoveContactsFromListResponse
+	27,  // 155: email.v1.MarketingAdminService.ListTopics:output_type -> email.v1.ListTopicsResponse
+	29,  // 156: email.v1.MarketingAdminService.CreateTopic:output_type -> email.v1.CreateTopicResponse
+	31,  // 157: email.v1.MarketingAdminService.UpdateTopic:output_type -> email.v1.UpdateTopicResponse
+	33,  // 158: email.v1.MarketingAdminService.ArchiveTopic:output_type -> email.v1.ArchiveTopicResponse
+	35,  // 159: email.v1.MarketingAdminService.ListSuppressions:output_type -> email.v1.ListSuppressionsResponse
+	37,  // 160: email.v1.MarketingAdminService.DeleteSuppression:output_type -> email.v1.DeleteSuppressionResponse
+	39,  // 161: email.v1.MarketingAdminService.ListAudiences:output_type -> email.v1.ListAudiencesResponse
+	41,  // 162: email.v1.MarketingAdminService.GetAudience:output_type -> email.v1.GetAudienceResponse
+	43,  // 163: email.v1.MarketingAdminService.CreateAudience:output_type -> email.v1.CreateAudienceResponse
+	45,  // 164: email.v1.MarketingAdminService.UpdateAudience:output_type -> email.v1.UpdateAudienceResponse
+	47,  // 165: email.v1.MarketingAdminService.DeleteAudience:output_type -> email.v1.DeleteAudienceResponse
+	49,  // 166: email.v1.MarketingAdminService.PreviewAudience:output_type -> email.v1.PreviewAudienceResponse
+	54,  // 167: email.v1.MarketingAdminService.PrepareImport:output_type -> email.v1.PrepareImportResponse
+	56,  // 168: email.v1.MarketingAdminService.ReviewImport:output_type -> email.v1.ReviewImportResponse
+	58,  // 169: email.v1.MarketingAdminService.CommitImport:output_type -> email.v1.CommitImportResponse
+	64,  // 170: email.v1.MarketingAdminService.ListBroadcasts:output_type -> email.v1.ListBroadcastsResponse
+	66,  // 171: email.v1.MarketingAdminService.GetBroadcast:output_type -> email.v1.GetBroadcastResponse
+	68,  // 172: email.v1.MarketingAdminService.CreateBroadcast:output_type -> email.v1.CreateBroadcastResponse
+	70,  // 173: email.v1.MarketingAdminService.UpdateBroadcast:output_type -> email.v1.UpdateBroadcastResponse
+	72,  // 174: email.v1.MarketingAdminService.DeleteBroadcast:output_type -> email.v1.DeleteBroadcastResponse
+	74,  // 175: email.v1.MarketingAdminService.RenderBroadcastPreview:output_type -> email.v1.RenderBroadcastPreviewResponse
+	76,  // 176: email.v1.MarketingAdminService.ReviewBroadcast:output_type -> email.v1.ReviewBroadcastResponse
+	78,  // 177: email.v1.MarketingAdminService.SendBroadcastTest:output_type -> email.v1.SendBroadcastTestResponse
+	80,  // 178: email.v1.MarketingAdminService.ScheduleBroadcast:output_type -> email.v1.ScheduleBroadcastResponse
+	82,  // 179: email.v1.MarketingAdminService.CancelBroadcast:output_type -> email.v1.CancelBroadcastResponse
+	84,  // 180: email.v1.MarketingAdminService.StopBroadcast:output_type -> email.v1.StopBroadcastResponse
+	93,  // 181: email.v1.MarketingAdminService.GetBroadcastReport:output_type -> email.v1.GetBroadcastReportResponse
+	96,  // 182: email.v1.MarketingAdminService.ListBroadcastRecipients:output_type -> email.v1.ListBroadcastRecipientsResponse
+	99,  // 183: email.v1.MarketingAdminService.ListSentEmails:output_type -> email.v1.ListSentEmailsResponse
+	101, // 184: email.v1.MarketingAdminService.GetSentEmail:output_type -> email.v1.GetSentEmailResponse
+	104, // 185: email.v1.MarketingAdminService.UploadEmailImage:output_type -> email.v1.UploadEmailImageResponse
+	106, // 186: email.v1.MarketingAdminService.ListEmailImages:output_type -> email.v1.ListEmailImagesResponse
+	109, // 187: email.v1.MarketingAdminService.ListSavedBlocks:output_type -> email.v1.ListSavedBlocksResponse
+	111, // 188: email.v1.MarketingAdminService.CreateSavedBlock:output_type -> email.v1.CreateSavedBlockResponse
+	113, // 189: email.v1.MarketingAdminService.UpdateSavedBlock:output_type -> email.v1.UpdateSavedBlockResponse
+	115, // 190: email.v1.MarketingAdminService.DeleteSavedBlock:output_type -> email.v1.DeleteSavedBlockResponse
+	118, // 191: email.v1.MarketingAdminService.ListReleases:output_type -> email.v1.ListReleasesResponse
+	120, // 192: email.v1.MarketingAdminService.CreateBroadcastFromRelease:output_type -> email.v1.CreateBroadcastFromReleaseResponse
+	132, // 193: email.v1.MarketingAdminService.ListJourneys:output_type -> email.v1.ListJourneysResponse
+	133, // 194: email.v1.MarketingAdminService.GetJourney:output_type -> email.v1.GetJourneyResponse
+	134, // 195: email.v1.MarketingAdminService.CreateJourney:output_type -> email.v1.CreateJourneyResponse
+	135, // 196: email.v1.MarketingAdminService.SaveJourneyVersion:output_type -> email.v1.SaveJourneyVersionResponse
+	136, // 197: email.v1.MarketingAdminService.SetJourneyStatus:output_type -> email.v1.SetJourneyStatusResponse
+	137, // 198: email.v1.MarketingAdminService.ListJourneyVersions:output_type -> email.v1.ListJourneyVersionsResponse
+	138, // 199: email.v1.MarketingAdminService.ListJourneyPeople:output_type -> email.v1.ListJourneyPeopleResponse
+	147, // [147:200] is the sub-list for method output_type
+	94,  // [94:147] is the sub-list for method input_type
+	94,  // [94:94] is the sub-list for extension type_name
+	94,  // [94:94] is the sub-list for extension extendee
+	0,   // [0:94] is the sub-list for field type_name
 }
 
 func init() { file_email_v1_marketing_proto_init() }
@@ -4233,13 +8950,14 @@ func file_email_v1_marketing_proto_init() {
 		(*PreviewAudienceRequest_Rules)(nil),
 		(*PreviewAudienceRequest_AudienceId)(nil),
 	}
+	file_email_v1_marketing_proto_msgTypes[73].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_email_v1_marketing_proto_rawDesc), len(file_email_v1_marketing_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   60,
+			NumMessages:   122,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

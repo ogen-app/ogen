@@ -19,36 +19,59 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	MarketingAdminService_ListContacts_FullMethodName              = "/email.v1.MarketingAdminService/ListContacts"
-	MarketingAdminService_CountContacts_FullMethodName             = "/email.v1.MarketingAdminService/CountContacts"
-	MarketingAdminService_GetContact_FullMethodName                = "/email.v1.MarketingAdminService/GetContact"
-	MarketingAdminService_UpdateContactTopics_FullMethodName       = "/email.v1.MarketingAdminService/UpdateContactTopics"
-	MarketingAdminService_SetContactWeeklyReport_FullMethodName    = "/email.v1.MarketingAdminService/SetContactWeeklyReport"
-	MarketingAdminService_UnsubscribeContactFromAll_FullMethodName = "/email.v1.MarketingAdminService/UnsubscribeContactFromAll"
-	MarketingAdminService_AddContactsToList_FullMethodName         = "/email.v1.MarketingAdminService/AddContactsToList"
-	MarketingAdminService_RemoveContactsFromList_FullMethodName    = "/email.v1.MarketingAdminService/RemoveContactsFromList"
-	MarketingAdminService_ListTopics_FullMethodName                = "/email.v1.MarketingAdminService/ListTopics"
-	MarketingAdminService_CreateTopic_FullMethodName               = "/email.v1.MarketingAdminService/CreateTopic"
-	MarketingAdminService_UpdateTopic_FullMethodName               = "/email.v1.MarketingAdminService/UpdateTopic"
-	MarketingAdminService_ArchiveTopic_FullMethodName              = "/email.v1.MarketingAdminService/ArchiveTopic"
-	MarketingAdminService_ListSuppressions_FullMethodName          = "/email.v1.MarketingAdminService/ListSuppressions"
-	MarketingAdminService_DeleteSuppression_FullMethodName         = "/email.v1.MarketingAdminService/DeleteSuppression"
-	MarketingAdminService_ListAudiences_FullMethodName             = "/email.v1.MarketingAdminService/ListAudiences"
-	MarketingAdminService_GetAudience_FullMethodName               = "/email.v1.MarketingAdminService/GetAudience"
-	MarketingAdminService_CreateAudience_FullMethodName            = "/email.v1.MarketingAdminService/CreateAudience"
-	MarketingAdminService_UpdateAudience_FullMethodName            = "/email.v1.MarketingAdminService/UpdateAudience"
-	MarketingAdminService_DeleteAudience_FullMethodName            = "/email.v1.MarketingAdminService/DeleteAudience"
-	MarketingAdminService_PreviewAudience_FullMethodName           = "/email.v1.MarketingAdminService/PreviewAudience"
-	MarketingAdminService_PrepareImport_FullMethodName             = "/email.v1.MarketingAdminService/PrepareImport"
-	MarketingAdminService_ReviewImport_FullMethodName              = "/email.v1.MarketingAdminService/ReviewImport"
-	MarketingAdminService_CommitImport_FullMethodName              = "/email.v1.MarketingAdminService/CommitImport"
-	MarketingAdminService_ListJourneys_FullMethodName              = "/email.v1.MarketingAdminService/ListJourneys"
-	MarketingAdminService_GetJourney_FullMethodName                = "/email.v1.MarketingAdminService/GetJourney"
-	MarketingAdminService_CreateJourney_FullMethodName             = "/email.v1.MarketingAdminService/CreateJourney"
-	MarketingAdminService_SaveJourneyVersion_FullMethodName        = "/email.v1.MarketingAdminService/SaveJourneyVersion"
-	MarketingAdminService_SetJourneyStatus_FullMethodName          = "/email.v1.MarketingAdminService/SetJourneyStatus"
-	MarketingAdminService_ListJourneyVersions_FullMethodName       = "/email.v1.MarketingAdminService/ListJourneyVersions"
-	MarketingAdminService_ListJourneyPeople_FullMethodName         = "/email.v1.MarketingAdminService/ListJourneyPeople"
+	MarketingAdminService_ListContacts_FullMethodName               = "/email.v1.MarketingAdminService/ListContacts"
+	MarketingAdminService_CountContacts_FullMethodName              = "/email.v1.MarketingAdminService/CountContacts"
+	MarketingAdminService_GetContact_FullMethodName                 = "/email.v1.MarketingAdminService/GetContact"
+	MarketingAdminService_UpdateContactTopics_FullMethodName        = "/email.v1.MarketingAdminService/UpdateContactTopics"
+	MarketingAdminService_SetContactWeeklyReport_FullMethodName     = "/email.v1.MarketingAdminService/SetContactWeeklyReport"
+	MarketingAdminService_UnsubscribeContactFromAll_FullMethodName  = "/email.v1.MarketingAdminService/UnsubscribeContactFromAll"
+	MarketingAdminService_AddContactsToList_FullMethodName          = "/email.v1.MarketingAdminService/AddContactsToList"
+	MarketingAdminService_RemoveContactsFromList_FullMethodName     = "/email.v1.MarketingAdminService/RemoveContactsFromList"
+	MarketingAdminService_ListTopics_FullMethodName                 = "/email.v1.MarketingAdminService/ListTopics"
+	MarketingAdminService_CreateTopic_FullMethodName                = "/email.v1.MarketingAdminService/CreateTopic"
+	MarketingAdminService_UpdateTopic_FullMethodName                = "/email.v1.MarketingAdminService/UpdateTopic"
+	MarketingAdminService_ArchiveTopic_FullMethodName               = "/email.v1.MarketingAdminService/ArchiveTopic"
+	MarketingAdminService_ListSuppressions_FullMethodName           = "/email.v1.MarketingAdminService/ListSuppressions"
+	MarketingAdminService_DeleteSuppression_FullMethodName          = "/email.v1.MarketingAdminService/DeleteSuppression"
+	MarketingAdminService_ListAudiences_FullMethodName              = "/email.v1.MarketingAdminService/ListAudiences"
+	MarketingAdminService_GetAudience_FullMethodName                = "/email.v1.MarketingAdminService/GetAudience"
+	MarketingAdminService_CreateAudience_FullMethodName             = "/email.v1.MarketingAdminService/CreateAudience"
+	MarketingAdminService_UpdateAudience_FullMethodName             = "/email.v1.MarketingAdminService/UpdateAudience"
+	MarketingAdminService_DeleteAudience_FullMethodName             = "/email.v1.MarketingAdminService/DeleteAudience"
+	MarketingAdminService_PreviewAudience_FullMethodName            = "/email.v1.MarketingAdminService/PreviewAudience"
+	MarketingAdminService_PrepareImport_FullMethodName              = "/email.v1.MarketingAdminService/PrepareImport"
+	MarketingAdminService_ReviewImport_FullMethodName               = "/email.v1.MarketingAdminService/ReviewImport"
+	MarketingAdminService_CommitImport_FullMethodName               = "/email.v1.MarketingAdminService/CommitImport"
+	MarketingAdminService_ListBroadcasts_FullMethodName             = "/email.v1.MarketingAdminService/ListBroadcasts"
+	MarketingAdminService_GetBroadcast_FullMethodName               = "/email.v1.MarketingAdminService/GetBroadcast"
+	MarketingAdminService_CreateBroadcast_FullMethodName            = "/email.v1.MarketingAdminService/CreateBroadcast"
+	MarketingAdminService_UpdateBroadcast_FullMethodName            = "/email.v1.MarketingAdminService/UpdateBroadcast"
+	MarketingAdminService_DeleteBroadcast_FullMethodName            = "/email.v1.MarketingAdminService/DeleteBroadcast"
+	MarketingAdminService_RenderBroadcastPreview_FullMethodName     = "/email.v1.MarketingAdminService/RenderBroadcastPreview"
+	MarketingAdminService_ReviewBroadcast_FullMethodName            = "/email.v1.MarketingAdminService/ReviewBroadcast"
+	MarketingAdminService_SendBroadcastTest_FullMethodName          = "/email.v1.MarketingAdminService/SendBroadcastTest"
+	MarketingAdminService_ScheduleBroadcast_FullMethodName          = "/email.v1.MarketingAdminService/ScheduleBroadcast"
+	MarketingAdminService_CancelBroadcast_FullMethodName            = "/email.v1.MarketingAdminService/CancelBroadcast"
+	MarketingAdminService_StopBroadcast_FullMethodName              = "/email.v1.MarketingAdminService/StopBroadcast"
+	MarketingAdminService_GetBroadcastReport_FullMethodName         = "/email.v1.MarketingAdminService/GetBroadcastReport"
+	MarketingAdminService_ListBroadcastRecipients_FullMethodName    = "/email.v1.MarketingAdminService/ListBroadcastRecipients"
+	MarketingAdminService_ListSentEmails_FullMethodName             = "/email.v1.MarketingAdminService/ListSentEmails"
+	MarketingAdminService_GetSentEmail_FullMethodName               = "/email.v1.MarketingAdminService/GetSentEmail"
+	MarketingAdminService_UploadEmailImage_FullMethodName           = "/email.v1.MarketingAdminService/UploadEmailImage"
+	MarketingAdminService_ListEmailImages_FullMethodName            = "/email.v1.MarketingAdminService/ListEmailImages"
+	MarketingAdminService_ListSavedBlocks_FullMethodName            = "/email.v1.MarketingAdminService/ListSavedBlocks"
+	MarketingAdminService_CreateSavedBlock_FullMethodName           = "/email.v1.MarketingAdminService/CreateSavedBlock"
+	MarketingAdminService_UpdateSavedBlock_FullMethodName           = "/email.v1.MarketingAdminService/UpdateSavedBlock"
+	MarketingAdminService_DeleteSavedBlock_FullMethodName           = "/email.v1.MarketingAdminService/DeleteSavedBlock"
+	MarketingAdminService_ListReleases_FullMethodName               = "/email.v1.MarketingAdminService/ListReleases"
+	MarketingAdminService_CreateBroadcastFromRelease_FullMethodName = "/email.v1.MarketingAdminService/CreateBroadcastFromRelease"
+	MarketingAdminService_ListJourneys_FullMethodName               = "/email.v1.MarketingAdminService/ListJourneys"
+	MarketingAdminService_GetJourney_FullMethodName                 = "/email.v1.MarketingAdminService/GetJourney"
+	MarketingAdminService_CreateJourney_FullMethodName              = "/email.v1.MarketingAdminService/CreateJourney"
+	MarketingAdminService_SaveJourneyVersion_FullMethodName         = "/email.v1.MarketingAdminService/SaveJourneyVersion"
+	MarketingAdminService_SetJourneyStatus_FullMethodName           = "/email.v1.MarketingAdminService/SetJourneyStatus"
+	MarketingAdminService_ListJourneyVersions_FullMethodName        = "/email.v1.MarketingAdminService/ListJourneyVersions"
+	MarketingAdminService_ListJourneyPeople_FullMethodName          = "/email.v1.MarketingAdminService/ListJourneyPeople"
 )
 
 // MarketingAdminServiceClient is the client API for MarketingAdminService service.
@@ -135,6 +158,75 @@ type MarketingAdminServiceClient interface {
 	// land in the same list (see new_list_name). The repeat's counts describe
 	// the repeat, not the first commit.
 	CommitImport(ctx context.Context, in *CommitImportRequest, opts ...grpc.CallOption) (*CommitImportResponse, error)
+	// ListBroadcasts returns broadcasts newest first (created_at desc, id
+	// desc), keyset-paginated, each with its send totals.
+	ListBroadcasts(ctx context.Context, in *ListBroadcastsRequest, opts ...grpc.CallOption) (*ListBroadcastsResponse, error)
+	GetBroadcast(ctx context.Context, in *GetBroadcastRequest, opts ...grpc.CallOption) (*GetBroadcastResponse, error)
+	// CreateBroadcast starts a draft. content_json may be empty or a document
+	// still being written: content is validated when it is previewed, tested
+	// or scheduled, not while it is a draft.
+	CreateBroadcast(ctx context.Context, in *CreateBroadcastRequest, opts ...grpc.CallOption) (*CreateBroadcastResponse, error)
+	// UpdateBroadcast replaces a draft's fields. Any other status is
+	// FailedPrecondition: cancel a scheduled broadcast to edit it.
+	UpdateBroadcast(ctx context.Context, in *UpdateBroadcastRequest, opts ...grpc.CallOption) (*UpdateBroadcastResponse, error)
+	// DeleteBroadcast deletes a draft. Any other status is FailedPrecondition.
+	DeleteBroadcast(ctx context.Context, in *DeleteBroadcastRequest, opts ...grpc.CallOption) (*DeleteBroadcastResponse, error)
+	// RenderBroadcastPreview renders a broadcast as one contact gets it, with
+	// the renderer the real send uses. An invalid document is InvalidArgument
+	// naming the block.
+	RenderBroadcastPreview(ctx context.Context, in *RenderBroadcastPreviewRequest, opts ...grpc.CallOption) (*RenderBroadcastPreviewResponse, error)
+	// ReviewBroadcast runs the checks ScheduleBroadcast runs, without
+	// scheduling, and counts who the audience reaches.
+	ReviewBroadcast(ctx context.Context, in *ReviewBroadcastRequest, opts ...grpc.CallOption) (*ReviewBroadcastResponse, error)
+	// SendBroadcastTest queues the saved broadcast to up to five addresses.
+	// Test sends skip the topic and confirmation gates, are logged without the
+	// broadcast, and never count in its report.
+	SendBroadcastTest(ctx context.Context, in *SendBroadcastTestRequest, opts ...grpc.CallOption) (*SendBroadcastTestResponse, error)
+	// ScheduleBroadcast runs the checks and, when none is an error, schedules
+	// the draft for send_at (unset is now). A failed check is
+	// FailedPrecondition naming it. The content is frozen from here on.
+	ScheduleBroadcast(ctx context.Context, in *ScheduleBroadcastRequest, opts ...grpc.CallOption) (*ScheduleBroadcastResponse, error)
+	// CancelBroadcast returns a scheduled broadcast to draft before it starts.
+	// Any other status is FailedPrecondition.
+	CancelBroadcast(ctx context.Context, in *CancelBroadcastRequest, opts ...grpc.CallOption) (*CancelBroadcastResponse, error)
+	// StopBroadcast stops a scheduled or sending broadcast: the emails not yet
+	// sent are skipped, and people who already got it keep it.
+	StopBroadcast(ctx context.Context, in *StopBroadcastRequest, opts ...grpc.CallOption) (*StopBroadcastResponse, error)
+	// GetBroadcastReport is what a started broadcast did, counted from its
+	// email log. Test sends are not counted.
+	GetBroadcastReport(ctx context.Context, in *GetBroadcastReportRequest, opts ...grpc.CallOption) (*GetBroadcastReportResponse, error)
+	// ListBroadcastRecipients lists a broadcast's emails, newest first,
+	// keyset-paginated.
+	ListBroadcastRecipients(ctx context.Context, in *ListBroadcastRecipientsRequest, opts ...grpc.CallOption) (*ListBroadcastRecipientsResponse, error)
+	// ListSentEmails lists marketing email from broadcasts across every
+	// workspace, contacts with no workspace included, newest first,
+	// keyset-paginated.
+	ListSentEmails(ctx context.Context, in *ListSentEmailsRequest, opts ...grpc.CallOption) (*ListSentEmailsResponse, error)
+	// GetSentEmail returns one email the Sent log lists, with its body and
+	// timeline, as EmailAdminService.GetTenantEmail does for a workspace.
+	GetSentEmail(ctx context.Context, in *GetSentEmailRequest, opts ...grpc.CallOption) (*GetSentEmailResponse, error)
+	// UploadEmailImage stores a PNG, JPG or GIF of up to 5 MB on the public,
+	// permanent image host and adds it to the library; an image wider than
+	// 1200 px is scaled down (a GIF is kept as it is). The same bytes return
+	// the image already stored. A request can be larger than gRPC's default
+	// 4 MiB message limit: see PrepareImport.
+	UploadEmailImage(ctx context.Context, in *UploadEmailImageRequest, opts ...grpc.CallOption) (*UploadEmailImageResponse, error)
+	// ListEmailImages returns the library newest first, keyset-paginated.
+	ListEmailImages(ctx context.Context, in *ListEmailImagesRequest, opts ...grpc.CallOption) (*ListEmailImagesResponse, error)
+	// Saved blocks are groups of blocks the team reuses. Inserting one copies
+	// its blocks into the document, so editing it later changes no email.
+	ListSavedBlocks(ctx context.Context, in *ListSavedBlocksRequest, opts ...grpc.CallOption) (*ListSavedBlocksResponse, error)
+	CreateSavedBlock(ctx context.Context, in *CreateSavedBlockRequest, opts ...grpc.CallOption) (*CreateSavedBlockResponse, error)
+	UpdateSavedBlock(ctx context.Context, in *UpdateSavedBlockRequest, opts ...grpc.CallOption) (*UpdateSavedBlockResponse, error)
+	DeleteSavedBlock(ctx context.Context, in *DeleteSavedBlockRequest, opts ...grpc.CallOption) (*DeleteSavedBlockResponse, error)
+	// ListReleases returns the published English releases of the website
+	// changelog, newest first.
+	ListReleases(ctx context.Context, in *ListReleasesRequest, opts ...grpc.CallOption) (*ListReleasesResponse, error)
+	// CreateBroadcastFromRelease builds a draft from a published release: a
+	// heading, the summary, the cover, a release item per highlight, the fixes
+	// and a button to the release page. NotFound when no such release is
+	// published.
+	CreateBroadcastFromRelease(ctx context.Context, in *CreateBroadcastFromReleaseRequest, opts ...grpc.CallOption) (*CreateBroadcastFromReleaseResponse, error)
 	// Journeys: see journeys.proto.
 	//
 	// ListJourneys returns journeys newest first, each with its totals.
@@ -395,6 +487,236 @@ func (c *marketingAdminServiceClient) CommitImport(ctx context.Context, in *Comm
 	return out, nil
 }
 
+func (c *marketingAdminServiceClient) ListBroadcasts(ctx context.Context, in *ListBroadcastsRequest, opts ...grpc.CallOption) (*ListBroadcastsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBroadcastsResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListBroadcasts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) GetBroadcast(ctx context.Context, in *GetBroadcastRequest, opts ...grpc.CallOption) (*GetBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_GetBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) CreateBroadcast(ctx context.Context, in *CreateBroadcastRequest, opts ...grpc.CallOption) (*CreateBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_CreateBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) UpdateBroadcast(ctx context.Context, in *UpdateBroadcastRequest, opts ...grpc.CallOption) (*UpdateBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_UpdateBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) DeleteBroadcast(ctx context.Context, in *DeleteBroadcastRequest, opts ...grpc.CallOption) (*DeleteBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_DeleteBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) RenderBroadcastPreview(ctx context.Context, in *RenderBroadcastPreviewRequest, opts ...grpc.CallOption) (*RenderBroadcastPreviewResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenderBroadcastPreviewResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_RenderBroadcastPreview_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ReviewBroadcast(ctx context.Context, in *ReviewBroadcastRequest, opts ...grpc.CallOption) (*ReviewBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReviewBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ReviewBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) SendBroadcastTest(ctx context.Context, in *SendBroadcastTestRequest, opts ...grpc.CallOption) (*SendBroadcastTestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SendBroadcastTestResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_SendBroadcastTest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ScheduleBroadcast(ctx context.Context, in *ScheduleBroadcastRequest, opts ...grpc.CallOption) (*ScheduleBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ScheduleBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ScheduleBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) CancelBroadcast(ctx context.Context, in *CancelBroadcastRequest, opts ...grpc.CallOption) (*CancelBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CancelBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_CancelBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) StopBroadcast(ctx context.Context, in *StopBroadcastRequest, opts ...grpc.CallOption) (*StopBroadcastResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopBroadcastResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_StopBroadcast_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) GetBroadcastReport(ctx context.Context, in *GetBroadcastReportRequest, opts ...grpc.CallOption) (*GetBroadcastReportResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetBroadcastReportResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_GetBroadcastReport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListBroadcastRecipients(ctx context.Context, in *ListBroadcastRecipientsRequest, opts ...grpc.CallOption) (*ListBroadcastRecipientsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBroadcastRecipientsResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListBroadcastRecipients_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListSentEmails(ctx context.Context, in *ListSentEmailsRequest, opts ...grpc.CallOption) (*ListSentEmailsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSentEmailsResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListSentEmails_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) GetSentEmail(ctx context.Context, in *GetSentEmailRequest, opts ...grpc.CallOption) (*GetSentEmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSentEmailResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_GetSentEmail_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) UploadEmailImage(ctx context.Context, in *UploadEmailImageRequest, opts ...grpc.CallOption) (*UploadEmailImageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UploadEmailImageResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_UploadEmailImage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListEmailImages(ctx context.Context, in *ListEmailImagesRequest, opts ...grpc.CallOption) (*ListEmailImagesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEmailImagesResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListEmailImages_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListSavedBlocks(ctx context.Context, in *ListSavedBlocksRequest, opts ...grpc.CallOption) (*ListSavedBlocksResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSavedBlocksResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListSavedBlocks_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) CreateSavedBlock(ctx context.Context, in *CreateSavedBlockRequest, opts ...grpc.CallOption) (*CreateSavedBlockResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateSavedBlockResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_CreateSavedBlock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) UpdateSavedBlock(ctx context.Context, in *UpdateSavedBlockRequest, opts ...grpc.CallOption) (*UpdateSavedBlockResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateSavedBlockResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_UpdateSavedBlock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) DeleteSavedBlock(ctx context.Context, in *DeleteSavedBlockRequest, opts ...grpc.CallOption) (*DeleteSavedBlockResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteSavedBlockResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_DeleteSavedBlock_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) ListReleases(ctx context.Context, in *ListReleasesRequest, opts ...grpc.CallOption) (*ListReleasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListReleasesResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_ListReleases_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketingAdminServiceClient) CreateBroadcastFromRelease(ctx context.Context, in *CreateBroadcastFromReleaseRequest, opts ...grpc.CallOption) (*CreateBroadcastFromReleaseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateBroadcastFromReleaseResponse)
+	err := c.cc.Invoke(ctx, MarketingAdminService_CreateBroadcastFromRelease_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *marketingAdminServiceClient) ListJourneys(ctx context.Context, in *ListJourneysRequest, opts ...grpc.CallOption) (*ListJourneysResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListJourneysResponse)
@@ -549,6 +871,75 @@ type MarketingAdminServiceServer interface {
 	// land in the same list (see new_list_name). The repeat's counts describe
 	// the repeat, not the first commit.
 	CommitImport(context.Context, *CommitImportRequest) (*CommitImportResponse, error)
+	// ListBroadcasts returns broadcasts newest first (created_at desc, id
+	// desc), keyset-paginated, each with its send totals.
+	ListBroadcasts(context.Context, *ListBroadcastsRequest) (*ListBroadcastsResponse, error)
+	GetBroadcast(context.Context, *GetBroadcastRequest) (*GetBroadcastResponse, error)
+	// CreateBroadcast starts a draft. content_json may be empty or a document
+	// still being written: content is validated when it is previewed, tested
+	// or scheduled, not while it is a draft.
+	CreateBroadcast(context.Context, *CreateBroadcastRequest) (*CreateBroadcastResponse, error)
+	// UpdateBroadcast replaces a draft's fields. Any other status is
+	// FailedPrecondition: cancel a scheduled broadcast to edit it.
+	UpdateBroadcast(context.Context, *UpdateBroadcastRequest) (*UpdateBroadcastResponse, error)
+	// DeleteBroadcast deletes a draft. Any other status is FailedPrecondition.
+	DeleteBroadcast(context.Context, *DeleteBroadcastRequest) (*DeleteBroadcastResponse, error)
+	// RenderBroadcastPreview renders a broadcast as one contact gets it, with
+	// the renderer the real send uses. An invalid document is InvalidArgument
+	// naming the block.
+	RenderBroadcastPreview(context.Context, *RenderBroadcastPreviewRequest) (*RenderBroadcastPreviewResponse, error)
+	// ReviewBroadcast runs the checks ScheduleBroadcast runs, without
+	// scheduling, and counts who the audience reaches.
+	ReviewBroadcast(context.Context, *ReviewBroadcastRequest) (*ReviewBroadcastResponse, error)
+	// SendBroadcastTest queues the saved broadcast to up to five addresses.
+	// Test sends skip the topic and confirmation gates, are logged without the
+	// broadcast, and never count in its report.
+	SendBroadcastTest(context.Context, *SendBroadcastTestRequest) (*SendBroadcastTestResponse, error)
+	// ScheduleBroadcast runs the checks and, when none is an error, schedules
+	// the draft for send_at (unset is now). A failed check is
+	// FailedPrecondition naming it. The content is frozen from here on.
+	ScheduleBroadcast(context.Context, *ScheduleBroadcastRequest) (*ScheduleBroadcastResponse, error)
+	// CancelBroadcast returns a scheduled broadcast to draft before it starts.
+	// Any other status is FailedPrecondition.
+	CancelBroadcast(context.Context, *CancelBroadcastRequest) (*CancelBroadcastResponse, error)
+	// StopBroadcast stops a scheduled or sending broadcast: the emails not yet
+	// sent are skipped, and people who already got it keep it.
+	StopBroadcast(context.Context, *StopBroadcastRequest) (*StopBroadcastResponse, error)
+	// GetBroadcastReport is what a started broadcast did, counted from its
+	// email log. Test sends are not counted.
+	GetBroadcastReport(context.Context, *GetBroadcastReportRequest) (*GetBroadcastReportResponse, error)
+	// ListBroadcastRecipients lists a broadcast's emails, newest first,
+	// keyset-paginated.
+	ListBroadcastRecipients(context.Context, *ListBroadcastRecipientsRequest) (*ListBroadcastRecipientsResponse, error)
+	// ListSentEmails lists marketing email from broadcasts across every
+	// workspace, contacts with no workspace included, newest first,
+	// keyset-paginated.
+	ListSentEmails(context.Context, *ListSentEmailsRequest) (*ListSentEmailsResponse, error)
+	// GetSentEmail returns one email the Sent log lists, with its body and
+	// timeline, as EmailAdminService.GetTenantEmail does for a workspace.
+	GetSentEmail(context.Context, *GetSentEmailRequest) (*GetSentEmailResponse, error)
+	// UploadEmailImage stores a PNG, JPG or GIF of up to 5 MB on the public,
+	// permanent image host and adds it to the library; an image wider than
+	// 1200 px is scaled down (a GIF is kept as it is). The same bytes return
+	// the image already stored. A request can be larger than gRPC's default
+	// 4 MiB message limit: see PrepareImport.
+	UploadEmailImage(context.Context, *UploadEmailImageRequest) (*UploadEmailImageResponse, error)
+	// ListEmailImages returns the library newest first, keyset-paginated.
+	ListEmailImages(context.Context, *ListEmailImagesRequest) (*ListEmailImagesResponse, error)
+	// Saved blocks are groups of blocks the team reuses. Inserting one copies
+	// its blocks into the document, so editing it later changes no email.
+	ListSavedBlocks(context.Context, *ListSavedBlocksRequest) (*ListSavedBlocksResponse, error)
+	CreateSavedBlock(context.Context, *CreateSavedBlockRequest) (*CreateSavedBlockResponse, error)
+	UpdateSavedBlock(context.Context, *UpdateSavedBlockRequest) (*UpdateSavedBlockResponse, error)
+	DeleteSavedBlock(context.Context, *DeleteSavedBlockRequest) (*DeleteSavedBlockResponse, error)
+	// ListReleases returns the published English releases of the website
+	// changelog, newest first.
+	ListReleases(context.Context, *ListReleasesRequest) (*ListReleasesResponse, error)
+	// CreateBroadcastFromRelease builds a draft from a published release: a
+	// heading, the summary, the cover, a release item per highlight, the fixes
+	// and a button to the release page. NotFound when no such release is
+	// published.
+	CreateBroadcastFromRelease(context.Context, *CreateBroadcastFromReleaseRequest) (*CreateBroadcastFromReleaseResponse, error)
 	// Journeys: see journeys.proto.
 	//
 	// ListJourneys returns journeys newest first, each with its totals.
@@ -647,6 +1038,75 @@ func (UnimplementedMarketingAdminServiceServer) ReviewImport(context.Context, *R
 }
 func (UnimplementedMarketingAdminServiceServer) CommitImport(context.Context, *CommitImportRequest) (*CommitImportResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CommitImport not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListBroadcasts(context.Context, *ListBroadcastsRequest) (*ListBroadcastsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBroadcasts not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) GetBroadcast(context.Context, *GetBroadcastRequest) (*GetBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) CreateBroadcast(context.Context, *CreateBroadcastRequest) (*CreateBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) UpdateBroadcast(context.Context, *UpdateBroadcastRequest) (*UpdateBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) DeleteBroadcast(context.Context, *DeleteBroadcastRequest) (*DeleteBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) RenderBroadcastPreview(context.Context, *RenderBroadcastPreviewRequest) (*RenderBroadcastPreviewResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenderBroadcastPreview not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ReviewBroadcast(context.Context, *ReviewBroadcastRequest) (*ReviewBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReviewBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) SendBroadcastTest(context.Context, *SendBroadcastTestRequest) (*SendBroadcastTestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SendBroadcastTest not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ScheduleBroadcast(context.Context, *ScheduleBroadcastRequest) (*ScheduleBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ScheduleBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) CancelBroadcast(context.Context, *CancelBroadcastRequest) (*CancelBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) StopBroadcast(context.Context, *StopBroadcastRequest) (*StopBroadcastResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopBroadcast not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) GetBroadcastReport(context.Context, *GetBroadcastReportRequest) (*GetBroadcastReportResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBroadcastReport not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListBroadcastRecipients(context.Context, *ListBroadcastRecipientsRequest) (*ListBroadcastRecipientsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBroadcastRecipients not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListSentEmails(context.Context, *ListSentEmailsRequest) (*ListSentEmailsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSentEmails not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) GetSentEmail(context.Context, *GetSentEmailRequest) (*GetSentEmailResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSentEmail not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) UploadEmailImage(context.Context, *UploadEmailImageRequest) (*UploadEmailImageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UploadEmailImage not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListEmailImages(context.Context, *ListEmailImagesRequest) (*ListEmailImagesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEmailImages not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListSavedBlocks(context.Context, *ListSavedBlocksRequest) (*ListSavedBlocksResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSavedBlocks not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) CreateSavedBlock(context.Context, *CreateSavedBlockRequest) (*CreateSavedBlockResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateSavedBlock not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) UpdateSavedBlock(context.Context, *UpdateSavedBlockRequest) (*UpdateSavedBlockResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSavedBlock not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) DeleteSavedBlock(context.Context, *DeleteSavedBlockRequest) (*DeleteSavedBlockResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteSavedBlock not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) ListReleases(context.Context, *ListReleasesRequest) (*ListReleasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListReleases not implemented")
+}
+func (UnimplementedMarketingAdminServiceServer) CreateBroadcastFromRelease(context.Context, *CreateBroadcastFromReleaseRequest) (*CreateBroadcastFromReleaseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateBroadcastFromRelease not implemented")
 }
 func (UnimplementedMarketingAdminServiceServer) ListJourneys(context.Context, *ListJourneysRequest) (*ListJourneysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListJourneys not implemented")
@@ -1104,6 +1564,420 @@ func _MarketingAdminService_CommitImport_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MarketingAdminService_ListBroadcasts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBroadcastsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListBroadcasts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListBroadcasts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListBroadcasts(ctx, req.(*ListBroadcastsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_GetBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).GetBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_GetBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).GetBroadcast(ctx, req.(*GetBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_CreateBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).CreateBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_CreateBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).CreateBroadcast(ctx, req.(*CreateBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_UpdateBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).UpdateBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_UpdateBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).UpdateBroadcast(ctx, req.(*UpdateBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_DeleteBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).DeleteBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_DeleteBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).DeleteBroadcast(ctx, req.(*DeleteBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_RenderBroadcastPreview_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenderBroadcastPreviewRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).RenderBroadcastPreview(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_RenderBroadcastPreview_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).RenderBroadcastPreview(ctx, req.(*RenderBroadcastPreviewRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ReviewBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReviewBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ReviewBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ReviewBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ReviewBroadcast(ctx, req.(*ReviewBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_SendBroadcastTest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SendBroadcastTestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).SendBroadcastTest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_SendBroadcastTest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).SendBroadcastTest(ctx, req.(*SendBroadcastTestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ScheduleBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScheduleBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ScheduleBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ScheduleBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ScheduleBroadcast(ctx, req.(*ScheduleBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_CancelBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).CancelBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_CancelBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).CancelBroadcast(ctx, req.(*CancelBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_StopBroadcast_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopBroadcastRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).StopBroadcast(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_StopBroadcast_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).StopBroadcast(ctx, req.(*StopBroadcastRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_GetBroadcastReport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBroadcastReportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).GetBroadcastReport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_GetBroadcastReport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).GetBroadcastReport(ctx, req.(*GetBroadcastReportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListBroadcastRecipients_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBroadcastRecipientsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListBroadcastRecipients(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListBroadcastRecipients_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListBroadcastRecipients(ctx, req.(*ListBroadcastRecipientsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListSentEmails_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSentEmailsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListSentEmails(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListSentEmails_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListSentEmails(ctx, req.(*ListSentEmailsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_GetSentEmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSentEmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).GetSentEmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_GetSentEmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).GetSentEmail(ctx, req.(*GetSentEmailRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_UploadEmailImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UploadEmailImageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).UploadEmailImage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_UploadEmailImage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).UploadEmailImage(ctx, req.(*UploadEmailImageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListEmailImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEmailImagesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListEmailImages(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListEmailImages_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListEmailImages(ctx, req.(*ListEmailImagesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListSavedBlocks_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSavedBlocksRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListSavedBlocks(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListSavedBlocks_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListSavedBlocks(ctx, req.(*ListSavedBlocksRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_CreateSavedBlock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSavedBlockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).CreateSavedBlock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_CreateSavedBlock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).CreateSavedBlock(ctx, req.(*CreateSavedBlockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_UpdateSavedBlock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSavedBlockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).UpdateSavedBlock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_UpdateSavedBlock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).UpdateSavedBlock(ctx, req.(*UpdateSavedBlockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_DeleteSavedBlock_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSavedBlockRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).DeleteSavedBlock(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_DeleteSavedBlock_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).DeleteSavedBlock(ctx, req.(*DeleteSavedBlockRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_ListReleases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListReleasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).ListReleases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_ListReleases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).ListReleases(ctx, req.(*ListReleasesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketingAdminService_CreateBroadcastFromRelease_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateBroadcastFromReleaseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketingAdminServiceServer).CreateBroadcastFromRelease(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketingAdminService_CreateBroadcastFromRelease_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketingAdminServiceServer).CreateBroadcastFromRelease(ctx, req.(*CreateBroadcastFromReleaseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MarketingAdminService_ListJourneys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListJourneysRequest)
 	if err := dec(in); err != nil {
@@ -1328,6 +2202,98 @@ var MarketingAdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CommitImport",
 			Handler:    _MarketingAdminService_CommitImport_Handler,
+		},
+		{
+			MethodName: "ListBroadcasts",
+			Handler:    _MarketingAdminService_ListBroadcasts_Handler,
+		},
+		{
+			MethodName: "GetBroadcast",
+			Handler:    _MarketingAdminService_GetBroadcast_Handler,
+		},
+		{
+			MethodName: "CreateBroadcast",
+			Handler:    _MarketingAdminService_CreateBroadcast_Handler,
+		},
+		{
+			MethodName: "UpdateBroadcast",
+			Handler:    _MarketingAdminService_UpdateBroadcast_Handler,
+		},
+		{
+			MethodName: "DeleteBroadcast",
+			Handler:    _MarketingAdminService_DeleteBroadcast_Handler,
+		},
+		{
+			MethodName: "RenderBroadcastPreview",
+			Handler:    _MarketingAdminService_RenderBroadcastPreview_Handler,
+		},
+		{
+			MethodName: "ReviewBroadcast",
+			Handler:    _MarketingAdminService_ReviewBroadcast_Handler,
+		},
+		{
+			MethodName: "SendBroadcastTest",
+			Handler:    _MarketingAdminService_SendBroadcastTest_Handler,
+		},
+		{
+			MethodName: "ScheduleBroadcast",
+			Handler:    _MarketingAdminService_ScheduleBroadcast_Handler,
+		},
+		{
+			MethodName: "CancelBroadcast",
+			Handler:    _MarketingAdminService_CancelBroadcast_Handler,
+		},
+		{
+			MethodName: "StopBroadcast",
+			Handler:    _MarketingAdminService_StopBroadcast_Handler,
+		},
+		{
+			MethodName: "GetBroadcastReport",
+			Handler:    _MarketingAdminService_GetBroadcastReport_Handler,
+		},
+		{
+			MethodName: "ListBroadcastRecipients",
+			Handler:    _MarketingAdminService_ListBroadcastRecipients_Handler,
+		},
+		{
+			MethodName: "ListSentEmails",
+			Handler:    _MarketingAdminService_ListSentEmails_Handler,
+		},
+		{
+			MethodName: "GetSentEmail",
+			Handler:    _MarketingAdminService_GetSentEmail_Handler,
+		},
+		{
+			MethodName: "UploadEmailImage",
+			Handler:    _MarketingAdminService_UploadEmailImage_Handler,
+		},
+		{
+			MethodName: "ListEmailImages",
+			Handler:    _MarketingAdminService_ListEmailImages_Handler,
+		},
+		{
+			MethodName: "ListSavedBlocks",
+			Handler:    _MarketingAdminService_ListSavedBlocks_Handler,
+		},
+		{
+			MethodName: "CreateSavedBlock",
+			Handler:    _MarketingAdminService_CreateSavedBlock_Handler,
+		},
+		{
+			MethodName: "UpdateSavedBlock",
+			Handler:    _MarketingAdminService_UpdateSavedBlock_Handler,
+		},
+		{
+			MethodName: "DeleteSavedBlock",
+			Handler:    _MarketingAdminService_DeleteSavedBlock_Handler,
+		},
+		{
+			MethodName: "ListReleases",
+			Handler:    _MarketingAdminService_ListReleases_Handler,
+		},
+		{
+			MethodName: "CreateBroadcastFromRelease",
+			Handler:    _MarketingAdminService_CreateBroadcastFromRelease_Handler,
 		},
 		{
 			MethodName: "ListJourneys",
