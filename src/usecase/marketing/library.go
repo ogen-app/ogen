@@ -29,6 +29,10 @@ import (
 const (
 	maxImageBytes = 5 << 20
 	maxImageWidth = 1200
+	// The decoded size an upload may have: a 40-megapixel image decodes to
+	// 160 MB of RGBA.
+	maxImageSide   = 10_000
+	maxImagePixels = 40_000_000
 )
 
 // ErrImageHostOff means no public image host is configured
@@ -79,7 +83,7 @@ func (l *Library) UploadImage(ctx context.Context, data []byte, alt, actor strin
 	}
 	out, width, height, err := scaleDown(data, contentType)
 	if err != nil {
-		return nil, fmt.Errorf("%w: the image can't be read: %s", ErrInvalid, err.Error())
+		return nil, fmt.Errorf("%w: the image can't be used: %s", ErrInvalid, err.Error())
 	}
 	key := "email/" + sha + ext
 	if _, err := l.store.Upload(ctx, key, bytes.NewReader(out), int64(len(out)), contentType); err != nil {
@@ -106,6 +110,11 @@ func scaleDown(data []byte, contentType string) ([]byte, int, int, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0, err
+	}
+	// A small, highly compressed file can decode to gigabytes: refuse its
+	// size before decoding it.
+	if cfg.Width > maxImageSide || cfg.Height > maxImageSide || cfg.Width*cfg.Height > maxImagePixels {
+		return nil, 0, 0, fmt.Errorf("%d×%d px is too large; at most %d px a side and %d megapixels", cfg.Width, cfg.Height, maxImageSide, maxImagePixels/1_000_000)
 	}
 	if contentType == "image/gif" || cfg.Width <= maxImageWidth {
 		return data, cfg.Width, cfg.Height, nil
