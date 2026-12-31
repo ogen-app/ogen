@@ -176,24 +176,10 @@ func (s *Broadcasts) Delete(ctx context.Context, id string) error {
 }
 
 // Schedule runs the checks and schedules the draft for at (zero is now).
-// ErrNotReady wraps the first blocking check.
+// The checks run on the draft as locked for the change, so a save made
+// meanwhile is either reviewed or waits until the broadcast is scheduled
+// and then can't change it. ErrNotReady wraps the first blocking check.
 func (s *Broadcasts) Schedule(ctx context.Context, id string, at time.Time, actor string) (*models.EmailBroadcast, []Check, error) {
-	b, err := s.d.Repo.Get(ctx, id)
-	if err != nil {
-		return nil, nil, err
-	}
-	if !b.Editable() {
-		return nil, nil, repository.ErrBroadcastState
-	}
-	review, err := s.review(ctx, b)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, c := range review.Checks {
-		if c.Level == CheckError {
-			return nil, review.Checks, fmt.Errorf("%w: %s", ErrNotReady, c.Message)
-		}
-	}
 	if now := s.d.Now(); at.Before(now) {
 		at = now
 	}
@@ -201,10 +187,27 @@ func (s *Broadcasts) Schedule(ctx context.Context, id string, at time.Time, acto
 	if err != nil {
 		return nil, nil, err
 	}
-	out, err := s.d.Repo.Schedule(ctx, id, runID, actor, at, func(ctx context.Context, tx *sql.Tx) error {
+	var checks []Check
+	check := func(ctx context.Context, b *models.EmailBroadcast) error {
+		review, err := s.review(ctx, b)
+		if err != nil {
+			return err
+		}
+		checks = review.Checks
+		for _, c := range checks {
+			if c.Level == CheckError {
+				return fmt.Errorf("%w: %s", ErrNotReady, c.Message)
+			}
+		}
+		return nil
+	}
+	out, err := s.d.Repo.Schedule(ctx, id, runID, actor, at, check, func(ctx context.Context, tx *sql.Tx) error {
 		return s.d.Jobs.EnqueueBroadcastDispatchTx(ctx, tx, queues.BroadcastDispatchTask{BroadcastID: id, RunID: runID}, at)
 	})
-	return out, review.Checks, err
+	if err != nil {
+		return nil, checks, err
+	}
+	return out, checks, nil
 }
 
 // Cancel returns a scheduled broadcast to draft before it starts. A dispatch
