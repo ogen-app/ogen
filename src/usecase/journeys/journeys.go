@@ -103,8 +103,10 @@ func (s *Service) job(j *models.EmailJourney, step *models.JourneyStep, userID, 
 }
 
 // Advance schedules the step after ref's in the journey's current version,
-// waiting from now. A journey no longer running, or one that ends at ref's
-// step, schedules nothing. A step scheduled twice is queued once.
+// waiting from now. Steps the person already has (a reorder can put one
+// after ref's) are passed over. A journey no longer running, or one that
+// ends at ref's step, schedules nothing. A step scheduled twice is queued
+// once.
 func (s *Service) Advance(ctx context.Context, ref models.JourneyStepRef) error {
 	j, err := s.d.Journeys.Get(ctx, ref.JourneyID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -116,29 +118,23 @@ func (s *Service) Advance(ctx context.Context, ref models.JourneyStepRef) error 
 	if !j.Status.Running() {
 		return nil
 	}
-	next := j.NextStep(ref.StepUID)
-	if next == nil {
-		return nil
+	next, err := s.nextUnsettled(ctx, j, ref)
+	if err != nil || next == nil {
+		return err
 	}
 	return s.d.Steps.EnqueueJourneyStep(ctx, s.job(j, next, ref.UserID, ref.TenantID, s.now()))
 }
 
-// CurrentStep returns ref's step in the journey's current version, or nil
-// when the journey or the step is gone.
-func (s *Service) CurrentStep(ctx context.Context, ref models.JourneyStepRef) (*models.JourneyStep, error) {
-	j, err := s.d.Journeys.Get(ctx, ref.JourneyID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	cur := j.Current()
-	if cur == nil {
-		return nil, nil
-	}
-	if i := cur.StepIndex(ref.StepUID); i >= 0 {
-		return &cur.Steps[i], nil
+// nextUnsettled is the first step after ref's the person has no log row for.
+func (s *Service) nextUnsettled(ctx context.Context, j *models.EmailJourney, ref models.JourneyStepRef) (*models.JourneyStep, error) {
+	for next := j.NextStep(ref.StepUID); next != nil; next = j.NextStep(next.UID) {
+		prior, err := s.d.Logs.GetByIdempotencyKey(ctx, models.JourneyIdempotencyKey(j.ID, next.UID, ref.UserID))
+		if err != nil {
+			return nil, err
+		}
+		if prior == nil {
+			return next, nil
+		}
 	}
 	return nil, nil
 }
@@ -162,7 +158,7 @@ func (s *Service) Due(ctx context.Context, ref models.JourneyStepRef, toEmail st
 		return models.JourneyDue{}, err
 	}
 	if prior != nil {
-		return models.JourneyDue{Action: models.JourneySettle, Advance: stepRan(prior.Status)}, nil
+		return models.JourneyDue{Action: models.JourneySettle, Advance: prior.Status.JourneyStepRan()}, nil
 	}
 
 	j, err := s.d.Journeys.Get(ctx, ref.JourneyID)
@@ -211,20 +207,6 @@ func (s *Service) Due(ctx context.Context, ref models.JourneyStepRef, toEmail st
 
 func settle(status models.EmailLogStatus, advance bool, reason string) models.JourneyDue {
 	return models.JourneyDue{Action: models.JourneySettle, Status: status, Advance: advance, Reason: reason}
-}
-
-// stepRan reports whether a step settled with status had its turn, so the
-// journey goes on after it. A step that ended the journey, or that a
-// person-level gate skipped, did not.
-func stepRan(status models.EmailLogStatus) bool {
-	switch status {
-	case models.EmailLogSent, models.EmailLogDelivered, models.EmailLogOpened, models.EmailLogClicked,
-		models.EmailLogBounced, models.EmailLogComplained, models.EmailLogFailed, models.EmailLogSkippedDisabled,
-		models.EmailLogSkippedRule, models.EmailLogSkippedStepRemoved:
-		return true
-	default:
-		return false
-	}
 }
 
 // exit returns why the journey ends here for the person, or "" when it

@@ -75,6 +75,21 @@ func (s EmailLogStatus) Rank() int {
 	}
 }
 
+// JourneyStepRan reports whether a journey step settled with this status had
+// its turn, so the journey goes on after it: it was sent (whatever became of
+// it), failed, found sending disabled, was skipped by a rule, or was removed.
+// A step that ended the journey, or that a gate on the person skipped, did
+// not.
+func (s EmailLogStatus) JourneyStepRan() bool {
+	switch s {
+	case EmailLogSent, EmailLogDelivered, EmailLogOpened, EmailLogClicked, EmailLogBounced, EmailLogComplained,
+		EmailLogFailed, EmailLogSkippedDisabled, EmailLogSkippedRule, EmailLogSkippedStepRemoved:
+		return true
+	default:
+		return false
+	}
+}
+
 // ProviderResend is the only mail provider today. Recorded on every
 // row so a future second provider stays distinguishable in the audit trail.
 const ProviderResend = "resend"

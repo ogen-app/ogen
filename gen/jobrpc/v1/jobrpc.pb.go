@@ -432,8 +432,15 @@ type EmailMessage struct {
 	Headers map[string]string `protobuf:"bytes,7,rep,name=headers,proto3" json:"headers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Passed to the provider so a retried send never delivers twice.
 	IdempotencyKey string `protobuf:"bytes,8,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// What ogen sent, for its outcome log: the template, "transactional" or
+	// "marketing", and the email topic. They can differ from the job's args,
+	// e.g. for a journey step changed since it was scheduled. river-service
+	// passes them back in RecordEmailOutcome unchanged.
+	TemplateKey   string `protobuf:"bytes,9,opt,name=template_key,json=templateKey,proto3" json:"template_key,omitempty"`
+	EmailKind     string `protobuf:"bytes,10,opt,name=email_kind,json=emailKind,proto3" json:"email_kind,omitempty"`
+	Topic         string `protobuf:"bytes,11,opt,name=topic,proto3" json:"topic,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EmailMessage) Reset() {
@@ -518,6 +525,27 @@ func (x *EmailMessage) GetHeaders() map[string]string {
 func (x *EmailMessage) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *EmailMessage) GetTemplateKey() string {
+	if x != nil {
+		return x.TemplateKey
+	}
+	return ""
+}
+
+func (x *EmailMessage) GetEmailKind() string {
+	if x != nil {
+		return x.EmailKind
+	}
+	return ""
+}
+
+func (x *EmailMessage) GetTopic() string {
+	if x != nil {
+		return x.Topic
 	}
 	return ""
 }
@@ -1751,7 +1779,7 @@ const file_jobrpc_v1_jobrpc_proto_rawDesc = "" +
 	"\x04send\x18\x01 \x01(\v2\x17.jobrpc.v1.EmailMessageH\x00R\x04send\x123\n" +
 	"\asettled\x18\x02 \x01(\v2\x17.jobrpc.v1.EmailSettledH\x00R\asettled\x12-\n" +
 	"\x05defer\x18\x03 \x01(\v2\x15.jobrpc.v1.EmailDeferH\x00R\x05deferB\b\n" +
-	"\x06result\"\xb4\x02\n" +
+	"\x06result\"\x8c\x03\n" +
 	"\fEmailMessage\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x19\n" +
 	"\breply_to\x18\x02 \x01(\tR\areplyTo\x12\x0e\n" +
@@ -1760,7 +1788,12 @@ const file_jobrpc_v1_jobrpc_proto_rawDesc = "" +
 	"\x04html\x18\x05 \x01(\tR\x04html\x12\x12\n" +
 	"\x04text\x18\x06 \x01(\tR\x04text\x12>\n" +
 	"\aheaders\x18\a \x03(\v2$.jobrpc.v1.EmailMessage.HeadersEntryR\aheaders\x12'\n" +
-	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\x1a:\n" +
+	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\x12!\n" +
+	"\ftemplate_key\x18\t \x01(\tR\vtemplateKey\x12\x1d\n" +
+	"\n" +
+	"email_kind\x18\n" +
+	" \x01(\tR\temailKind\x12\x14\n" +
+	"\x05topic\x18\v \x01(\tR\x05topic\x1a:\n" +
 	"\fHeadersEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"&\n" +

@@ -14,6 +14,7 @@ import (
 	"github.com/ogen-app/ogen/src/domain/models"
 	"github.com/ogen-app/ogen/src/infra/email"
 	"github.com/ogen-app/ogen/src/infra/email/templates"
+	"github.com/ogen-app/ogen/src/infra/repository"
 	"github.com/ogen-app/ogen/src/kernel/activity"
 	"github.com/ogen-app/ogen/src/kernel/logging"
 	"github.com/ogen-app/ogen/src/kernel/tenantctx"
@@ -141,18 +142,38 @@ func (p *SendEmailProcessor) Prepare(ctx context.Context, t SendEmailTask) (*Pre
 // retry records nothing twice.
 func (p *SendEmailProcessor) RecordOutcome(ctx context.Context, prep *PreparedEmail, status models.EmailLogStatus, providerMsgID, errMsg string) error {
 	ctx = tenantctx.With(ctx, prep.Log.TenantID)
-	if prep.Log.JourneyID != "" && p.Deps.Journeys != nil {
-		p.labelJourneyLog(ctx, &prep.Log)
-	}
 	p.fillContact(ctx, &prep.Log)
-	id := p.writeLog(ctx, prep.Log, status, providerMsgID, errMsg)
+	id, err := p.finish(ctx, prep.Log, status, providerMsgID, errMsg)
 	if status == models.EmailLogSent || status == models.EmailLogFailed {
 		p.writeBody(ctx, id, prep.Rendered, prep.Message.From, prep.Message.ReplyTo)
 	}
-	if prep.Log.JourneyID == "" || p.Deps.Journeys == nil {
-		return nil
+	return err
+}
+
+// finish logs a terminal outcome, returning the log row's id ("" when none
+// was written). Plain mail logs best-effort. A journey email's row decides
+// whether the person is still waiting and whether a retry may send again, so
+// its write must stick: a failure is returned for the job to retry, and a row
+// a previous attempt wrote counts as written. Once a journey step has had its
+// turn, the next step is scheduled.
+func (p *SendEmailProcessor) finish(ctx context.Context, base models.EmailLog, status models.EmailLogStatus, providerMsgID, errMsg string) (string, error) {
+	id, err := p.writeLog(ctx, base, status, providerMsgID, errMsg)
+	if base.JourneyID == "" || p.Deps.Journeys == nil {
+		return id, nil
 	}
-	return p.Deps.Journeys.Advance(ctx, journeyRef(prep.Log))
+	if err != nil {
+		return "", err
+	}
+	if status.JourneyStepRan() {
+		return id, p.Deps.Journeys.Advance(ctx, journeyRef(base))
+	}
+	return id, nil
+}
+
+// settle is finish for an outcome decided before any send.
+func (p *SendEmailProcessor) settle(ctx context.Context, base models.EmailLog, status models.EmailLogStatus, errMsg string) error {
+	_, err := p.finish(ctx, base, status, "", errMsg)
+	return err
 }
 
 func emailLogBase(t SendEmailTask, toEmail string) models.EmailLog {
@@ -227,25 +248,22 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 		return nil, err // transient (DB)
 	}
 	if suppressed {
-		p.writeLog(ctx, logBase, models.EmailLogSkippedSuppressed, "", "")
 		slog.InfoContext(ctx, "send_email skipped: suppressed", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "kind", string(t.EmailKind))
-		return nil, nil
+		return nil, p.settle(ctx, logBase, models.EmailLogSkippedSuppressed, "")
 	}
 	skip, err := p.contactGate(ctx, t, rcpt.email, &logBase)
 	if err != nil {
 		return nil, err // transient (DB)
 	}
 	if skip != "" {
-		p.writeLog(ctx, logBase, skip, "", "")
 		slog.InfoContext(ctx, "send_email skipped: "+string(skip), logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, "topic", logBase.Topic)
-		return nil, nil
+		return nil, p.settle(ctx, logBase, skip, "")
 	}
 
 	tmpl, err := dep.Templates.GetByKey(ctx, t.TemplateKey)
 	if errors.Is(err, sql.ErrNoRows) {
-		p.writeLog(ctx, logBase, models.EmailLogFailed, "", "template not found: "+t.TemplateKey)
 		slog.WarnContext(ctx, "send_email failed: template not found", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey)
-		return nil, nil // terminal
+		return nil, p.settle(ctx, logBase, models.EmailLogFailed, "template not found: "+t.TemplateKey) // terminal
 	}
 	if err != nil {
 		return nil, err // transient (DB)
@@ -256,18 +274,17 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 		return nil, err // transient (secret read)
 	}
 	if !ok {
-		p.writeLog(ctx, logBase, models.EmailLogFailed, "", "no link secret for unsubscribe")
 		slog.WarnContext(ctx, "send_email failed: no unsubscribe secret", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey)
-		return nil, nil // terminal
+		return nil, p.settle(ctx, logBase, models.EmailLogFailed, "no link secret for unsubscribe") // terminal
 	}
 
 	data := templateData(rcpt, dep.AppBaseURL, unsubURL, t.Vars)
 	if t.TemplateKey == templates.KeyContactConfirm {
-		if data.ConfirmURL, err = p.confirmURL(ctx, t.ContactID, rcpt.email); err != nil || data.ConfirmURL == "" {
-			if err == nil {
-				p.writeLog(ctx, logBase, models.EmailLogFailed, "", "no link secret or contact for the confirm link")
-			}
+		if data.ConfirmURL, err = p.confirmURL(ctx, t.ContactID, rcpt.email); err != nil {
 			return nil, err
+		}
+		if data.ConfirmURL == "" {
+			return nil, p.settle(ctx, logBase, models.EmailLogFailed, "no link secret or contact for the confirm link")
 		}
 	}
 	data.Report = t.Report
@@ -275,9 +292,8 @@ func (p *SendEmailProcessor) render(ctx context.Context, t SendEmailTask, rcpt e
 
 	rendered, err := templates.Render(tmpl, data)
 	if err != nil {
-		p.writeLog(ctx, logBase, models.EmailLogFailed, "", "render: "+err.Error())
 		slog.WarnContext(ctx, "send_email failed: render", logging.AttrComponent, sendEmailComponent, "template", t.TemplateKey, logging.AttrError, err)
-		return nil, nil // terminal
+		return nil, p.settle(ctx, logBase, models.EmailLogFailed, "render: "+err.Error()) // terminal
 	}
 	return &PreparedEmail{
 		Message: email.Message{
@@ -344,6 +360,8 @@ type emailRecipient struct {
 	name      string
 	email     string
 	workspace string
+	// gone is set, with ok false, when the recipient user no longer exists.
+	gone bool
 }
 
 // resolveRecipient re-resolves a user recipient fresh from users, so an email
@@ -362,7 +380,7 @@ func (p *SendEmailProcessor) resolveRecipient(ctx context.Context, t SendEmailTa
 	user, err := p.Deps.Users.GetByIDWithTenant(ctx, t.UserID)
 	if errors.Is(err, sql.ErrNoRows) {
 		slog.InfoContext(ctx, "send_email skipped: user gone", logging.AttrComponent, sendEmailComponent, "user", t.UserID)
-		return rcpt, false, nil
+		return emailRecipient{gone: true}, false, nil
 	}
 	if err != nil {
 		return rcpt, false, err // transient (DB)
@@ -471,20 +489,21 @@ func (p *SendEmailProcessor) handleSendErr(ctx context.Context, t SendEmailTask,
 	return p.RecordOutcome(ctx, prep, models.EmailLogFailed, "", err.Error())
 }
 
-// writeLog appends one email_logs row (best-effort). The mail decision is
-// already made by the time this runs, so a log failure — including a unique
-// violation from a prior attempt that already logged this idempotency key — is
-// warned and swallowed rather than failing the job (which would re-send).
+// writeLog appends one email_logs row. The mail decision is already made by
+// the time this runs. A row a prior attempt already wrote under this
+// idempotency key counts as written. Any other failure is warned and
+// returned; plain mail ignores it (failing the job would re-send), while a
+// journey email retries it (see finish).
 //
 // Because every terminal send outcome (sent / failed / skipped) funnels through
 // here — transient failures return earlier and are retried — this is also the
 // single point where the outcome is mirrored into the tenant activity log.
 //
-// Returns the inserted row id, or "" when no row was written (logs repo unwired,
+// Returns the row id, or "" when no row was written (logs repo unwired,
 // id-gen failure, or insert error). The id lets the caller persist the rendered
 // body against it; an empty id must NOT be used for that, since the
 // email_bodies FK references a committed email_logs row.
-func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog, status models.EmailLogStatus, providerMsgID, errMsg string) string {
+func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog, status models.EmailLogStatus, providerMsgID, errMsg string) (string, error) {
 	// Mirror the outcome into tenant_activity_events. The Recorder is
 	// nil-safe and resolves the tenant from ctx (set in Process), so this never
 	// blocks the send and is a no-op when analytics is disabled. Recorded
@@ -493,14 +512,14 @@ func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog,
 	p.recordActivity(ctx, base, status, providerMsgID, errMsg)
 
 	if p.Deps.Logs == nil {
-		return ""
+		return "", nil
 	}
 	row := base
 	if row.ID == "" {
 		id, err := models.NewID()
 		if err != nil {
 			slog.WarnContext(ctx, "email_log id gen failed", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
-			return ""
+			return "", err
 		}
 		row.ID = id
 	}
@@ -508,10 +527,13 @@ func (p *SendEmailProcessor) writeLog(ctx context.Context, base models.EmailLog,
 	row.ProviderMessageID = providerMsgID
 	row.Error = errMsg
 	if err := p.Deps.Logs.Insert(ctx, &row); err != nil {
-		slog.WarnContext(ctx, "email_log insert failed (best-effort)", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
-		return "" // no committed parent row → don't attempt the body write
+		if repository.IsDuplicateEmailLog(err) {
+			return row.ID, nil
+		}
+		slog.WarnContext(ctx, "email_log insert failed", logging.AttrComponent, sendEmailComponent, logging.AttrError, err)
+		return "", err // no committed parent row → don't attempt the body write
 	}
-	return row.ID
+	return row.ID, nil
 }
 
 // writeBody best-effort persists the rendered body against a just-written

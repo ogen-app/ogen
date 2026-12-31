@@ -55,6 +55,7 @@ func (e *emailJobs) PrepareEmail(ctx context.Context, req *jobrpcv1.PrepareEmail
 	return &jobrpcv1.PrepareEmailResponse{Result: &jobrpcv1.PrepareEmailResponse_Send{Send: &jobrpcv1.EmailMessage{
 		From: m.From, ReplyTo: m.ReplyTo, To: m.To, Subject: m.Subject, Html: m.HTML, Text: m.Text,
 		Headers: m.Headers, IdempotencyKey: m.IdempotencyKey,
+		TemplateKey: prep.Log.TemplateID, EmailKind: string(prep.Log.Kind), Topic: prep.Log.Topic,
 	}}}, nil
 }
 
@@ -90,7 +91,13 @@ func (e *emailJobs) RecordEmailOutcome(ctx context.Context, req *jobrpcv1.Record
 		// outcome to log against nobody.
 		return nil, status.Error(codes.InvalidArgument, "outcome has no recipient: send the prepared message")
 	}
-	if err := e.jobs.RecordOutcome(ctx, queues.NewPreparedEmail(t, msg), st, req.GetProviderMessageId(), req.GetError()); err != nil {
+	prep := queues.NewPreparedEmail(t, msg)
+	// The labels the message was prepared with win over the job's args: a
+	// journey step can have changed template since it was scheduled.
+	if m.GetTemplateKey() != "" {
+		prep.Log.TemplateID, prep.Log.Kind, prep.Log.Topic = m.GetTemplateKey(), models.EmailKind(m.GetEmailKind()), m.GetTopic()
+	}
+	if err := e.jobs.RecordOutcome(ctx, prep, st, req.GetProviderMessageId(), req.GetError()); err != nil {
 		slog.WarnContext(ctx, "record email outcome failed; river-service will retry", logging.AttrComponent, "jobrpc", logging.AttrError, err)
 		return nil, status.Error(codes.Unavailable, "record email outcome failed")
 	}

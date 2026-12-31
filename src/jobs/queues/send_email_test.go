@@ -133,9 +133,16 @@ func (f *fakeSuppRepo) RemoveMarketing(_ context.Context, email string) error {
 	return nil
 }
 
-type fakeEmailLogRepo struct{ rows []*models.EmailLog }
+type fakeEmailLogRepo struct {
+	rows []*models.EmailLog
+	// insertErr fails every Insert.
+	insertErr error
+}
 
 func (f *fakeEmailLogRepo) Insert(_ context.Context, l *models.EmailLog) error {
+	if f.insertErr != nil {
+		return f.insertErr
+	}
 	f.rows = append(f.rows, l)
 	return nil
 }

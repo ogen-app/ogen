@@ -2,6 +2,7 @@ package journeys_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 	"time"
@@ -418,6 +419,10 @@ func TestSaveJourneyVersionChecksSteps(t *testing.T) {
 		{{TemplateKey: "welcome", Skip: []models.JourneyRule{{Rule: models.RuleBillingStatusIn}}}},
 		{{UID: "a", TemplateKey: "welcome"}, {UID: "a", TemplateKey: "welcome"}},
 		{{UID: "a:b", TemplateKey: "welcome"}},
+		// Needs a reset link no journey step has.
+		{{TemplateKey: "password_reset"}},
+		// Marketing mail with no topic to unsubscribe from.
+		{{TemplateKey: "drip_day2"}},
 	} {
 		if _, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Steps: bad}); err == nil {
 			t.Errorf("saved %+v", bad)
@@ -435,5 +440,65 @@ func TestSaveJourneyVersionChecksSteps(t *testing.T) {
 	}
 	if _, err := h.svc.SaveVersion(ctx, journeys.SaveInput{ID: onboarding, Base: new(1), Steps: j.Current().Steps}); !errors.Is(err, repository.ErrJourneyVersionConflict) {
 		t.Fatalf("a stale save = %v", err)
+	}
+}
+
+// TestJourneyReorderPassesStepsAlreadySent checks a reorder that puts a step
+// the person already got after the one they wait for moves them past it, so
+// the journey doesn't stop there.
+func TestJourneyReorderPassesStepsAlreadySent(t *testing.T) {
+	h := newHarness(t)
+	t0 := h.now
+	h.enrol()
+	h.runDue("s-welcome", t0)
+	cur := h.journey().Current().Steps
+	// Day 2 is waiting; it now comes first, then welcome (sent), then day 5.
+	h.save([]models.JourneyStep{cur[1], cur[0], cur[2], cur[3]})
+	h.runDue("s-day2", t0.Add(2*day))
+	h.next("s-day5", t0.Add(5*day))
+}
+
+// TestJourneyFailuresAndGoneOwners checks a step that can't render still
+// moves the journey on, and an owner whose account is deleted leaves it and
+// stops counting as waiting.
+func TestJourneyFailuresAndGoneOwners(t *testing.T) {
+	h := newHarness(t)
+	t0 := h.now
+	h.enrol()
+	h.runDue("s-welcome", t0)
+	h.exec(`UPDATE email_templates SET html = '[[ .NoSuchField ]]' WHERE key = 'drip_day2'`)
+	if prep := h.runDue("s-day2", t0.Add(2*day)); prep != nil {
+		t.Fatalf("an unrenderable step prepared %+v", prep)
+	}
+	h.next("s-day5", t0.Add(5*day))
+
+	h.exec(`DELETE FROM users WHERE id = 'u1'`)
+	if prep := h.runDue("s-day5", t0.Add(5*day)); prep != nil {
+		t.Fatalf("a gone owner's step prepared %+v", prep)
+	}
+	if p := h.pending(); len(p) != 0 {
+		t.Fatalf("a gone owner still waits for %d steps", len(p))
+	}
+	h.wantLogged("s-welcome:sent", "s-day2:failed", "s-day5:left")
+	stats, err := h.repo.Stats(t.Context(), []string{onboarding})
+	if err != nil || stats[onboarding].Total().Waiting != 0 || stats[onboarding]["s-day5"].Left != 1 {
+		t.Fatalf("stats = %+v, %v", stats, err)
+	}
+}
+
+// TestJourneyStatusChangeChecksTheStatusItRead checks a status change made
+// against a status the journey has since left is refused, so an archived
+// journey can't be revived by a resume that read it paused.
+func TestJourneyStatusChangeChecksTheStatusItRead(t *testing.T) {
+	h := newHarness(t)
+	ctx := t.Context()
+	if _, err := h.repo.SetStatus(ctx, onboarding, models.JourneyPaused, models.JourneyLive); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a change from a status it isn't in = %v", err)
+	}
+	if j, err := h.repo.SetStatus(ctx, onboarding, models.JourneyLive, models.JourneyArchived); err != nil || j.Status != models.JourneyArchived {
+		t.Fatalf("archive = %+v, %v", j, err)
+	}
+	if _, err := h.repo.SetStatus(ctx, onboarding, models.JourneyPaused, models.JourneyLive); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("a resume that read the journey paused revived it after it was archived")
 	}
 }
