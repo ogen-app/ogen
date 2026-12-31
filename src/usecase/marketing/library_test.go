@@ -87,6 +87,8 @@ func TestUploadImage(t *testing.T) {
 	}
 
 	for name, data := range map[string][]byte{
+		// Under 5 MB on disk, but past the decoded size allowed.
+		"too wide": pngOf(t, maxImageSide+1, 1),
 		"svg":      []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
 		"too big":  make([]byte, maxImageBytes+1),
 		"no bytes": nil,
