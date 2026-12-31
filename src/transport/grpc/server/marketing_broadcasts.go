@@ -212,10 +212,7 @@ func (s *marketingAdminService) GetBroadcastReport(ctx context.Context, req *ema
 		Broadcast: b,
 		Funnel:    funnelProto(f),
 		Problems:  problemsProto(f),
-		NotSent: &emailv1.BroadcastNotSent{
-			TopicOff: int32(f.TopicOff), Suppressed: int32(f.Suppressed), Unconfirmed: int32(f.Unconfirmed),
-			Stopped: int32(f.Stopped), Failed: int32(f.Failed),
-		},
+		NotSent:   notSentProto(f, r.Broadcast.ReachAtSend),
 	}
 	for i, n := range r.Opens {
 		out.Opens = append(out.Opens, &emailv1.OpenBucket{Start: timestamppb.New(r.OpensFrom.Add(time.Duration(i) * 2 * time.Hour)), Opens: int32(n)})
@@ -529,6 +526,22 @@ func problemsProto(f repository.BroadcastFunnel) *emailv1.BroadcastProblems {
 		UnsubscribeRate: rate(f.Unsubscribed, f.Delivered), BounceRate: rate(f.Bounced, f.Delivered),
 		ComplaintRate: rate(f.Complained, f.Delivered),
 	}
+}
+
+// notSentProto counts who didn't get the broadcast, by reason: the contacts
+// the audience left out when the send started, which have no email log, and
+// the emails skipped or failed at send time.
+func notSentProto(f repository.BroadcastFunnel, leftOut *models.BroadcastReach) *emailv1.BroadcastNotSent {
+	out := &emailv1.BroadcastNotSent{
+		TopicOff: int32(f.TopicOff), Suppressed: int32(f.Suppressed), Unconfirmed: int32(f.Unconfirmed),
+		Stopped: int32(f.Stopped), Failed: int32(f.Failed),
+	}
+	if leftOut != nil {
+		out.TopicOff += int32(leftOut.TopicOff)
+		out.Suppressed += int32(leftOut.Suppressed)
+		out.Unconfirmed += int32(leftOut.Unconfirmed)
+	}
+	return out
 }
 
 // rate is n of total as a fraction; 0 when total is.
