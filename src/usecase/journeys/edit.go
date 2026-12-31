@@ -66,11 +66,15 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*models.EmailJour
 // SaveInput is a new version of a journey's steps.
 type SaveInput struct {
 	ID string
-	// Base is the version the edit started from; 0 skips the check.
-	Base              int
-	Steps             []models.JourneyStep
-	Name, Description string
-	Actor             string
+	// Base is the version the edit started from (0 before the first save);
+	// nil skips the check.
+	Base  *int
+	Steps []models.JourneyStep
+	// Name renames the journey when not empty. Description replaces the
+	// description when not nil; an empty one removes it.
+	Name        string
+	Description *string
+	Actor       string
 }
 
 // SaveVersion checks the steps and saves them as the journey's next version,
@@ -81,7 +85,11 @@ func (s *Service) SaveVersion(ctx context.Context, in SaveInput) (*models.EmailJ
 		return nil, err
 	}
 	v := models.JourneyVersion{CreatedAt: s.now(), CreatedBy: in.Actor, Steps: steps}
-	return s.d.Journeys.SaveVersion(ctx, in.ID, in.Base, v, strings.TrimSpace(in.Name), strings.TrimSpace(in.Description))
+	var desc *string
+	if in.Description != nil {
+		desc = new(strings.TrimSpace(*in.Description))
+	}
+	return s.d.Journeys.SaveVersion(ctx, in.ID, in.Base, v, strings.TrimSpace(in.Name), desc)
 }
 
 // SetStatus makes a journey live, pauses it or archives it. Going live needs

@@ -92,10 +92,11 @@ func (s *marketingAdminService) SaveJourneyVersion(ctx context.Context, req *ema
 	for _, st := range req.GetSteps() {
 		steps = append(steps, journeyStepModel(st))
 	}
-	j, err := s.d.Journeys.SaveVersion(ctx, journeys.SaveInput{
-		ID: req.GetId(), Base: int(req.GetBaseVersion()), Steps: steps,
-		Name: req.GetName(), Description: req.GetDescription(), Actor: req.GetActorEmail(),
-	})
+	in := journeys.SaveInput{ID: req.GetId(), Steps: steps, Name: req.GetName(), Description: req.Description, Actor: req.GetActorEmail()}
+	if req.BaseVersion != nil {
+		in.Base = new(int(req.GetBaseVersion()))
+	}
+	j, err := s.d.Journeys.SaveVersion(ctx, in)
 	if err != nil {
 		return nil, s.journeyErr(ctx, "save journey version", err)
 	}
