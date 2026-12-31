@@ -21,13 +21,6 @@ func (f *fakeJourneys) Due(context.Context, models.JourneyStepRef, string) (mode
 	return f.due, f.dueErr
 }
 
-func (f *fakeJourneys) CurrentStep(context.Context, models.JourneyStepRef) (*models.JourneyStep, error) {
-	if f.due.Step == nil {
-		return nil, nil
-	}
-	return f.due.Step, nil
-}
-
 func (f *fakeJourneys) Advance(_ context.Context, ref models.JourneyStepRef) error {
 	f.advanced = append(f.advanced, ref)
 	return f.advanceErr
@@ -84,15 +77,6 @@ func TestJourneyStepPrepare(t *testing.T) {
 	if err := p.RecordOutcome(ctx, prep, models.EmailLogSent, "msg", ""); err != nil || len(j.advanced) != 1 || j.advanced[0].StepUID != "s2" || j.advanced[0].UserID != "u1" {
 		t.Fatalf("record = %v, advanced %v", err, j.advanced)
 	}
-	// river-service reports the outcome with the args the step was
-	// scheduled with; the log names the step it sent.
-	remote := NewPreparedEmail(journeyTask(), prep.Message)
-	if err := p.RecordOutcome(ctx, remote, models.EmailLogSent, "msg", ""); err != nil {
-		t.Fatal(err)
-	}
-	if l := remote.Log; l.TemplateID != "drip_day2" || l.Kind != models.EmailKindMarketing || l.Topic != models.TopicTipsOnboarding {
-		t.Fatalf("remote outcome log = %+v", l)
-	}
 	j.advanceErr = errors.New("outbox down")
 	if err := p.RecordOutcome(ctx, prep, models.EmailLogSent, "msg", ""); err == nil {
 		t.Fatal("a failed advance after a send was not reported")
@@ -108,5 +92,42 @@ func TestJourneyStepPrepare(t *testing.T) {
 	}
 	if err := p.RecordOutcome(ctx, prep, models.EmailLogSent, "msg2", ""); err != nil || len(j.advanced) != 0 {
 		t.Fatalf("plain record = %v, advanced %v", err, j.advanced)
+	}
+}
+
+// TestJourneyStepTerminalOutcomes checks a journey step that fails before any
+// send still moves the journey on, a step whose recipient is gone ends it, and
+// a journey step's log write that fails is retried while plain mail's isn't.
+func TestJourneyStepTerminalOutcomes(t *testing.T) {
+	ctx := t.Context()
+	logs := &fakeEmailLogRepo{}
+	p := newProcessor(nil, newFakeSuppRepo(), logs, "<p>[[ .Name ]]</p>")
+	j := &fakeJourneys{due: models.JourneyDue{Action: models.JourneySend, Step: &models.JourneyStep{UID: "s2", TemplateKey: "missing"}}}
+	p.Deps.Journeys = j
+
+	if prep, err := p.Prepare(ctx, journeyTask()); prep != nil || err != nil {
+		t.Fatalf("missing template = %+v, %v", prep, err)
+	}
+	if l := logs.rows[0]; l.Status != models.EmailLogFailed || l.TemplateID != "missing" || len(j.advanced) != 1 {
+		t.Fatalf("failed step = %+v, advanced %v", l, j.advanced)
+	}
+
+	gone := journeyTask()
+	gone.UserID, gone.IdempotencyKey = "u-gone", "journey:j1:s2:u-gone"
+	if prep, err := p.Prepare(ctx, gone); prep != nil || err != nil {
+		t.Fatalf("gone recipient = %+v, %v", prep, err)
+	}
+	if l := logs.rows[1]; l.Status != models.EmailLogLeft || l.UserID != "" || l.IdempotencyKey != gone.IdempotencyKey || len(j.advanced) != 1 {
+		t.Fatalf("gone step = %+v, advanced %v", l, j.advanced)
+	}
+
+	logs.insertErr = errors.New("db down")
+	if _, err := p.Prepare(ctx, journeyTask()); err == nil {
+		t.Fatal("a journey step's failed log write was not retried")
+	}
+	plain := journeyTask()
+	plain.JourneyID, plain.JourneyStep, plain.IdempotencyKey, plain.TemplateKey = "", "", "x:u1", "missing"
+	if _, err := p.Prepare(ctx, plain); err != nil {
+		t.Fatalf("plain mail's failed log write = %v, want it swallowed", err)
 	}
 }

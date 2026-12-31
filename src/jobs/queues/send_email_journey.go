@@ -19,9 +19,6 @@ type JourneySteps interface {
 	// Advance schedules the step after ref's, if the journey has one and is
 	// still running. Scheduling a step twice queues it once.
 	Advance(ctx context.Context, ref models.JourneyStepRef) error
-	// CurrentStep returns ref's step in the journey's current version, or
-	// nil when it has none.
-	CurrentStep(ctx context.Context, ref models.JourneyStepRef) (*models.JourneyStep, error)
 }
 
 func journeyRef(l models.EmailLog) models.JourneyStepRef {
@@ -35,6 +32,14 @@ func journeyRef(l models.EmailLog) models.JourneyStepRef {
 // template, topic and kind.
 func (p *SendEmailProcessor) prepareJourneyStep(ctx context.Context, t SendEmailTask, skipWhenDisabled bool) (*PreparedEmail, error) {
 	rcpt, ok, err := p.resolveRecipient(ctx, t)
+	if rcpt.gone {
+		// The person's account is gone: their journey ends here. The row
+		// can't name the deleted user, but its key stops the step counting
+		// as waiting.
+		gone := emailLogBase(t, "")
+		gone.UserID = ""
+		return nil, p.settle(ctx, gone, models.EmailLogLeft, "recipient gone")
+	}
 	if !ok {
 		return nil, err
 	}
@@ -48,9 +53,9 @@ func (p *SendEmailProcessor) prepareJourneyStep(ctx context.Context, t SendEmail
 		return &PreparedEmail{Log: base, Defer: due.After, DeferReason: due.Reason}, nil
 	case models.JourneySettle:
 		if due.Status != "" {
-			p.writeLog(ctx, base, due.Status, "", due.Reason)
 			slog.InfoContext(ctx, "send_email journey step settled", logging.AttrComponent, sendEmailComponent,
 				"journey", t.JourneyID, "step", t.JourneyStep, "status", string(due.Status), "reason", due.Reason)
+			return nil, p.settle(ctx, base, due.Status, due.Reason)
 		}
 		if due.Advance {
 			return nil, p.Deps.Journeys.Advance(ctx, journeyRef(base))
@@ -64,20 +69,4 @@ func (p *SendEmailProcessor) prepareJourneyStep(ctx context.Context, t SendEmail
 		return nil, err
 	}
 	return p.prepareFor(ctx, t, rcpt, skipWhenDisabled)
-}
-
-// labelJourneyLog labels an outcome river-service reports with the step it
-// sent. The job's args name the template the step had when it was scheduled;
-// the step may have changed in a newer version since, and it is the current
-// step that was rendered. A failed read keeps the args' labels.
-func (p *SendEmailProcessor) labelJourneyLog(ctx context.Context, l *models.EmailLog) {
-	step, err := p.Deps.Journeys.CurrentStep(ctx, journeyRef(*l))
-	if err != nil || step == nil {
-		return
-	}
-	l.TemplateID, l.Kind = step.TemplateKey, step.Kind()
-	l.Topic = ""
-	if l.Kind == models.EmailKindMarketing {
-		l.Topic = step.Topic
-	}
 }

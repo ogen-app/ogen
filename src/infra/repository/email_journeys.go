@@ -97,8 +97,9 @@ type EmailJourneyRepository interface {
 	// journey must not be archived, or ErrJourneyVersionConflict;
 	// sql.ErrNoRows when unknown.
 	SaveVersion(ctx context.Context, id string, base *int, v models.JourneyVersion, name string, description *string) (*models.EmailJourney, error)
-	// SetStatus sets the status; sql.ErrNoRows when unknown.
-	SetStatus(ctx context.Context, id string, status models.JourneyStatus) (*models.EmailJourney, error)
+	// SetStatus moves the journey from status from to status to; sql.ErrNoRows
+	// when it is unknown or no longer in from.
+	SetStatus(ctx context.Context, id string, from, to models.JourneyStatus) (*models.EmailJourney, error)
 	// Stats returns each journey's step numbers, by journey id.
 	Stats(ctx context.Context, journeyIDs []string) (map[string]JourneyStepStats, error)
 	// People pages through a journey's people.
@@ -177,12 +178,13 @@ func (r *emailJourneyRepository) SaveVersion(ctx context.Context, id string, bas
 	return nil, ErrJourneyVersionConflict
 }
 
-func (r *emailJourneyRepository) SetStatus(ctx context.Context, id string, status models.JourneyStatus) (*models.EmailJourney, error) {
+func (r *emailJourneyRepository) SetStatus(ctx context.Context, id string, from, to models.JourneyStatus) (*models.EmailJourney, error) {
 	j := new(models.EmailJourney)
 	err := r.db.NewUpdate().Model(j).
-		Set("status = ?", status).
+		Set("status = ?", to).
 		Set("updated_at = clock_timestamp()").
 		Where("ej.id = ?", id).
+		Where("ej.status = ?", from).
 		Returning("*").
 		Scan(ctx)
 	if err != nil {

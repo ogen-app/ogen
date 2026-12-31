@@ -42,7 +42,10 @@ func args() *jobsv1.SendEmailArgs {
 }
 
 func TestPrepareEmail(t *testing.T) {
-	jobs := &fakeEmailJobs{prep: &queues.PreparedEmail{Message: email.Message{To: "a@x.test", Subject: "Hi", Headers: map[string]string{"X": "1"}, IdempotencyKey: "welcome:u1"}}}
+	jobs := &fakeEmailJobs{prep: &queues.PreparedEmail{
+		Message: email.Message{To: "a@x.test", Subject: "Hi", Headers: map[string]string{"X": "1"}, IdempotencyKey: "welcome:u1"},
+		Log:     models.EmailLog{TemplateID: "drip_day2", Kind: models.EmailKindMarketing, Topic: "tips_onboarding"},
+	}}
 	conn := dial(t, Deps{Email: jobs})
 	c := jobrpcv1.NewEmailJobServiceClient(conn)
 	ctx := authed(t.Context(), token)
@@ -51,7 +54,8 @@ func TestPrepareEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := res.GetSend(); m.GetTo() != "a@x.test" || m.GetHeaders()["X"] != "1" || m.GetIdempotencyKey() != "welcome:u1" {
+	if m := res.GetSend(); m.GetTo() != "a@x.test" || m.GetHeaders()["X"] != "1" || m.GetIdempotencyKey() != "welcome:u1" ||
+		m.GetTemplateKey() != "drip_day2" || m.GetEmailKind() != "marketing" || m.GetTopic() != "tips_onboarding" {
 		t.Errorf("send = %v", m)
 	}
 	if jobs.gotTask.EmailKind != models.EmailKindTransactional || jobs.gotTask.TemplateKey != "welcome" {
@@ -93,6 +97,16 @@ func TestRecordEmailOutcome(t *testing.T) {
 	if got := jobs.recorded[0]; got.Log.ToEmail != "a@x.test" || got.Log.IdempotencyKey != "welcome:u1" || got.Rendered.HTML != "<p>Hi</p>" {
 		t.Errorf("prepared = %+v", got)
 	}
+	// The labels the message was prepared with win over the job's args.
+	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{
+		Args: args(), Outcome: jobrpcv1.EmailOutcome_EMAIL_OUTCOME_SENT,
+		Message: &jobrpcv1.EmailMessage{To: "a@x.test", TemplateKey: "drip_day2", EmailKind: "marketing", Topic: "tips_onboarding"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if l := jobs.recorded[len(jobs.recorded)-1].Log; l.TemplateID != "drip_day2" || l.Kind != models.EmailKindMarketing || l.Topic != "tips_onboarding" {
+		t.Fatalf("labelled outcome log = %+v", l)
+	}
 	// A journey's next step that couldn't be scheduled retries the outcome.
 	jobs.recordErr = errors.New("outbox down")
 	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{
@@ -108,7 +122,7 @@ func TestRecordEmailOutcome(t *testing.T) {
 	// the outcome would be logged against nobody.
 	if _, err := c.RecordEmailOutcome(ctx, &jobrpcv1.RecordEmailOutcomeRequest{
 		Args: args(), Outcome: jobrpcv1.EmailOutcome_EMAIL_OUTCOME_SKIPPED_DISABLED,
-	}); status.Code(err) != codes.InvalidArgument || len(jobs.recorded) != 2 {
+	}); status.Code(err) != codes.InvalidArgument || len(jobs.recorded) != 3 {
 		t.Errorf("no recipient = %v (recorded %d), want InvalidArgument and nothing recorded", err, len(jobs.recorded))
 	}
 }

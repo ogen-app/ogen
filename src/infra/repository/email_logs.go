@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
 
 	"github.com/ogen-app/ogen/src/domain/models"
@@ -24,6 +25,13 @@ type EmailListFilter struct {
 	Limit           int
 	CursorCreatedAt time.Time
 	CursorID        string
+}
+
+// IsDuplicateEmailLog reports whether an Insert failed because a row with the
+// same id or idempotency key exists: a retry of a send that was already logged.
+func IsDuplicateEmailLog(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == "23505" && (pgErr.ConstraintName == "email_logs_pkey" || pgErr.ConstraintName == "idx_email_logs_idempotency_key")
 }
 
 // EmailLogRepository is the append-only send-audit surface.

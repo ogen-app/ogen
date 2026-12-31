@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -118,7 +119,13 @@ func (s *Service) SetStatus(ctx context.Context, id string, status models.Journe
 	default:
 		return nil, fmt.Errorf("%w: status must be live, paused or archived", ErrInvalid)
 	}
-	return s.d.Journeys.SetStatus(ctx, id, status)
+	moved, err := s.d.Journeys.SetStatus(ctx, id, j.Status, status)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Its status changed since it was read: the change was checked
+		// against a state it is no longer in.
+		return nil, fmt.Errorf("%w: the journey's status changed; reload it and try again", ErrStatus)
+	}
+	return moved, err
 }
 
 // checkSteps validates the steps and fills in missing uids.
@@ -157,10 +164,7 @@ func (s *Service) checkStep(ctx context.Context, step *models.JourneyStep) error
 	if step.UID != "" && !stepUIDPattern.MatchString(step.UID) {
 		return errors.New("uid must be letters, digits, '-' and '_', at most 40 characters")
 	}
-	if _, err := s.d.Templates.GetByKey(ctx, step.TemplateKey); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("unknown template %q", step.TemplateKey)
-		}
+	if err := s.checkTemplate(ctx, step); err != nil {
 		return err
 	}
 	if step.Topic != "" {
@@ -197,6 +201,33 @@ func checkTiming(step *models.JourneyStep) error {
 		if !ok1 || !ok2 || from == to {
 			return errors.New(`window needs different "HH:MM" from and to times`)
 		}
+	}
+	return nil
+}
+
+// journeyVars are the template variables a journey step fills: what is known
+// about the recipient. A template that needs anything sent with one message
+// (a reset link, a report) can't be a journey step.
+var journeyVars = []string{"Name", "WorkspaceName", "AppURL", "UnsubscribeURL"}
+
+// checkTemplate returns what stops the step's template going out as a journey
+// step: it is unknown, it needs a variable a step can't fill, or it is
+// marketing mail on a step with no topic to unsubscribe from.
+func (s *Service) checkTemplate(ctx context.Context, step *models.JourneyStep) error {
+	tmpl, err := s.d.Templates.GetByKey(ctx, step.TemplateKey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("unknown template %q", step.TemplateKey)
+	}
+	if err != nil {
+		return err
+	}
+	for _, v := range slices.Sorted(maps.Keys(tmpl.Variables)) {
+		if !slices.Contains(journeyVars, v) {
+			return fmt.Errorf("template %q needs %s, which a journey step can't fill", step.TemplateKey, v)
+		}
+	}
+	if tmpl.Kind == models.EmailKindMarketing && step.Topic == "" {
+		return fmt.Errorf("template %q is marketing mail: give the step a topic", step.TemplateKey)
 	}
 	return nil
 }
