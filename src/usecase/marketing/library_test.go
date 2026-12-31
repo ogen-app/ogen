@@ -89,9 +89,11 @@ func TestUploadImage(t *testing.T) {
 	for name, data := range map[string][]byte{
 		// Under 5 MB on disk, but past the decoded size allowed.
 		"too wide": pngOf(t, maxImageSide+1, 1),
-		"svg":      []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
-		"too big":  make([]byte, maxImageBytes+1),
-		"no bytes": nil,
+		// A whole header whose pixel data is cut short.
+		"truncated": func() []byte { b := pngOf(t, 300, 300); return b[:len(b)/2] }(),
+		"svg":       []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`),
+		"too big":   make([]byte, maxImageBytes+1),
+		"no bytes":  nil,
 	} {
 		if _, err := lib.UploadImage(t.Context(), data, "", ""); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: err = %v, want ErrInvalid", name, err)

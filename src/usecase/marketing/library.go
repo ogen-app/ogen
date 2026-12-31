@@ -116,12 +116,16 @@ func scaleDown(data []byte, contentType string) ([]byte, int, int, error) {
 	if cfg.Width > maxImageSide || cfg.Height > maxImageSide || cfg.Width*cfg.Height > maxImagePixels {
 		return nil, 0, 0, fmt.Errorf("%d×%d px is too large; at most %d px a side and %d megapixels", cfg.Width, cfg.Height, maxImageSide, maxImagePixels/1_000_000)
 	}
-	if contentType == "image/gif" || cfg.Width <= maxImageWidth {
-		return data, cfg.Width, cfg.Height, nil
-	}
+	// Decoding proves the pixel data is whole, not just the header: a
+	// truncated file never reaches the library. For a GIF this reads the
+	// first frame; decoding every frame could take far more memory than the
+	// size cap allows for one.
 	src, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, 0, 0, err
+	}
+	if contentType == "image/gif" || cfg.Width <= maxImageWidth {
+		return data, cfg.Width, cfg.Height, nil
 	}
 	h := max(1, cfg.Height*maxImageWidth/cfg.Width)
 	dst := image.NewRGBA(image.Rect(0, 0, maxImageWidth, h))
