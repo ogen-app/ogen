@@ -15,9 +15,11 @@ import (
 )
 
 // fakeBroadcasts holds one broadcast and moves it the way the repository
-// does: only for its current run.
+// does: only for its current run. beforeClaim runs just before a claim, to
+// change the broadcast between a page's read and its claim.
 type fakeBroadcasts struct {
-	b *models.EmailBroadcast
+	b           *models.EmailBroadcast
+	beforeClaim func(b *models.EmailBroadcast)
 }
 
 func (f *fakeBroadcasts) Get(_ context.Context, id string) (*models.EmailBroadcast, error) {
@@ -28,9 +30,28 @@ func (f *fakeBroadcasts) Get(_ context.Context, id string) (*models.EmailBroadca
 	return &cp, nil
 }
 
-func (f *fakeBroadcasts) StartSending(_ context.Context, id, run string, at time.Time) error {
-	if f.b.ID == id && f.b.OutboxID == run && f.b.Status == models.BroadcastScheduled {
+func (f *fakeBroadcasts) ClaimPage(_ context.Context, id, run string, at time.Time, reach *models.BroadcastReach) (bool, error) {
+	if f.beforeClaim != nil {
+		f.beforeClaim(f.b)
+	}
+	switch {
+	case f.b.ID != id || f.b.OutboxID != run:
+		return false, nil
+	case f.b.Status == models.BroadcastScheduled:
 		f.b.Status, f.b.StartedAt = models.BroadcastSending, &at
+		if f.b.ReachAtSend == nil {
+			f.b.ReachAtSend = reach
+		}
+	case f.b.Status != models.BroadcastSending && f.b.Status != models.BroadcastSent:
+		return false, nil
+	}
+	return true, nil
+}
+
+func (f *fakeBroadcasts) RecordPage(_ context.Context, id, run, cursor, last string, n int) error {
+	if f.b.ID == id && f.b.OutboxID == run && f.b.DispatchCursor == cursor {
+		f.b.Dispatched += n
+		f.b.DispatchCursor = last
 	}
 	return nil
 }
@@ -51,6 +72,10 @@ func (f *fakeAudience) ReachableIDs(_ context.Context, _, _, after string, limit
 		i = slices.Index(f.ids, after) + 1
 	}
 	return f.ids[i:min(len(f.ids), i+limit)], nil
+}
+
+func (f *fakeAudience) BroadcastReach(context.Context, string, string) (models.BroadcastReach, error) {
+	return models.BroadcastReach{Total: len(f.ids) + 7, Reachable: len(f.ids), Suppressed: 4, TopicOff: 3}, nil
 }
 
 func contactIDs(n int) []string {
@@ -89,7 +114,7 @@ func sends(t *testing.T, d *StepDone) (contacts, keys []string, next *BroadcastD
 			if err := json.Unmarshal(c.Args, &s); err != nil {
 				t.Fatal(err)
 			}
-			if s.BroadcastID != "b1" || s.TemplateKey != "broadcast" || s.EmailKind != models.EmailKindMarketing || s.Topic != models.TopicProductUpdates {
+			if s.BroadcastID != "b1" || s.TemplateKey != "broadcast" || s.EmailKind != models.EmailKindMarketing || s.Topic != models.TopicProductUpdates || s.Vars[VarBroadcastRun] != "run1" {
 				t.Errorf("child email = %+v", s)
 			}
 			contacts, keys = append(contacts, s.ContactID), append(keys, s.IdempotencyKey)
@@ -148,6 +173,12 @@ func TestBroadcastDispatchPaging(t *testing.T) {
 	if store.b.Status != models.BroadcastSent || store.b.FinishedAt == nil {
 		t.Errorf("after the last page = %+v", store.b)
 	}
+	if store.b.Dispatched != 1100 {
+		t.Errorf("dispatched = %d, want 1100 with every page counted once", store.b.Dispatched)
+	}
+	if r := store.b.ReachAtSend; r == nil || r.Suppressed != 4 || r.TopicOff != 3 {
+		t.Errorf("reach at send = %+v, want the audience's exclusions from the first page", r)
+	}
 }
 
 func TestBroadcastDispatchSendsNothing(t *testing.T) {
@@ -163,6 +194,15 @@ func TestBroadcastDispatchSendsNothing(t *testing.T) {
 		"stopped":       {func(b *models.EmailBroadcast) { b.Status = models.BroadcastStopped }, BroadcastDispatchTask{BroadcastID: "b1", Cursor: "c0499", RunID: "run1"}, "skipped_stopped"},
 		"gone":          {nil, BroadcastDispatchTask{BroadcastID: "nope", RunID: "run1"}, "skipped_gone"},
 	}
+	t.Run("cancelled between the read and the claim", func(t *testing.T) {
+		store := scheduled()
+		store.beforeClaim = func(b *models.EmailBroadcast) { b.Status, b.OutboxID = models.BroadcastDraft, "" }
+		p := &BroadcastDispatchProcessor{Deps: BroadcastDeps{Store: store, Audiences: &fakeAudience{ids: contactIDs(10)}}}
+		d := dispatchStep(t, p, BroadcastDispatchTask{BroadcastID: "b1", RunID: "run1"})
+		if d.Outcome != "skipped_superseded" || len(d.Enqueue) != 0 {
+			t.Errorf("outcome %s with %d children, want superseded and none", d.Outcome, len(d.Enqueue))
+		}
+	})
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			store := scheduled()
@@ -207,7 +247,7 @@ const broadcastDoc = `[
 
 func sendingBroadcast() *models.EmailBroadcast {
 	return &models.EmailBroadcast{
-		ID: "b1", Name: "December news", Subject: "What’s new", PreviewText: "Pre", FromName: "Ogen news",
+		ID: "b1", OutboxID: "run1", Name: "December news", Subject: "What’s new", PreviewText: "Pre", FromName: "Ogen news",
 		Topic: models.TopicProductUpdates, Content: json.RawMessage(broadcastDoc), Status: models.BroadcastSending,
 	}
 }
@@ -251,6 +291,7 @@ func TestBroadcastEmailGates(t *testing.T) {
 	}{
 		"stopped mid-send": {models.BroadcastStopped, nil, models.EmailLogSkippedStopped, true},
 		"topic turned off": {models.BroadcastSending, off, models.EmailLogSkippedTopicOff, true},
+		"another run":      {"rescheduled", nil, models.EmailLogSkippedStopped, true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -258,8 +299,13 @@ func TestBroadcastEmailGates(t *testing.T) {
 			b := sendingBroadcast()
 			b.Status = tc.status
 			c := confirmedContact(tc.topics)
+			email := broadcastEmail(b, c.ID)
+			if tc.status == "rescheduled" {
+				// Dispatched in run1; the broadcast is sending in run2 now.
+				b.Status, b.OutboxID = models.BroadcastSending, "run2"
+			}
 			p := broadcastProcessor(logs, b, c)
-			prep, err := p.Prepare(t.Context(), broadcastEmail(b, c.ID))
+			prep, err := p.Prepare(t.Context(), email)
 			if err != nil || prep != nil {
 				t.Fatalf("prepare = %v, %v; want it settled", prep, err)
 			}
@@ -272,8 +318,12 @@ func TestBroadcastEmailGates(t *testing.T) {
 		logs := &fakeEmailLogRepo{}
 		p := broadcastProcessor(logs, sendingBroadcast(), nil)
 		prep, err := p.Prepare(t.Context(), broadcastEmail(sendingBroadcast(), "c-gone"))
-		if err != nil || prep != nil || len(logs.rows) != 0 {
-			t.Fatalf("prepare = %v, %v, logs %v", prep, err, logs.rows)
+		if err != nil || prep != nil {
+			t.Fatalf("prepare = %v, %v", prep, err)
+		}
+		// Logged, so the broadcast's settled count reaches its dispatched one.
+		if len(logs.rows) != 1 || logs.rows[0].Status != models.EmailLogFailed || logs.rows[0].BroadcastID != "b1" {
+			t.Fatalf("logs = %+v, want one failed row for the broadcast", logs.rows)
 		}
 	})
 }

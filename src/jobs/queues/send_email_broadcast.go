@@ -22,6 +22,9 @@ const (
 	VarAsContactID = "as_contact_id"
 )
 
+// VarBroadcastRun is the run a broadcast's email was dispatched in.
+const VarBroadcastRun = "broadcast_run"
+
 // prepareBroadcast resolves, gates and renders a broadcast's email. A real
 // send goes to its contact's current address; a test send goes to ToEmail
 // as transactional mail, so it passes no topic or confirmation gate.
@@ -45,7 +48,7 @@ func (p *SendEmailProcessor) prepareBroadcast(ctx context.Context, t SendEmailTa
 		return nil, err
 	}
 	logBase := emailLogBase(t, address)
-	if t.BroadcastID != "" && b.Status != models.BroadcastSending && b.Status != models.BroadcastSent {
+	if t.BroadcastID != "" && !broadcastLive(b, t) {
 		return nil, p.settle(ctx, logBase, models.EmailLogSkippedStopped, "")
 	}
 	if skipWhenDisabled && dep.Sender == nil {
@@ -88,6 +91,16 @@ func (p *SendEmailProcessor) prepareBroadcast(ctx context.Context, t SendEmailTa
 	}, nil
 }
 
+// broadcastLive reports whether a broadcast's email may still go: the
+// broadcast is sending or sent, in the run the email was dispatched in.
+func broadcastLive(b *models.EmailBroadcast, t SendEmailTask) bool {
+	if b.Status != models.BroadcastSending && b.Status != models.BroadcastSent {
+		return false
+	}
+	run, ok := t.Vars[VarBroadcastRun]
+	return !ok || run == b.OutboxID
+}
+
 // broadcastAddressee is where a broadcast email goes and whose personal
 // fields fill it: a real send's contact, or a test's address and the contact
 // it is filled as (nil for none). ok is false when the caller must return
@@ -103,6 +116,9 @@ func (p *SendEmailProcessor) broadcastAddressee(ctx context.Context, t SendEmail
 	}
 	c, err := contacts.GetByID(ctx, t.ContactID)
 	if errors.Is(err, sql.ErrNoRows) {
+		// Logged with no address all the same, so the broadcast's count of
+		// settled emails reaches its dispatched count.
+		_ = p.settle(ctx, emailLogBase(t, ""), models.EmailLogFailed, "the contact was deleted before the email was sent")
 		slog.InfoContext(ctx, "send_email skipped: contact gone", logging.AttrComponent, sendEmailComponent, "broadcast_id", t.BroadcastID)
 		return "", nil, false, nil
 	}

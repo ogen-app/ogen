@@ -44,12 +44,16 @@ type BroadcastReader interface {
 	Get(ctx context.Context, id string) (*models.EmailBroadcast, error)
 }
 
-// BroadcastProgress moves a broadcast through sending. Both are no-ops
+// BroadcastProgress moves a broadcast through sending. Each is a no-op
 // unless runID is the broadcast's current run.
 type BroadcastProgress interface {
 	BroadcastReader
-	// StartSending turns a scheduled broadcast to sending.
-	StartSending(ctx context.Context, id, runID string, at time.Time) error
+	// ClaimPage reports whether a page of runID may go ahead, turning a
+	// scheduled broadcast to sending with reach as who it reached then.
+	ClaimPage(ctx context.Context, id, runID string, at time.Time, reach *models.BroadcastReach) (bool, error)
+	// RecordPage counts the n emails of the page after cursor that ends at
+	// last, once.
+	RecordPage(ctx context.Context, id, runID, cursor, last string, n int) error
 	// FinishSending turns a sending broadcast to sent.
 	FinishSending(ctx context.Context, id, runID string, at time.Time) error
 }
@@ -59,6 +63,9 @@ type BroadcastRecipients interface {
 	// ReachableIDs returns, in id order after after, up to limit contacts of
 	// the audience who are confirmed, not suppressed and have topic on.
 	ReachableIDs(ctx context.Context, audienceID, topic, after string, limit int) ([]string, error)
+	// BroadcastReach counts who the audience reaches as topic, and who it
+	// leaves out and why.
+	BroadcastReach(ctx context.Context, audienceID, topic string) (models.BroadcastReach, error)
 }
 
 // BroadcastDeps wires broadcast_dispatch. A nil Store disables it.
@@ -108,21 +115,40 @@ func (p *BroadcastDispatchProcessor) page(ctx context.Context, t BroadcastDispat
 	if b.OutboxID != t.RunID {
 		return nil, "skipped_superseded", nil
 	}
+	if b.Status != models.BroadcastScheduled && b.Status != models.BroadcastSending && b.Status != models.BroadcastSent {
+		return nil, "skipped_" + string(b.Status), nil
+	}
 	now := clock(d.Now)
-	switch b.Status {
-	case models.BroadcastScheduled:
-		if err := d.Store.StartSending(ctx, b.ID, t.RunID, now); err != nil {
+	// The first page records who the audience leaves out, which no email
+	// log will. A sending or sent broadcast is a later page, or the last one
+	// running again because its children weren't queued: the keys stop a
+	// repeat.
+	var reach *models.BroadcastReach
+	if b.Status == models.BroadcastScheduled {
+		r, err := d.Audiences.BroadcastReach(ctx, b.AudienceID, b.Topic)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, "", err
 		}
-	case models.BroadcastSending, models.BroadcastSent:
-		// A page of a send under way, or the last page running again
-		// because its children weren't queued: the keys stop a repeat.
-	default:
-		return nil, "skipped_" + string(b.Status), nil
+		reach = &r
+	}
+	// The claim re-checks the run and status in the same statement that
+	// starts the send, so a cancel between the read above and here stops
+	// this page: once sending, a broadcast can't be cancelled.
+	ok, err := d.Store.ClaimPage(ctx, b.ID, t.RunID, now, reach)
+	if err != nil {
+		return nil, "", err
+	}
+	if !ok {
+		return nil, "skipped_superseded", nil
 	}
 	ids, err := d.Audiences.ReachableIDs(ctx, b.AudienceID, b.Topic, t.Cursor, broadcastPageSize)
 	if err != nil {
 		return nil, "", err
+	}
+	if len(ids) > 0 {
+		if err := d.Store.RecordPage(ctx, b.ID, t.RunID, t.Cursor, ids[len(ids)-1], len(ids)); err != nil {
+			return nil, "", err
+		}
 	}
 	children := make([]ChildJob, 0, len(ids)+1)
 	for _, id := range ids {
@@ -146,8 +172,9 @@ func (p *BroadcastDispatchProcessor) page(ctx context.Context, t BroadcastDispat
 	return children, "dispatched_last_page", nil
 }
 
-// broadcastEmail is one contact's copy of a broadcast. The worker loads the
-// contact and the broadcast when it sends, so both are current.
+// broadcastEmail is one contact's copy of a broadcast in its current run.
+// The worker loads the contact and the broadcast when it sends, so both are
+// current, and skips the email if the broadcast is in another run by then.
 func broadcastEmail(b *models.EmailBroadcast, contactID string) SendEmailTask {
 	return SendEmailTask{
 		TemplateKey:    templates.KeyBroadcast,
@@ -156,6 +183,7 @@ func broadcastEmail(b *models.EmailBroadcast, contactID string) SendEmailTask {
 		ContactID:      contactID,
 		Topic:          b.Topic,
 		BroadcastID:    b.ID,
+		Vars:           map[string]string{VarBroadcastRun: b.OutboxID},
 	}
 }
 
